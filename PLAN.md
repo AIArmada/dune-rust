@@ -50,7 +50,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [x] Author bounded native model inventory, direct query and explicit create macro ownership; CI pending.
 - [x] Author bounded direct Redis single-key and stream ownership with raw-command/Lua fail-closed diagnostics; CI pending.
 - [x] Author bounded native instance mutation proof for unique, non-reassigned model locals from create! and find_or_fail, with typed-parameter/retargeting/relationship negative cases; CI pending.
-- [ ] Extend proof to arbitrary typed instance receivers, relationships, dynamic Redis namespaces and atomic Lua, raw driver escapes, and semantic type resolution.
+- [x] Author bounded literal Lua command/KEYS proof and fixed top-level Redis namespace writer mapping with bypass fixtures; CI pending.
+- [ ] Extend proof to arbitrary typed instance receivers, relationships, configured Redis namespaces and indirect script/key expressions, raw driver escapes, and semantic type resolution.
 - [x] Author exact file#function writer validation, named resource target checks and recognized connection escape rejection; verification pending.
 - [ ] Prove arbitrary supported receiver resolution and physical connection identity.
 - [x] Author direct transaction boundary and strict tokenized single-table SQL grammar; reject modifying CTEs, function calls, DDL and stacked statements in recognized runtime raw queries; verification pending.

@@ -8,6 +8,7 @@ mod evidence;
 mod migrations;
 mod modules;
 mod orm;
+mod redis_lua;
 mod paths;
 mod policy;
 mod provider;

@@ -192,7 +192,7 @@ fn valid_name(name: &str) -> bool {
 
 fn valid_resource(resource: &str) -> bool {
     resource.split_once(':').is_some_and(|(kind, name)| {
-        matches!(kind, "table" | "store" | "stream") && valid_name(name)
+        matches!(kind, "table" | "store" | "redis-key" | "redis-prefix") && valid_name(name)
     })
 }
 

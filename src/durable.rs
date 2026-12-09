@@ -75,6 +75,10 @@ fn literal(expr: &Expr) -> Option<String> {
     }
 }
 
+fn valid_redis_name(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
+}
+
 fn write_method(domain: Domain, name: &str) -> bool {
     match domain {
         Domain::Db => matches!(
@@ -374,12 +378,80 @@ impl Checker<'_> {
         }
     }
 
+    fn redis_resource(expression: &Expr) -> Option<String> {
+        let value = if let Some(value) = literal(expression) {
+            value
+        } else if let Expr::Macro(expression) = unwrap(expression)
+            && expression.mac.path.is_ident("format")
+        {
+            use syn::{Token, punctuated::Punctuated};
+            let args = expression.mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated).ok()?;
+            let value = literal(args.first()?)?;
+            let (prefix, suffix) = value.split_once(':')?;
+            if !valid_redis_name(prefix) || suffix.is_empty() {
+                return None;
+            }
+            return Some(format!("redis-prefix:{prefix}"));
+        } else {
+            return None;
+        };
+        if let Some((prefix, suffix)) = value.split_once(':') {
+            if !valid_redis_name(prefix) || suffix.is_empty() {
+                return None;
+            }
+            Some(format!("redis-prefix:{prefix}"))
+        } else if valid_redis_name(&value) {
+            Some(format!("redis-key:{value}"))
+        } else {
+            None
+        }
+    }
+
+    fn redis_eval(&mut self, methods: &[&ExprMethodCall]) -> Result<(), String> {
+        let (eval, rest) = methods.split_last().ok_or("missing native eval")?;
+        if eval.args.len() != 1 {
+            return Err("native eval requires exactly one literal script".into());
+        }
+        let script = eval.args.first().and_then(literal).ok_or("unresolved Lua script; use a literal script")?;
+        let access = crate::redis_lua::inspect(&script)?;
+        let mut keys = Vec::new();
+        let mut arguments = 0usize;
+        for method in rest.iter().rev() {
+            if method.args.len() != 1 {
+                return Err("invalid native eval key or argument arity".into());
+            }
+            match method.method.to_string().as_str() {
+                "key" => keys.push(Self::redis_resource(method.args.first().ok_or("missing key")?).ok_or("unresolved Redis script key; use a literal key or fixed literal namespace")?),
+                "arg" => arguments += 1,
+                _ => return Err("unsupported native eval chain".into()),
+            }
+        }
+        if access.keys.iter().any(|index| *index > keys.len())
+            || access.arguments.iter().any(|index| *index > arguments)
+            || access.keys.len() != keys.len()
+        {
+            return Err("Redis script key/argument inventory mismatch".into());
+        }
+        for index in access.writes {
+            self.authorize(&keys[index - 1]);
+        }
+        Ok(())
+    }
+
     fn redis(
         &mut self,
         name: &str,
         args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
         methods: &[&ExprMethodCall],
     ) {
+        if name == "default_connection" && args.is_empty()
+            && methods.last().is_some_and(|method| method.method == "eval")
+        {
+            if let Err(error) = self.redis_eval(methods) {
+                self.findings.add("redis-owner", error);
+            }
+            return;
+        }
         let (operation, arguments) =
             if name == "default_connection" && args.is_empty() && methods.len() == 1 {
                 (methods[0].method.to_string(), &methods[0].args)
@@ -399,19 +471,14 @@ impl Checker<'_> {
             self.findings.add("redis-owner", format!("unsupported Redis operation {operation}; raw commands, scripts, pipelines and dynamic connections need separate ownership proof"));
             return;
         }
-        let Some(key) = arguments.first().and_then(literal) else {
+        let Some(key) = arguments.first().and_then(Self::redis_resource) else {
             self.findings.add(
                 "redis-owner",
-                "Redis writes require an exact literal resource key",
+                "Redis writes require a literal key or fixed literal namespace",
             );
             return;
         };
-        let kind = if matches!(operation.as_str(), "publish" | "xadd" | "xdel" | "xtrim") {
-            "stream"
-        } else {
-            "store"
-        };
-        self.authorize(&format!("{kind}:{key}"));
+        self.authorize(&key);
     }
 
     fn model_call(&mut self, path: &Path, methods: &[&ExprMethodCall]) -> bool {
@@ -763,6 +830,18 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         if self.model_macro(mac) {
             return;
         }
+        if mac.path.is_ident("format") {
+            use syn::{Token, punctuated::Punctuated};
+            match mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
+                Ok(args) => {
+                    for arg in &args {
+                        self.visit_expr(arg);
+                    }
+                }
+                Err(_) => self.findings.add("write-owner", "opaque format arguments"),
+            }
+            return;
+        }
         if mac.path.is_ident("values")
             || domain_path(&mac.path)
                 .is_some_and(|(domain, name)| domain == Domain::Db && name == "values")
@@ -879,7 +958,7 @@ mod tests {
                 &syn::parse_file(code).unwrap(),
                 "src/actions.rs",
                 &|resource, writer| {
-                    matches!(resource, "store:counter" | "stream:events")
+                    matches!(resource, "redis-key:counter" | "redis-key:events" | "redis-prefix:rooms")
                         && writer == Some("src/actions.rs#issue")
                 },
                 &|_| false,
@@ -887,7 +966,13 @@ mod tests {
             )
         };
         assert!(check(r#"async fn issue() { redis::default_connection()?.incr("counter", 1).await?; redis::default_connection()?.publish("events", message).await?; }"#).is_empty());
+        assert!(check(r#"async fn issue() { redis::default_connection()?.set(format!("rooms:{id}"), 1).await?; }"#).is_empty());
+        assert!(check(r#"async fn issue() { redis::default_connection()?.eval("redis.call('SET', KEYS[1], ARGV[1]) return redis.call('DEL', KEYS[2])").key(format!("rooms:{id}")).key("counter").arg(1).await?; }"#).is_empty());
         for code in [
+            r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', KEYS[1])").key("foreign").await?; }"#,
+            r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', ARGV[1])").key("counter").arg("foreign").await?; }"#,
+            r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', KEYS[2])").key("counter").await?; }"#,
+            r#"async fn issue() { redis::default_connection()?.set(format!("{prefix}:rooms:{id}"), 1).await?; }"#,
             r#"async fn handle() { redis::default_connection()?.set("counter", 1).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.set("foreign", 1).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.set(key, 1).await?; }"#,

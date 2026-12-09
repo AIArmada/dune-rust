@@ -207,11 +207,13 @@
     {
       "id": "redis-owner",
       "summary": "Recognized native Redis writes require exact owned resource keys",
-      "proof": "Direct default-connection and module operations with literal single resource key; stream operations use stream catalog; raw connection/script/command chains rejected",
-      "limits": "Dynamic namespace key construction, arbitrary Lua, pipelines, transactions, raw drivers and physical Redis database identity are not proven",
+      "proof": "Direct single-key native Redis writes and bounded literal Lua call grammar mapped to exact logical redis-key or nonoverlapping fixed top-level redis-prefix writers",
+      "limits": "No arbitrary Lua interpreter or semantic key propagation. Dynamic configured namespaces, indirect script/key expressions, named connections, raw commands and pipelines are not supported. Lua branches, local expressions and allowlisted literal commands are checked; external runtime connection identity is not proven.",
       "remediation": "Use an owned literal resource or extend native key and script proof without sacrificing atomicity",
       "fixtures": [
-        "durable::tests::native_redis_literal_keys_and_streams_require_owning_writers"
+        "durable::tests::native_redis_literal_keys_and_streams_require_owning_writers",
+        "redis_lua::tests::proves_literal_atomic_key_access_and_branches",
+        "redis_lua::tests::rejects_dynamic_redis_targets_and_interpreter_escapes"
       ]
     }
   ]
