@@ -10,7 +10,9 @@ pub async fn reject(cents: i64) -> Result<(), IssueError> {
 }
 
 pub async fn revise(id: i64, cents: i64) -> Result<(), IssueError> {
-    super::actions::revise(id, cents).await.map_err(|_| IssueError)
+    super::actions::revise(id, cents)
+        .await
+        .map_err(|_| IssueError)
 }
 
 pub async fn remove(id: i64) -> Result<(), IssueError> {
