@@ -224,7 +224,10 @@ impl Catalog {
             }
             for (feature, declaration) in &manifest.features {
                 if !valid_name(feature) {
-                    findings.push(format!("manifest: {}: invalid feature {feature}", package.name));
+                    findings.push(format!(
+                        "manifest: {}: invalid feature {feature}",
+                        package.name
+                    ));
                 }
                 for resource in &declaration.owns {
                     catalog.declare(package, feature, resource, &mut findings);
@@ -412,11 +415,18 @@ mod tests {
         let (catalog, findings) = Catalog::build(&metadata);
         assert!(findings.is_empty());
         assert!(catalog.edges(&metadata).is_empty());
-        assert_eq!(catalog.inventory(Some("table:invoices"))[0].feature, "billing");
+        assert_eq!(
+            catalog.inventory(Some("table:invoices"))[0].feature,
+            "billing"
+        );
         metadata.packages[2].metadata["dune"]["features"]["orders"]["owns"] =
             json!(["table:invoices"]);
         let (_, findings) = Catalog::build(&metadata);
-        assert!(findings.iter().any(|finding| finding.starts_with("resource-owner: table:invoices")));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.starts_with("resource-owner: table:invoices"))
+        );
     }
 
     #[test]

@@ -50,7 +50,8 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             return Ok(());
         }
         "install" | "sync" | "doctor" => {
-            let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
+            let manifest =
+                fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
             let metadata = Metadata::load(&manifest)?;
             return adoption::manage(&metadata.workspace_root, &command, dry_run);
         }

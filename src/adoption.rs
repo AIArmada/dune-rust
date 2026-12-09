@@ -28,10 +28,22 @@ struct State {
 fn templates() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("AGENTS.md".into(), format!("{START}\n{GUIDANCE}{END}\n")),
-        (".agents/skills/dune-development/SKILL.md".into(), SKILL.into()),
-        (".agents/skills/dune-development/references/bootstrap.md".into(), BOOTSTRAP.into()),
-        (".agents/skills/dune-development/references/remediation.md".into(), REMEDIATION.into()),
-        (".agents/skills/dune-development/references/verification.md".into(), VERIFICATION.into()),
+        (
+            ".agents/skills/dune-development/SKILL.md".into(),
+            SKILL.into(),
+        ),
+        (
+            ".agents/skills/dune-development/references/bootstrap.md".into(),
+            BOOTSTRAP.into(),
+        ),
+        (
+            ".agents/skills/dune-development/references/remediation.md".into(),
+            REMEDIATION.into(),
+        ),
+        (
+            ".agents/skills/dune-development/references/verification.md".into(),
+            VERIFICATION.into(),
+        ),
     ])
 }
 
@@ -68,7 +80,11 @@ fn agents(existing: &str, previous: Option<&str>, desired: &str) -> Result<Strin
     let count_end = existing.matches(END).count();
     match (count_start, count_end, previous) {
         (0, 0, None) => {
-            let separator = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
+            let separator = if existing.is_empty() || existing.ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
             Ok(format!("{existing}{separator}{desired}"))
         }
         (1, 1, Some(previous)) if existing.matches(previous).count() == 1 => {
@@ -83,9 +99,19 @@ fn atomic_write(root: &Path, name: &str, content: &str) -> Result<(), String> {
     let path = safe_path(root, name)?;
     let parent = path.parent().ok_or("managed-file: missing parent")?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let temporary = parent.join(format!(".dune-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|error| error.to_string())?;
-    let result = file.write_all(content.as_bytes()).and_then(|_| file.sync_all());
+    let temporary = parent.join(format!(
+        ".dune-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| error.to_string())?;
+    let result = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.sync_all());
     drop(file);
     let result = result.and_then(|_| fs::rename(&temporary, &path));
     if result.is_err() {
@@ -96,9 +122,18 @@ fn atomic_write(root: &Path, name: &str, content: &str) -> Result<(), String> {
 
 pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
     let previous_state = read(root, STATE)?;
-    let previous: State = previous_state.as_deref().map(serde_json::from_str).transpose().map_err(|error| format!("managed-file: state: {error}"))?.unwrap_or_default();
+    let previous: State = previous_state
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| format!("managed-file: state: {error}"))?
+        .unwrap_or_default();
     let desired = templates();
-    if previous.files.keys().any(|name| !desired.contains_key(name)) {
+    if previous
+        .files
+        .keys()
+        .any(|name| !desired.contains_key(name))
+    {
         return Err("managed-file: unknown managed file in state".into());
     }
     let mut changes = BTreeMap::new();
@@ -112,7 +147,9 @@ pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
                 && current != content
                 && Some(current.as_str()) != old
             {
-                return Err(format!("managed-file: {name}: refusing to overwrite unmanaged or edited content"));
+                return Err(format!(
+                    "managed-file: {name}: refusing to overwrite unmanaged or edited content"
+                ));
             }
             if existing.is_none() && old.is_some() {
                 return Err(format!("managed-file: {name}: managed file deleted"));
@@ -123,12 +160,17 @@ pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
             changes.insert(name.clone(), next);
         }
     }
-    let state = serde_json::to_string_pretty(&State { files: desired }).map_err(|error| error.to_string())? + "\n";
+    let state = serde_json::to_string_pretty(&State { files: desired })
+        .map_err(|error| error.to_string())?
+        + "\n";
     if previous_state.as_deref() != Some(&state) {
         changes.insert(STATE.to_owned(), state);
     }
     if command == "doctor" && !changes.is_empty() {
-        return Err(format!("managed-file: missing or outdated: {}", changes.keys().cloned().collect::<Vec<_>>().join(", ")));
+        return Err(format!(
+            "managed-file: missing or outdated: {}",
+            changes.keys().cloned().collect::<Vec<_>>().join(", ")
+        ));
     }
     for name in changes.keys() {
         println!("{} {name}", if dry_run { "would update" } else { "update" });
@@ -152,7 +194,11 @@ mod tests {
 
     impl TestRoot {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!("dune-adoption-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let root = std::env::temp_dir().join(format!(
+                "dune-adoption-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
             fs::create_dir(&root).unwrap();
             Self(root)
         }
@@ -174,7 +220,11 @@ mod tests {
         manage(&root.0, "install", false).unwrap();
         manage(&root.0, "sync", false).unwrap();
         manage(&root.0, "doctor", false).unwrap();
-        assert!(fs::read_to_string(root.0.join("AGENTS.md")).unwrap().starts_with("# User instructions\n"));
+        assert!(
+            fs::read_to_string(root.0.join("AGENTS.md"))
+                .unwrap()
+                .starts_with("# User instructions\n")
+        );
         let skill = root.0.join(".agents/skills/dune-development/SKILL.md");
         fs::write(&skill, "local edit").unwrap();
         assert!(manage(&root.0, "sync", false).is_err());
