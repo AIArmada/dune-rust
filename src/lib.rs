@@ -2,12 +2,14 @@
 
 mod adoption;
 mod durable;
+mod evidence;
 mod modules;
 mod paths;
 mod policy;
 mod provider;
 mod source;
 mod sql;
+mod verification;
 
 pub use provider::service_provider;
 
@@ -48,12 +50,16 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let mut dry_run = false;
     let mut json = false;
     let mut scaffold_role = None;
+    let mut positional = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if command == "check" => json = true,
-            "--dry-run" if matches!(command.as_str(), "install" | "sync") => dry_run = true,
+            "--dry-run" if matches!(command.as_str(), "install" | "sync" | "verify:run") => dry_run = true,
             "--manifest-path" => {
                 manifest = PathBuf::from(args.next().ok_or("missing manifest path")?);
+            }
+            _ if matches!(command.as_str(), "verify:run" | "routes:snapshot" | "routes:compare") && !arg.starts_with('-') => {
+                positional.push(arg);
             }
             _ if command == "scaffold" && scaffold_role.is_none() && !arg.starts_with('-') => {
                 scaffold_role = Some(arg);
@@ -67,7 +73,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|coverage|ci|install|sync|doctor|scaffold> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|coverage|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
@@ -101,6 +107,18 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 adoption::scaffold(scaffold_role.as_deref().unwrap_or("application"))?
             );
             return Ok(());
+        }
+        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare" => {
+            let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
+            let metadata = Metadata::load(&manifest)?;
+            let root = &metadata.workspace_root;
+            return match (command.as_str(), positional.as_slice()) {
+                ("verify:map", []) => verification::maps(root, true),
+                ("verify:run", [name]) => verification::journey(root, name, dry_run),
+                ("routes:snapshot", [output]) => verification::snapshot(root, &manifest, output),
+                ("routes:compare", [before, after]) => verification::compare(root, before, after),
+                _ => Err(format!("invalid arguments for {command}")),
+            };
         }
         "check" | "inventory" | "ci" => {}
         _ => return Err(format!("unknown command: {command}")),
@@ -150,6 +168,9 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
     let (catalog, mut findings) = Catalog::build(&metadata);
     findings.extend(catalog.edges(&metadata));
     if scan_source {
+        if let Err(error) = verification::maps(&metadata.workspace_root, false) {
+            findings.push(format!("feature-map: {error}"));
+        }
         findings.extend(source::check(&metadata, &catalog));
         findings.extend(modules::check(&metadata, &catalog));
     }

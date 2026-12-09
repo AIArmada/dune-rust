@@ -57,8 +57,9 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 
 - [ ] Discover test identities across supported targets, reject ignored tests and hidden selection, reconcile execution receipts and detect omissions.
 - [ ] Distributed deterministic shards and SHA-256-bound evidence without arbitrary worker limits.
-- [ ] Feature maps and verification journeys with safe artifact paths, explicit argv, cleanup and nonempty evidence.
-- [ ] Snapshot Laravel route:list, native console command identities and public HTTP/CLI contracts where applicable; compare before/after during conversion.
+- [x] Author feature-map validation and verification journeys with safe paths, literal argv, cleanup and nonempty evidence; CI pending.
+- [x] Author native Laravel route:list JSON snapshot and compare; CI pending.
+- [ ] Add native console command identity snapshot and public contract verification.
 - [ ] Verify production builds have no Dune runtime dependency and compare relevant feature configurations.
 
 ## Wave 5 — performance and adoption

@@ -98,6 +98,16 @@
         "sql::tests::parses_parameterized_single_table_statements",
         "sql::tests::rejects_stacked_statements_ctes_functions_ddl_and_dynamic_identifiers"
       ]
+    },
+    {
+      "id": "feature-map",
+      "summary": "Canonical visible verification maps",
+      "proof": "Four required ordered H2 sections, visible content, top-level fence/comment and precondition checks",
+      "limits": "Markdown subset, not a complete CommonMark parser",
+      "remediation": "Use canonical feature map sections and executable user journeys",
+      "fixtures": [
+        "verification::tests::validates_canonical_feature_maps_without_counting_hidden_headings"
+      ]
     }
   ]
 }

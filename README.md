@@ -94,6 +94,10 @@ Install and sync publish AGENTS.md (preserving unrelated content) and the native
 
 See [native durable ownership](docs/durable-ownership.md) for the bounded literal native query and writer rules. Do not mistake these checks for whole-program write authorization.
 
+## Verification
+
+See [verification and native route identity](docs/verification.md) for feature maps, executable journeys and route snapshots.
+
 ## Proof boundaries
 
 The current literal native write and SQL subset does not prove arbitrary durable write call sites, general SQL semantics, complete transaction ownership, external crate purity, macro expansions, generated code, arbitrary module paths, public API leakage, test completeness, or physical resource identity. Cargo test success alone does not prove that every test executed. Dev edges are intentionally excluded from production graph rules. Unmanaged local crates on production paths, custom module path attributes and visible include! calls fail closed; registry and Git dependencies and opaque macro expansion remain external trust boundaries. Cargo metadata requires a committed current lockfile. Source checks inspect conventional directories and target roots, not compiler-expanded source. Do not claim stronger guarantees until the relevant rule has positive, negative and bypass fixtures.

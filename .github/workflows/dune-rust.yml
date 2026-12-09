@@ -41,6 +41,9 @@ jobs:
           cargo +stable fmt --manifest-path fixtures/billing/Cargo.toml --all -- --check
           cargo +stable clippy --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-targets --all-features -- -D warnings
           cargo +stable test --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-features
+          cargo +stable run --locked --bin cargo-dune -- routes:snapshot target/routes-before.json --manifest-path fixtures/billing/app/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- routes:snapshot target/routes-after.json --manifest-path fixtures/billing/app/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- routes:compare target/routes-before.json target/routes-after.json --manifest-path fixtures/billing/app/Cargo.toml
           cargo +stable run --locked --manifest-path fixtures/billing/Cargo.toml -p billing-app -- route:list
           cargo +stable tree --locked --manifest-path fixtures/billing/Cargo.toml --edges normal,build -p billing-app > consumer-graph.txt
           if grep -q aiarmada-dune consumer-graph.txt; then exit 1; fi
