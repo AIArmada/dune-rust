@@ -128,7 +128,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             );
             return Ok(());
         }
-        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare" | "tests"
+        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare" | "commands:snapshot" | "commands:compare" | "tests"
         | "tests:discover" | "tests:shard" | "tests:reconcile" => {
             let manifest =
                 fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
