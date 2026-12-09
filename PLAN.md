@@ -70,7 +70,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 ## Wave 5 — performance and adoption
 
 - [x] Implement repeatable full-check performance baseline; CI measurement pending.
-- [ ] Measure controlled cold-cache performance and workspace scaling; no speculative cache.
+- [x] Author reproducible 1/16/64/128-member synthetic workspace scaling and duplicate ownership regression using the packaged CLI; measurement pending.
+- [ ] Measure controlled cold-cache and real consumer incremental performance; no speculative cache.
 - [x] Author independent seed-copy/context ablation harness and deterministic smoke oracle; CI pending. Real agent efficacy and externally sandboxed execution remain unmeasured.
 - [x] Inspect pinned AIArmada/games native source and author read-only adoption diagnostic trial in CI; verification pending.
 - [ ] Complete actual consumer adoption after generated modules, Redis and native ORM scope are supported.

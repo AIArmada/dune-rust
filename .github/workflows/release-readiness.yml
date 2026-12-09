@@ -35,6 +35,9 @@ jobs:
           cargo install --locked --path "$package" --root target/release-preflight/install
           target/release-preflight/install/bin/cargo-dune --help
           target/release-preflight/install/bin/cargo-dune rules
+      - name: Synthetic workspace scaling and duplicate ownership regression
+        if: matrix.toolchain == 'stable'
+        run: python3 fixtures/scaling/measure.py target/release-preflight/install/bin/cargo-dune
   production:
     name: Production dependency isolation (${{ matrix.profile }})
     runs-on: ubuntu-latest

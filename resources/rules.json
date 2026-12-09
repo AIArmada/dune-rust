@@ -152,7 +152,8 @@
       "fixtures": [
         "test_inventory::tests::detects_omissions_ignored_tests_and_forged_summary",
         "test_inventory::tests::partitions_individual_tests_deterministically",
-        "test_inventory::tests::parses_libtest_listing_and_rejects_custom_outputs"
+        "test_inventory::tests::parses_libtest_listing_and_rejects_custom_outputs",
+        "test_inventory::tests::rustdoc_runs_as_an_atomic_suite_and_reconciles_multiple_groups"
       ]
     },
     {
