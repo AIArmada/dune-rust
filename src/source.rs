@@ -518,6 +518,12 @@ mod tests {
     }
 
     #[test]
+    fn rejects_recursively_nested_conditional_suppressions() {
+        let result = inspect_text("#![cfg_attr(unix, cfg_attr(test, expect(dead_code), ignore))]").unwrap();
+        assert_eq!(result, BTreeSet::from(["no-suppression: expect".into(), "no-suppression: ignore".into()]));
+    }
+
+    #[test]
     fn accepts_forbid_and_attributes_in_strings() {
         assert!(
             inspect_text("#![forbid(unsafe_code)]\nconst TEXT: &str = \"#[ignore]\";")

@@ -60,7 +60,8 @@
       "remediation": "Fix the diagnostic or test",
       "fixtures": [
         "source::tests::rejects_nested_conditional_suppression_and_ignored_tests",
-        "source::tests::accepts_forbid_and_attributes_in_strings"
+        "source::tests::accepts_forbid_and_attributes_in_strings",
+        "source::tests::rejects_recursively_nested_conditional_suppressions"
       ]
     },
     {
@@ -72,7 +73,8 @@
       "fixtures": [
         "source::tests::rejects_custom_paths_and_includes_without_rejecting_embedded_docs",
         "source::tests::fails_on_unparseable_source",
-        "source::tests::direct_source_references_and_declared_out_dir_are_discovered"
+        "source::tests::direct_source_references_and_declared_out_dir_are_discovered",
+        "paths::tests::rejects_symlink_components_and_parent_traversal"
       ]
     },
     {

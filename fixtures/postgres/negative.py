@@ -29,6 +29,11 @@ with tempfile.TemporaryDirectory(prefix="dune-postgres-negative-") as directory:
         assert result.stdout.strip(), result.stderr
         findings = json.loads(result.stdout)["diagnostics"]
         assert any(f["rule"] == rule for f in findings), findings
+    actions.write_text(original.replace('format!("billing:{id}")', 'format!("accounts:{id}")'))
+    result = subprocess.run([str(binary), "check", "--json"], cwd=root, capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout
+    assert result.stdout.strip(), result.stderr
+    assert any(f["rule"] == "write-owner" for f in json.loads(result.stdout)["diagnostics"])
     actions.write_text(original)
     subprocess.run([str(binary), "check"], cwd=root, check=True)
 

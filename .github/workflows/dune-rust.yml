@@ -28,6 +28,8 @@ jobs:
         run: |
           cargo +stable test --locked --workspace --all-features --all-targets
           cargo +stable test --locked --workspace --all-features --doc
+          set -o pipefail
+          cargo +stable test --locked --all-features --lib -- --list --format terse | python3 fixtures/verify-rule-evidence.py core
       - name: Package documentation and archive
         env:
           RUSTDOCFLAGS: -D warnings
