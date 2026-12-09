@@ -9,6 +9,7 @@ mod policy;
 mod provider;
 mod source;
 mod sql;
+mod test_inventory;
 mod verification;
 
 pub use provider::service_provider;
@@ -58,7 +59,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             "--manifest-path" => {
                 manifest = PathBuf::from(args.next().ok_or("missing manifest path")?);
             }
-            _ if matches!(command.as_str(), "verify:run" | "routes:snapshot" | "routes:compare") && !arg.starts_with('-') => {
+            _ if matches!(command.as_str(), "verify:run" | "routes:snapshot" | "routes:compare" | "tests:discover" | "tests:shard" | "tests:reconcile") && !arg.starts_with('-') => {
                 positional.push(arg);
             }
             _ if command == "scaffold" && scaffold_role.is_none() && !arg.starts_with('-') => {
@@ -73,7 +74,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|coverage|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|coverage|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|tests|tests:discover|tests:shard|tests:reconcile> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
@@ -108,7 +109,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             );
             return Ok(());
         }
-        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare" => {
+        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare" | "tests" | "tests:discover" | "tests:shard" | "tests:reconcile" => {
             let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
             let metadata = Metadata::load(&manifest)?;
             let root = &metadata.workspace_root;
@@ -117,6 +118,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 ("verify:run", [name]) => verification::journey(root, name, dry_run),
                 ("routes:snapshot", [output]) => verification::snapshot(root, &manifest, output),
                 ("routes:compare", [before, after]) => verification::compare(root, before, after),
+                ("tests", []) => test_inventory::run(&metadata),
+                ("tests:discover", [output]) => test_inventory::discover(&metadata, output),
+                ("tests:shard", [inventory, selector, output]) => test_inventory::shard(&metadata, inventory, selector, output),
+                ("tests:reconcile", [inventory, receipts @ ..]) if !receipts.is_empty() => test_inventory::reconcile(&metadata, inventory, receipts),
                 _ => Err(format!("invalid arguments for {command}")),
             };
         }
@@ -207,16 +212,7 @@ fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
             "warnings",
         ],
     )?;
-    cargo(
-        root,
-        &[
-            "test",
-            "--locked",
-            "--workspace",
-            "--all-features",
-            "--all-targets",
-        ],
-    )?;
+    test_inventory::run(metadata)?;
     if metadata.members().any(|package| {
         package.targets.iter().any(|target| {
             target

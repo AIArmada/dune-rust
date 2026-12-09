@@ -108,6 +108,18 @@
       "fixtures": [
         "verification::tests::validates_canonical_feature_maps_without_counting_hidden_headings"
       ]
+    },
+    {
+      "id": "test-integrity",
+      "summary": "Reconcile standard libtest identities and shard receipts",
+      "proof": "Cargo test artifacts, list and ignored discovery, exact execution names, counts, SHA-256 output and revision-bound inventory",
+      "limits": "Standard libtest only; doctests run separately, custom harnesses and arbitrary test code are trust boundaries",
+      "remediation": "Run all standard libtest tests without suppression and reconcile every shard",
+      "fixtures": [
+        "test_inventory::tests::detects_omissions_ignored_tests_and_forged_summary",
+        "test_inventory::tests::partitions_individual_tests_deterministically",
+        "test_inventory::tests::parses_libtest_listing_and_rejects_custom_outputs"
+      ]
     }
   ]
 }

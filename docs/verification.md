@@ -5,3 +5,16 @@ Feature maps live in verify/feature-map/*.md with exactly these ordered H2 secti
 The optional verify/harness.json contains schema 1 and a journeys map. Each journey declares launch, doctor, drive, evidence, cleanup (nonempty argv arrays), and nonempty artifact paths strictly under verify/evidence/<journey>/. Run cargo dune verify:run <journey> --dry-run to preview, then without --dry-run. Execute only trusted project code; Dune is not a sandbox. Cleanup runs after stage failure, and fresh nonempty evidence files must survive cleanup. Existing artifacts and symlinks are rejected, not silently removed.
 
 For route identity, run cargo dune routes:snapshot target/routes-before.json --manifest-path <app/Cargo.toml>, repeat after conversion, and run cargo dune routes:compare target/routes-before.json target/routes-after.json --manifest-path <app/Cargo.toml>. Snapshot uses Laravel's native route:list --json -v, retains all returned metadata, and normalizes row order only. Choose the application manifest explicitly in multi-app workspaces. Evidence output paths are workspace-relative and never overwritten.
+
+## Strict standard libtest verification
+
+Dune uses native Cargo compilation and the standard libtest harness. cargo dune tests builds all workspace test targets and features, lists each compiled test executable, rejects ignored tests and unsupported listing formats, runs exact identities, and reconciles every successful execution and summary count. cargo dune ci adds rustfmt, Clippy and native rustdoc tests; doctest identities are not yet reconciled. No arbitrary thread or shard-worker limit is imposed.
+
+Distributed evidence commands (run at a clean Git workspace root; put evidence in an ignored target directory):
+
+    cargo dune tests:discover target/dune/inventory.json
+    cargo dune tests:shard target/dune/inventory.json 1/2 target/dune/shard-1.json
+    cargo dune tests:shard target/dune/inventory.json 2/2 target/dune/shard-2.json
+    cargo dune tests:reconcile target/dune/inventory.json target/dune/shard-1.json target/dune/shard-2.json
+
+Each shard rebuilds and rediscovers the same source, lockfile, toolchain and test identities. Test identities are partitioned deterministically across shards, including individual tests within a binary. Receipts include exact standard libtest stdout and SHA-256 bindings; reconciliation independently parses the receipts, checks assignment, rejects duplicates and omissions and requires zero ignored/failed/measured tests. CI is responsible for trusted checkouts, toolchains, environment and artifact transport. A receipt is not a cryptographic signature or proof against malicious test code. Custom harnesses, benchmark runners, runtime-generated tests and doctest identity reconciliation are outside this proof.

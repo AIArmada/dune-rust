@@ -16,7 +16,7 @@ pub struct Metadata {
 
 #[derive(Debug, Deserialize)]
 pub struct Package {
-    id: String,
+    pub id: String,
     pub name: String,
     source: Option<String>,
     pub manifest_path: PathBuf,

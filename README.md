@@ -96,7 +96,7 @@ See [native durable ownership](docs/durable-ownership.md) for the bounded litera
 
 ## Verification
 
-See [verification and native route identity](docs/verification.md) for feature maps, executable journeys and route snapshots.
+Use cargo dune tests for strict standard-libtest identity checks; use discovery, sharding and reconciliation commands for distributed evidence. See [verification and native route identity](docs/verification.md) for feature maps, executable journeys and route snapshots.
 
 ## Proof boundaries
 

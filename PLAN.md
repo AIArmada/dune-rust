@@ -55,8 +55,9 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 
 ## Wave 4 — verification and CI integrity
 
-- [ ] Discover test identities across supported targets, reject ignored tests and hidden selection, reconcile execution receipts and detect omissions.
-- [ ] Distributed deterministic shards and SHA-256-bound evidence without arbitrary worker limits.
+- [x] Author Cargo artifact discovery, standard-libtest identity and ignored-test detection, exact execution reconciliation; CI pending.
+- [ ] Expand support to doctest identity reconciliation and nonstandard harness detection.
+- [x] Author deterministic per-test sharding, revision/lock/toolchain-bound inventory and SHA-256 receipt reconciliation; CI pending.
 - [x] Author feature-map validation and verification journeys with safe paths, literal argv, cleanup and nonempty evidence; CI pending.
 - [x] Author native Laravel route:list JSON snapshot and compare; CI pending.
 - [ ] Add native console command identity snapshot and public contract verification.
