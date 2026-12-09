@@ -101,6 +101,8 @@ enum Role {
     Feature,
     Adapter,
     Composition,
+    Application,
+    Package,
     Tooling,
 }
 
@@ -111,6 +113,14 @@ struct Manifest {
     role: Role,
     feature: Option<String>,
     #[serde(default)]
+    owns: Vec<String>,
+    #[serde(default)]
+    features: BTreeMap<String, Feature>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Feature {
     owns: Vec<String>,
 }
 
@@ -149,6 +159,11 @@ fn permitted(from: &Manifest, to: &Manifest) -> bool {
             to.role,
             Role::Shared | Role::Api | Role::Feature | Role::Adapter
         ),
+        Role::Application => matches!(
+            to.role,
+            Role::Shared | Role::Api | Role::Feature | Role::Adapter | Role::Package
+        ),
+        Role::Package => matches!(to.role, Role::Shared | Role::Api | Role::Package),
         Role::Tooling => matches!(to.role, Role::Shared | Role::Tooling),
     }
 }
@@ -195,28 +210,24 @@ impl Catalog {
                     package.name
                 ));
             }
-            for resource in &manifest.owns {
-                if !valid_resource(resource) {
-                    findings.push(format!(
-                        "resource-owner: {}: invalid resource {resource}",
-                        package.name
-                    ));
-                    continue;
+            let modular = matches!(manifest.role, Role::Application | Role::Package);
+            if !modular && !manifest.features.is_empty() {
+                findings.push(format!(
+                    "manifest: {}: features map is only for application or package roles",
+                    package.name
+                ));
+            }
+            if let Some(feature) = &manifest.feature {
+                for resource in &manifest.owns {
+                    catalog.declare(package, feature, resource, &mut findings);
                 }
-                if let Some(previous) = catalog.resources.get(resource) {
-                    findings.push(format!(
-                        "resource-owner: {resource}: {} and {}",
-                        previous.package, package.name
-                    ));
-                } else if let Some(feature) = &manifest.feature {
-                    catalog.resources.insert(
-                        resource.clone(),
-                        Ownership {
-                            resource: resource.clone(),
-                            feature: feature.clone(),
-                            package: package.name.clone(),
-                        },
-                    );
+            }
+            for (feature, declaration) in &manifest.features {
+                if !valid_name(feature) {
+                    findings.push(format!("manifest: {}: invalid feature {feature}", package.name));
+                }
+                for resource in &declaration.owns {
+                    catalog.declare(package, feature, resource, &mut findings);
                 }
             }
             catalog.manifests.insert(package.id.clone(), manifest);
@@ -235,6 +246,37 @@ impl Catalog {
             }
         }
         (catalog, findings)
+    }
+
+    fn declare(
+        &mut self,
+        package: &Package,
+        feature: &str,
+        resource: &str,
+        findings: &mut Vec<String>,
+    ) {
+        if !valid_resource(resource) {
+            findings.push(format!(
+                "resource-owner: {}: invalid resource {resource}",
+                package.name
+            ));
+            return;
+        }
+        if let Some(previous) = self.resources.get(resource) {
+            findings.push(format!(
+                "resource-owner: {resource}: {}::{} and {}::{feature}",
+                previous.package, previous.feature, package.name
+            ));
+        } else {
+            self.resources.insert(
+                resource.to_owned(),
+                Ownership {
+                    resource: resource.to_owned(),
+                    feature: feature.to_owned(),
+                    package: package.name.clone(),
+                },
+            );
+        }
     }
 
     pub fn inventory(&self, resource: Option<&str>) -> Vec<&Ownership> {
@@ -354,6 +396,27 @@ mod tests {
             "billing"
         );
         assert!(catalog.inventory(Some("table:missing")).is_empty());
+    }
+
+    #[test]
+    fn native_application_and_package_own_resources_without_feature_crates() {
+        let mut metadata = metadata();
+        metadata.packages[1].metadata["dune"] = json!({
+            "schema": 1, "role": "application",
+            "features": {"billing": {"owns": ["table:invoices"]}}
+        });
+        metadata.packages[2].metadata["dune"] = json!({
+            "schema": 1, "role": "package",
+            "features": {"orders": {"owns": ["table:orders"]}}
+        });
+        let (catalog, findings) = Catalog::build(&metadata);
+        assert!(findings.is_empty());
+        assert!(catalog.edges(&metadata).is_empty());
+        assert_eq!(catalog.inventory(Some("table:invoices"))[0].feature, "billing");
+        metadata.packages[2].metadata["dune"]["features"]["orders"]["owns"] =
+            json!(["table:invoices"]);
+        let (_, findings) = Catalog::build(&metadata);
+        assert!(findings.iter().any(|finding| finding.starts_with("resource-owner: table:invoices")));
     }
 
     #[test]

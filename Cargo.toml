@@ -10,7 +10,7 @@ readme = "README.md"
 keywords = ["laravel", "architecture", "agents", "governance"]
 categories = ["development-tools"]
 publish = false
-include = ["/src/", "/tests/", "/docs/", "/README.md", "/LICENSE", "/AGENTS.md", "/PLAN.md", "/Cargo.lock"]
+include = ["/src/", "/resources/", "/tests/", "/docs/", "/README.md", "/LICENSE", "/AGENTS.md", "/PLAN.md", "/Cargo.lock"]
 
 [lib]
 name = "aiarmada_dune"

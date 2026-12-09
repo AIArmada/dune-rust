@@ -13,24 +13,24 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - Prefer the stable toolchain and stable APIs. Introduce compiler-internal/nightly dependencies only after a documented necessity and an explicit decision.
 - Do not suppress diagnostics, create parallel implementations, add compatibility shims, or weaken an invariant to make a consumer pass.
 
-## Wave 0 — foundation (implemented, execution verification pending)
+## Wave 0 — foundation (verified on 9495e4e)
 
 - [x] Cargo CLI, strict package metadata schema, resolved workspace dependency direction.
 - [x] Logical resource catalog, deterministic inventory, transitive development-only boundary.
 - [x] Source AST suppression check and native CI command.
 - [x] Core unit fixtures and initial sample consumer.
 - [x] Native library crate, service provider, command and Laravel application integration fixture authored.
-- [ ] Verify native provider command success/failure and a real Laravel application consumer against the pinned framework.
-- [ ] Build, format, Clippy, unit tests, consumer smoke test and exact-head CI green.
+- [x] Verify native provider command success/failure and a real Laravel application consumer against the pinned framework. CI 48375808225.
+- [x] Build, format, Clippy, unit tests, consumer smoke test and exact-head CI green. CI 48375808225.
 - [x] Generate and commit Cargo.lock for the package and Laravel consumer.
-- [ ] Validate package naming and release metadata.
+- [x] Validate local Cargo package archive and metadata. CI 48375808225; registry publication remains disabled.
 
 ## Wave 1 — adoption and native agent context
 
-- [ ] Define focused crate, workspace and application profiles; avoid forcing multi-crate layout for small libraries where the same invariant can be established with native module privacy.
-- [ ] Implement install/sync --dry-run, managed-file ownership, atomic writes, drift doctor, and no destructive overwrites.
-- [ ] Publish AGENTS.md and canonical dune-development skill with bootstrap/conversion, rules/remediation and verification references.
-- [ ] Add scaffold previews for role crates, feature API/implementation and composition; use Cargo-native manifests.
+- [x] Define focused package, workspace and application catalog profiles; no mandatory crate per feature. Module-level enforcement remains Wave 2.
+- [x] Author install/sync --dry-run, managed-file ownership, per-file atomic writes, drift doctor and conflict rejection; exact-head verification pending.
+- [x] Author AGENTS.md managed block and native dune-development skill with references; exact-head verification pending.
+- [ ] Expand initial metadata scaffold preview into role and feature source templates; no speculative source rewriting.
 - [ ] Consumer proof: focused Laravel package, canonical Laravel Rust application, development CLI host and Laravel Cargo monorepo. No default framework features forced onto consumers.
 
 ## Wave 2 — architecture and API proof

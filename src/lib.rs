@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod adoption;
 mod policy;
 mod provider;
 mod source;
@@ -24,8 +25,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let command = args.next().unwrap_or_else(|| "help".to_owned());
     let mut manifest = PathBuf::from("Cargo.toml");
     let mut resource = None;
+    let mut dry_run = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--dry-run" if matches!(command.as_str(), "install" | "sync") => dry_run = true,
             "--manifest-path" => {
                 manifest = PathBuf::from(args.next().ok_or("missing manifest path")?);
             }
@@ -38,12 +41,21 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|ci> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|ci|install|sync|doctor|scaffold> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
         "rules" => {
             println!("{}", RULES.trim());
+            return Ok(());
+        }
+        "install" | "sync" | "doctor" => {
+            let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
+            let metadata = Metadata::load(&manifest)?;
+            return adoption::manage(&metadata.workspace_root, &command, dry_run);
+        }
+        "scaffold" => {
+            print!("{}", adoption::SCAFFOLD);
             return Ok(());
         }
         "check" | "inventory" | "ci" => {}

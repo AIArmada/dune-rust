@@ -1,0 +1,3 @@
+# Bootstrap
+
+Install Dune as a standalone Cargo command, not a normal or build dependency. Read the installed Laravel Rust documentation. Run cargo dune scaffold to preview metadata and select application, package or multi-crate roles. Inventory existing routes, handlers, models, jobs, workflows and resource ownership before conversion. Preserve native src/app.rs and public behavior. Run cargo dune install --dry-run, then cargo dune install. Read the generated agent context and run doctor. Declare each logical durable resource exactly once. Do not claim that a catalog entry proves actual write-site safety.

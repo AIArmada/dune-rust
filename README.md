@@ -10,6 +10,10 @@ This is the initial foundation of AIArmada/dune-rust. It is a native Laravel Rus
 
 From a consumer workspace root:
 
+    cargo dune scaffold
+    cargo dune install --dry-run
+    cargo dune install
+    cargo dune doctor
     cargo dune rules
     cargo dune inventory
     cargo dune inventory table:invoices
@@ -45,11 +49,22 @@ Use native Laravel Rust application conventions by default; multi-crate projects
 | feature | shared, api |
 | adapter | shared, api |
 | composition | shared, api, feature, adapter |
+| application | shared, api, feature, adapter, package |
+| package | shared, api, package |
 | tooling | shared, tooling |
 
 Only a composition crate wires concrete features and adapters. Features own their business operations and persistence contracts. Keep private internals non-public. Public APIs expose owned DTOs, enums and narrow traits, not database connections or framework-specific request types. Prefer explicit injected collaborators over globals and service locators. Keep transactions in owning use cases and use native Rust/SQLx APIs at the persistence boundary. These semantic recommendations are not all enforced by this initial CLI.
 
-In the initial multi-crate profile, each workspace member declares its role using Cargo package metadata:
+For native single-crate Laravel applications and focused packages, use the application or package role and declare local feature ownership without adding crates:
+
+    [package.metadata.dune]
+    schema = 1
+    role = "application"
+
+    [package.metadata.dune.features.billing]
+    owns = ["table:invoices"]
+
+This records ownership, not call-site proof. Keep existing Laravel directory and module conventions. In the multi-crate profile, each workspace member declares its role using Cargo package metadata:
 
     [package.metadata.dune]
     schema = 1
@@ -66,8 +81,12 @@ An api crate declares the same feature identity without owns. Roles other than f
 - Transitive development-only governance dependency detection.
 - AST-based detection of allow, expect, ignore and nested cfg_attr suppressions in scanned conventional Rust source and Cargo target roots.
 - Deterministic inventory JSON, diagnostic ordering, and a nonzero exit on findings.
-- Native Laravel service provider and command (verification pending); native CI orchestration: rustfmt, Clippy, all-target workspace tests and library doctests, without test filters.
+- Native Laravel service provider and command; native CI orchestration: rustfmt, Clippy, all-target workspace tests and library doctests, without test filters.
 - Positive and adversarial unit fixtures and a native sample consumer workspace.
+
+## Managed adoption
+
+Install and sync publish AGENTS.md (preserving unrelated content) and the native dune-development skill with references. Use --dry-run to preview and doctor to detect drift. Managed files with local edits or ambiguous markers are rejected; no silent overwrite. Each file is atomically replaced, with all conflicts checked before writing; the multi-file operation is not a filesystem transaction and concurrent editors are not supported. The scaffold command prints a metadata example; it does not rewrite Cargo manifests or application source.
 
 ## Proof boundaries
 

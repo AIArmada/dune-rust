@@ -1,0 +1,202 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+const START: &str = "<!-- dune-rust:start -->";
+const END: &str = "<!-- dune-rust:end -->";
+const GUIDANCE: &str = include_str!("../resources/guidance.md");
+const SKILL: &str = include_str!("../resources/skill.md");
+const BOOTSTRAP: &str = include_str!("../resources/bootstrap.md");
+const REMEDIATION: &str = include_str!("../resources/remediation.md");
+const VERIFICATION: &str = include_str!("../resources/verification.md");
+const STATE: &str = ".dune/managed.json";
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+pub const SCAFFOLD: &str = "[package.metadata.dune]\nschema = 1\nrole = \"application\"\n\n[package.metadata.dune.features.billing]\nowns = [\"table:invoices\"]\n\nFor a focused Laravel library use role = \"package\". Preserve native src/app.rs, routes, handlers, models and migrations. For multi-crate workspaces use the documented role matrix.\n";
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct State {
+    files: BTreeMap<String, String>,
+}
+
+fn templates() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("AGENTS.md".into(), format!("{START}\n{GUIDANCE}{END}\n")),
+        (".agents/skills/dune-development/SKILL.md".into(), SKILL.into()),
+        (".agents/skills/dune-development/references/bootstrap.md".into(), BOOTSTRAP.into()),
+        (".agents/skills/dune-development/references/remediation.md".into(), REMEDIATION.into()),
+        (".agents/skills/dune-development/references/verification.md".into(), VERIFICATION.into()),
+    ])
+}
+
+fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    let mut path = root.to_owned();
+    for component in Path::new(relative).components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(format!("managed-file: invalid path {relative}"));
+        };
+        path.push(name);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!("managed-file: symlink {}", path.display()));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("managed-file: {}: {error}", path.display())),
+        }
+    }
+    Ok(path)
+}
+
+fn read(root: &Path, name: &str) -> Result<Option<String>, String> {
+    let path = safe_path(root, name)?;
+    match fs::read_to_string(&path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("managed-file: {name}: {error}")),
+    }
+}
+
+fn agents(existing: &str, previous: Option<&str>, desired: &str) -> Result<String, String> {
+    let count_start = existing.matches(START).count();
+    let count_end = existing.matches(END).count();
+    match (count_start, count_end, previous) {
+        (0, 0, None) => {
+            let separator = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
+            Ok(format!("{existing}{separator}{desired}"))
+        }
+        (1, 1, Some(previous)) if existing.matches(previous).count() == 1 => {
+            Ok(existing.replacen(previous, desired, 1))
+        }
+        (1, 1, None) if existing.contains(desired) => Ok(existing.to_owned()),
+        _ => Err("managed-file: AGENTS.md managed block drift or ambiguous markers".into()),
+    }
+}
+
+fn atomic_write(root: &Path, name: &str, content: &str) -> Result<(), String> {
+    let path = safe_path(root, name)?;
+    let parent = path.parent().ok_or("managed-file: missing parent")?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let temporary = parent.join(format!(".dune-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary).map_err(|error| error.to_string())?;
+    let result = file.write_all(content.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| fs::rename(&temporary, &path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(|error| format!("managed-file: {name}: {error}"))
+}
+
+pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
+    let previous_state = read(root, STATE)?;
+    let previous: State = previous_state.as_deref().map(serde_json::from_str).transpose().map_err(|error| format!("managed-file: state: {error}"))?.unwrap_or_default();
+    let desired = templates();
+    if previous.files.keys().any(|name| !desired.contains_key(name)) {
+        return Err("managed-file: unknown managed file in state".into());
+    }
+    let mut changes = BTreeMap::new();
+    for (name, content) in &desired {
+        let existing = read(root, name)?;
+        let old = previous.files.get(name).map(String::as_str);
+        let next = if name == "AGENTS.md" {
+            agents(existing.as_deref().unwrap_or_default(), old, content)?
+        } else {
+            if let Some(current) = &existing
+                && current != content
+                && Some(current.as_str()) != old
+            {
+                return Err(format!("managed-file: {name}: refusing to overwrite unmanaged or edited content"));
+            }
+            if existing.is_none() && old.is_some() {
+                return Err(format!("managed-file: {name}: managed file deleted"));
+            }
+            content.clone()
+        };
+        if existing.as_deref() != Some(next.as_str()) {
+            changes.insert(name.clone(), next);
+        }
+    }
+    let state = serde_json::to_string_pretty(&State { files: desired }).map_err(|error| error.to_string())? + "\n";
+    if previous_state.as_deref() != Some(&state) {
+        changes.insert(STATE.to_owned(), state);
+    }
+    if command == "doctor" && !changes.is_empty() {
+        return Err(format!("managed-file: missing or outdated: {}", changes.keys().cloned().collect::<Vec<_>>().join(", ")));
+    }
+    for name in changes.keys() {
+        println!("{} {name}", if dry_run { "would update" } else { "update" });
+    }
+    if command != "doctor" && !dry_run {
+        for (name, content) in changes.iter().filter(|(name, _)| name.as_str() != STATE) {
+            atomic_write(root, name, content)?;
+        }
+        if let Some(content) = changes.get(STATE) {
+            atomic_write(root, STATE, content)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestRoot(PathBuf);
+
+    impl TestRoot {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("dune-adoption-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+    }
+
+    impl Drop for TestRoot {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn dry_run_install_sync_doctor_and_preserve_user_text() {
+        let root = TestRoot::new();
+        fs::write(root.0.join("AGENTS.md"), "# User instructions\n").unwrap();
+        manage(&root.0, "install", true).unwrap();
+        assert!(!root.0.join(".dune").exists());
+        assert!(manage(&root.0, "doctor", false).is_err());
+        manage(&root.0, "install", false).unwrap();
+        manage(&root.0, "sync", false).unwrap();
+        manage(&root.0, "doctor", false).unwrap();
+        assert!(fs::read_to_string(root.0.join("AGENTS.md")).unwrap().starts_with("# User instructions\n"));
+        let skill = root.0.join(".agents/skills/dune-development/SKILL.md");
+        fs::write(&skill, "local edit").unwrap();
+        assert!(manage(&root.0, "sync", false).is_err());
+        assert_eq!(fs::read_to_string(skill).unwrap(), "local edit");
+    }
+
+    #[test]
+    fn rejects_ambiguous_agents_markers_without_writing() {
+        let root = TestRoot::new();
+        fs::write(root.0.join("AGENTS.md"), START).unwrap();
+        assert!(manage(&root.0, "install", false).is_err());
+        assert!(!root.0.join(".dune").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_agent_directory() {
+        let root = TestRoot::new();
+        let outside = TestRoot::new();
+        std::os::unix::fs::symlink(&outside.0, root.0.join(".agents")).unwrap();
+        assert!(manage(&root.0, "install", false).is_err());
+        assert!(!root.0.join("AGENTS.md").exists());
+        assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
+    }
+}
