@@ -1,0 +1,315 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Debug, Deserialize)]
+pub struct Metadata {
+    pub packages: Vec<Package>,
+    pub workspace_members: BTreeSet<String>,
+    pub workspace_root: PathBuf,
+    resolve: Option<Resolve>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Package {
+    id: String,
+    pub name: String,
+    pub manifest_path: PathBuf,
+    pub targets: Vec<Target>,
+    metadata: Value,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Target {
+    pub kind: Vec<String>,
+    pub src_path: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+struct Resolve {
+    nodes: Vec<Node>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Node {
+    id: String,
+    deps: Vec<Edge>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Edge {
+    pkg: String,
+    dep_kinds: Vec<Kind>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Kind {
+    kind: Option<String>,
+}
+
+impl Edge {
+    fn production(&self) -> bool {
+        self.dep_kinds.is_empty()
+            || self.dep_kinds.iter().any(|kind| kind.kind.as_deref() != Some("dev"))
+    }
+}
+
+impl Metadata {
+    pub fn load(manifest: &Path) -> Result<Self, String> {
+        let output = Command::new("cargo")
+            .args(["metadata", "--format-version", "1", "--all-features", "--manifest-path"])
+            .arg(manifest)
+            .current_dir(manifest.parent().ok_or("manifest has no parent")?)
+            .output()
+            .map_err(|error| format!("cargo metadata: {error}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        let metadata: Self = serde_json::from_slice(&output.stdout)
+            .map_err(|error| format!("cargo metadata: {error}"))?;
+        if metadata.resolve.is_none() {
+            return Err("cargo metadata did not return a resolved graph".to_owned());
+        }
+        Ok(metadata)
+    }
+
+    pub fn members(&self) -> impl Iterator<Item = &Package> {
+        self.packages.iter().filter(|package| self.workspace_members.contains(&package.id))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Role {
+    Shared,
+    Api,
+    Feature,
+    Adapter,
+    Composition,
+    Tooling,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    schema: u32,
+    role: Role,
+    feature: Option<String>,
+    #[serde(default)]
+    owns: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct Ownership {
+    resource: String,
+    feature: String,
+    package: String,
+}
+
+#[derive(Default)]
+pub struct Catalog {
+    manifests: BTreeMap<String, Manifest>,
+    resources: BTreeMap<String, Ownership>,
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'_')
+}
+
+fn valid_resource(resource: &str) -> bool {
+    resource.split_once(':').is_some_and(|(kind, name)| {
+        matches!(kind, "table" | "store" | "stream") && valid_name(name)
+    })
+}
+
+fn permitted(from: &Manifest, to: &Manifest) -> bool {
+    match from.role {
+        Role::Shared => to.role == Role::Shared,
+        Role::Api | Role::Feature | Role::Adapter => matches!(to.role, Role::Shared | Role::Api),
+        Role::Composition => matches!(to.role, Role::Shared | Role::Api | Role::Feature | Role::Adapter),
+        Role::Tooling => matches!(to.role, Role::Shared | Role::Tooling),
+    }
+}
+
+impl Catalog {
+    pub fn build(metadata: &Metadata) -> (Self, Vec<String>) {
+        let mut catalog = Self::default();
+        let mut findings = Vec::new();
+        let mut identities = BTreeSet::new();
+        let mut members: Vec<_> = metadata.members().collect();
+        members.sort_by(|left, right| left.id.cmp(&right.id));
+        for package in members {
+            let manifest: Manifest = match serde_json::from_value(package.metadata["dune"].clone()) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    findings.push(format!("manifest: {}: {error}", package.name));
+                    continue;
+                }
+            };
+            if manifest.schema != 1 {
+                findings.push(format!("manifest: {}: unsupported schema", package.name));
+            }
+            let feature_role = matches!(manifest.role, Role::Api | Role::Feature);
+            if feature_role != manifest.feature.is_some()
+                || manifest.feature.as_deref().is_some_and(|name| !valid_name(name))
+            {
+                findings.push(format!("manifest: {}: api and feature require a valid feature identity; other roles must omit it", package.name));
+            }
+            if let Some(feature) = &manifest.feature {
+                if !identities.insert((format!("{:?}", manifest.role), feature.clone())) {
+                    findings.push(format!("manifest: {}: duplicate {:?} for {feature}", package.name, manifest.role));
+                }
+            }
+            if manifest.role != Role::Feature && !manifest.owns.is_empty() {
+                findings.push(format!("resource-owner: {}: only feature crates may declare resources", package.name));
+            }
+            for resource in &manifest.owns {
+                if !valid_resource(resource) {
+                    findings.push(format!("resource-owner: {}: invalid resource {resource}", package.name));
+                    continue;
+                }
+                if let Some(previous) = catalog.resources.get(resource) {
+                    findings.push(format!("resource-owner: {resource}: {} and {}", previous.package, package.name));
+                } else if let Some(feature) = &manifest.feature {
+                    catalog.resources.insert(resource.clone(), Ownership {
+                        resource: resource.clone(),
+                        feature: feature.clone(),
+                        package: package.name.clone(),
+                    });
+                }
+            }
+            catalog.manifests.insert(package.id.clone(), manifest);
+        }
+        for package in metadata.members() {
+            if let Some(manifest) = catalog.manifests.get(&package.id) {
+                if manifest.role == Role::Feature && !catalog.manifests.values().any(|candidate| {
+                    candidate.role == Role::Api && candidate.feature == manifest.feature
+                }) {
+                    findings.push(format!("manifest: {}: feature requires a matching API crate", package.name));
+                }
+            }
+        }
+        (catalog, findings)
+    }
+
+    pub fn inventory(&self, resource: Option<&str>) -> Vec<&Ownership> {
+        self.resources.values().filter(|row| resource.is_none_or(|name| row.resource == name)).collect()
+    }
+
+    pub fn edges(&self, metadata: &Metadata) -> Vec<String> {
+        let mut findings = Vec::new();
+        let Some(resolve) = &metadata.resolve else {
+            return vec!["manifest: missing resolved dependency graph".to_owned()];
+        };
+        let nodes: BTreeMap<_, _> = resolve.nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+        let packages: BTreeMap<_, _> = metadata.packages.iter().map(|package| (package.id.as_str(), package)).collect();
+        for package in metadata.members() {
+            let Some(from) = self.manifests.get(&package.id) else {
+                continue;
+            };
+            let Some(node) = nodes.get(package.id.as_str()) else {
+                findings.push(format!("manifest: {}: missing graph node", package.name));
+                continue;
+            };
+            for edge in node.deps.iter().filter(|edge| edge.production()) {
+                if let Some(to) = self.manifests.get(&edge.pkg) {
+                    if !permitted(from, to) {
+                        findings.push(format!("layer-direction: {} -> {}", package.name, packages.get(edge.pkg.as_str()).map_or(edge.pkg.as_str(), |target| target.name.as_str())));
+                    }
+                }
+            }
+            if from.role == Role::Tooling {
+                continue;
+            }
+            let mut visited = BTreeSet::new();
+            let mut pending = vec![package.id.as_str()];
+            while let Some(id) = pending.pop() {
+                if !visited.insert(id) {
+                    continue;
+                }
+                if id != package.id && (self.manifests.get(id).is_some_and(|manifest| manifest.role == Role::Tooling)
+                    || packages.get(id).is_some_and(|target| target.name == "aiarmada-dune")) {
+                    findings.push(format!("development-only: {} reaches {id}", package.name));
+                }
+                if let Some(node) = nodes.get(id) {
+                    pending.extend(node.deps.iter().filter(|edge| edge.production()).map(|edge| edge.pkg.as_str()));
+                } else {
+                    findings.push(format!("manifest: {}: unresolved dependency {id}", package.name));
+                }
+            }
+        }
+        findings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn metadata() -> Metadata {
+        serde_json::from_value(json!({
+            "workspace_root": "/workspace",
+            "workspace_members": ["api", "billing", "orders", "orders-api"],
+            "packages": [
+                {"id":"api","name":"billing-api","manifest_path":"/workspace/api/Cargo.toml","targets":[],"metadata":{"dune":{"schema":1,"role":"api","feature":"billing"}}},
+                {"id":"billing","name":"billing","manifest_path":"/workspace/billing/Cargo.toml","targets":[],"metadata":{"dune":{"schema":1,"role":"feature","feature":"billing","owns":["table:invoices"]}}},
+                {"id":"orders","name":"orders","manifest_path":"/workspace/orders/Cargo.toml","targets":[],"metadata":{"dune":{"schema":1,"role":"feature","feature":"orders","owns":["table:orders"]}}},
+                {"id":"orders-api","name":"orders-api","manifest_path":"/workspace/orders-api/Cargo.toml","targets":[],"metadata":{"dune":{"schema":1,"role":"api","feature":"orders"}}}
+            ],
+            "resolve":{"nodes":[
+                {"id":"api","deps":[]},
+                {"id":"billing","deps":[{"pkg":"api","dep_kinds":[{"kind":null}]}]},
+                {"id":"orders","deps":[{"pkg":"api","dep_kinds":[{"kind":null}]}]},
+                {"id":"orders-api","deps":[]}
+            ]}
+        })).unwrap()
+    }
+
+    #[test]
+    fn accepts_public_contract_and_resolves_owner() {
+        let metadata = metadata();
+        let (catalog, findings) = Catalog::build(&metadata);
+        assert!(findings.is_empty());
+        assert!(catalog.edges(&metadata).is_empty());
+        assert_eq!(catalog.inventory(Some("table:invoices"))[0].package, "billing");
+        assert!(catalog.inventory(Some("table:missing")).is_empty());
+    }
+
+    #[test]
+    fn rejects_duplicate_resource() {
+        let mut metadata = metadata();
+        metadata.packages[2].metadata["dune"]["owns"] = json!(["table:invoices"]);
+        let (_, findings) = Catalog::build(&metadata);
+        assert!(findings.iter().any(|finding| finding.starts_with("resource-owner: table:invoices")));
+    }
+
+    #[test]
+    fn rejects_private_feature_edge_even_through_dependency_alias() {
+        let mut metadata = metadata();
+        metadata.resolve.as_mut().unwrap().nodes[2].deps[0].pkg = "billing".into();
+        let (catalog, _) = Catalog::build(&metadata);
+        assert_eq!(catalog.edges(&metadata), ["layer-direction: orders -> billing"]);
+    }
+
+    #[test]
+    fn rejects_transitive_tooling_but_allows_dev_edge() {
+        let mut metadata = metadata();
+        metadata.packages.push(serde_json::from_value(json!({
+            "id":"tool","name":"aiarmada-dune","manifest_path":"/tool/Cargo.toml","targets":[],"metadata":null
+        })).unwrap());
+        let resolve = metadata.resolve.as_mut().unwrap();
+        resolve.nodes.push(Node { id: "tool".into(), deps: vec![] });
+        resolve.nodes[0].deps.push(Edge { pkg: "tool".into(), dep_kinds: vec![Kind { kind: None }] });
+        let (catalog, _) = Catalog::build(&metadata);
+        assert!(catalog.edges(&metadata).iter().any(|finding| finding.starts_with("development-only: orders")));
+        metadata.resolve.as_mut().unwrap().nodes[0].deps[0].dep_kinds[0].kind = Some("dev".into());
+        assert!(catalog.edges(&metadata).is_empty());
+    }
+}

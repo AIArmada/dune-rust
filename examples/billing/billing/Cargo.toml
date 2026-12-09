@@ -1,0 +1,13 @@
+[package]
+name = "billing"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+billing-api = { path = "../billing-api" }
+
+[package.metadata.dune]
+schema = 1
+role = "feature"
+feature = "billing"
+owns = ["table:invoices"]

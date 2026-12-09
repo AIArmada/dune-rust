@@ -1,0 +1,20 @@
+[package]
+name = "aiarmada-dune"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Agent-first architecture governance for Rust workspaces"
+publish = false
+
+[[bin]]
+name = "cargo-dune"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+syn = { version = "2", features = ["full", "visit", "parsing"] }
+
+[package.metadata.dune]
+schema = 1
+role = "tooling"

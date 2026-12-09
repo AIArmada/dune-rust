@@ -1,0 +1,9 @@
+[package]
+name = "billing-api"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.dune]
+schema = 1
+role = "api"
+feature = "billing"

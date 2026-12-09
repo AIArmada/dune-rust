@@ -1,0 +1,28 @@
+name: Dune Rust
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Format
+        run: cargo +stable fmt --all -- --check
+      - name: Clippy
+        run: cargo +stable clippy --workspace --all-targets --all-features -- -D warnings
+      - name: Test
+        run: cargo +stable test --workspace --all-features
+      - name: Consumer smoke
+        run: |
+          cargo +stable run --bin cargo-dune -- check --manifest-path examples/billing/Cargo.toml
+          cargo +stable run --bin cargo-dune -- inventory table:invoices --manifest-path examples/billing/Cargo.toml
+          cargo +stable test --manifest-path examples/billing/Cargo.toml --workspace --all-features
