@@ -83,7 +83,21 @@ fn valid_redis_name(value: &str) -> bool {
 }
 
 fn database_escape(name: &str) -> bool {
-    matches!(name, "connection" | "default_connection" | "using_connection" | "raw" | "schema" | "query" | "statement" | "unprepared" | "begin_transaction" | "outside_transaction" | "add_connection" | "remove_connection")
+    matches!(
+        name,
+        "connection"
+            | "default_connection"
+            | "using_connection"
+            | "raw"
+            | "schema"
+            | "query"
+            | "statement"
+            | "unprepared"
+            | "begin_transaction"
+            | "outside_transaction"
+            | "add_connection"
+            | "remove_connection"
+    )
 }
 
 fn write_method(domain: Domain, name: &str) -> bool {
@@ -880,12 +894,11 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             }
             matches!(
                 (domain, name.as_str()),
-                (
-                    Domain::Db,
-                    "table" | "transaction"
-                ) | (Domain::Cache, "store")
+                (Domain::Db, "table" | "transaction")
+                    | (Domain::Cache, "store")
                     | (Domain::Storage, "disk")
-            ) || (domain == Domain::Db && database_escape(&name)) || write_method(domain, &name)
+            ) || (domain == Domain::Db && database_escape(&name))
+                || write_method(domain, &name)
         }) {
             self.findings
                 .add("write-owner", "durable callable capture is unsupported");

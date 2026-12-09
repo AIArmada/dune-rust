@@ -619,7 +619,10 @@ impl Catalog {
     }
 
     pub fn table_names(&self) -> Vec<String> {
-        self.resources.keys().filter_map(|resource| resource.strip_prefix("table:").map(str::to_owned)).collect()
+        self.resources
+            .keys()
+            .filter_map(|resource| resource.strip_prefix("table:").map(str::to_owned))
+            .collect()
     }
 
     pub fn inventory(&self, resource: Option<&str>) -> Vec<&Ownership> {
