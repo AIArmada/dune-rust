@@ -24,7 +24,7 @@ pub async fn verify(manifest: &Path, schema: &str) -> Result<(), String> {
             ));
         }
         let name = table.as_str();
-        let count = db::query!("SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = {name} AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_toast%'")
+        let count = db::query!(connection, "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = {name} AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg_toast%'")
             .scalar::<i64>()
             .await
             .map_err(|error| format!("physical-schema: relation inventory failed: {error}"))?
@@ -34,7 +34,7 @@ pub async fn verify(manifest: &Path, schema: &str) -> Result<(), String> {
                 "physical-schema: expected exactly one physical relation named {name}, found {count}"
             ));
         }
-        let resolved = db::query!("SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = pg_catalog.to_regclass({name}) AND c.relkind IN ('r', 'p') AND n.nspname = {schema}")
+        let resolved = db::query!(connection, "SELECT COUNT(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = pg_catalog.to_regclass({name}) AND c.relkind IN ('r', 'p') AND n.nspname = {schema}")
             .scalar::<i64>()
             .await
             .map_err(|error| format!("physical-schema: relation resolution failed: {error}"))?

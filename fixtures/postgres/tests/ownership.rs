@@ -34,7 +34,11 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
         .statement()
         .await
         .unwrap();
-    assert!(aiarmada_dune::verify_postgres(&manifest, "wrong_schema").await.is_err());
+    assert!(
+        aiarmada_dune::verify_postgres(&manifest, "wrong_schema")
+            .await
+            .is_err()
+    );
     let id = app::issue(500).await.unwrap();
     app.assert_database_has("invoices", json!({ "id": id, "cents": 500 }))
         .await;
