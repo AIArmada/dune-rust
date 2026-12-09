@@ -68,10 +68,18 @@ fn inspect_file(file: &syn::File) -> BTreeSet<String> {
 
 #[cfg(test)]
 fn inspect_text(source: &str) -> Result<BTreeSet<String>, String> {
-    syn::parse_file(source).map(|file| inspect_file(&file)).map_err(|error| error.to_string())
+    syn::parse_file(source)
+        .map(|file| inspect_file(&file))
+        .map_err(|error| error.to_string())
 }
 
-fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mut Vec<String>, runtime: Option<(&Package, &Catalog, &Path)>) {
+fn scan(
+    path: &Path,
+    root: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+    findings: &mut Vec<String>,
+    runtime: Option<(&Package, &Catalog, &Path)>,
+) {
     let label = path.strip_prefix(root).unwrap_or(path).display();
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -106,7 +114,11 @@ fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mu
             Ok(file) => {
                 let mut attributes = inspect_file(&file);
                 if let Some((package, catalog, package_root)) = runtime {
-                    let relative = path.strip_prefix(package_root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+                    let relative = path
+                        .strip_prefix(package_root)
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .replace('\\', "/");
                     attributes.extend(crate::durable::check(&file, &relative, package, catalog));
                 }
                 for attribute in attributes {
@@ -149,8 +161,15 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             let path = root.join(directory);
             match fs::symlink_metadata(&path) {
                 Ok(_) => {
-                    let runtime = (directory == "src" && catalog.runtime_governed(package)).then_some((package, catalog, root));
-                    scan(&path, &metadata.workspace_root, &mut visited, &mut findings, runtime);
+                    let runtime = (directory == "src" && catalog.runtime_governed(package))
+                        .then_some((package, catalog, root));
+                    scan(
+                        &path,
+                        &metadata.workspace_root,
+                        &mut visited,
+                        &mut findings,
+                        runtime,
+                    );
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => findings.push(format!("source-safety: {}: {error}", path.display())),
@@ -176,7 +195,12 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                 &metadata.workspace_root,
                 &mut visited,
                 &mut findings,
-                (catalog.runtime_governed(package) && !target.kind.iter().any(|kind| matches!(kind.as_str(), "test" | "example" | "bench"))).then_some((package, catalog, root)),
+                (catalog.runtime_governed(package)
+                    && !target
+                        .kind
+                        .iter()
+                        .any(|kind| matches!(kind.as_str(), "test" | "example" | "bench")))
+                .then_some((package, catalog, root)),
             );
         }
     }

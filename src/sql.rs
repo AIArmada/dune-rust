@@ -15,7 +15,9 @@ pub struct Query {
 fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.as_bytes()[0].is_ascii_alphabetic()
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 fn tokenize(sql: &str) -> Result<Vec<String>, String> {
@@ -37,10 +39,16 @@ fn tokenize(sql: &str) -> Result<Vec<String>, String> {
             rest = &rest[end + 1..];
             continue;
         } else if first.is_ascii_alphabetic() || first == b'_' {
-            rest.bytes().take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_').count()
+            rest.bytes()
+                .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+                .count()
         } else if first.is_ascii_digit() {
             rest.bytes().take_while(u8::is_ascii_digit).count()
-        } else if rest.starts_with("<=") || rest.starts_with(">=") || rest.starts_with("<>") || rest.starts_with("!=") {
+        } else if rest.starts_with("<=")
+            || rest.starts_with(">=")
+            || rest.starts_with("<>")
+            || rest.starts_with("!=")
+        {
             2
         } else if b"(),*=<>".contains(&first) {
             1
@@ -60,7 +68,11 @@ struct Parser {
 
 impl Parser {
     fn take(&mut self, token: &str) -> bool {
-        if self.tokens.get(self.position).is_some_and(|value| value == token) {
+        if self
+            .tokens
+            .get(self.position)
+            .is_some_and(|value| value == token)
+        {
             self.position += 1;
             true
         } else {
@@ -69,18 +81,49 @@ impl Parser {
     }
 
     fn require(&mut self, token: &str) -> Result<(), String> {
-        if self.take(token) { Ok(()) } else { Err(format!("expected {token}")) }
+        if self.take(token) {
+            Ok(())
+        } else {
+            Err(format!("expected {token}"))
+        }
     }
 
     fn next(&mut self) -> Result<String, String> {
-        let value = self.tokens.get(self.position).ok_or("unexpected end of SQL")?.clone();
+        let value = self
+            .tokens
+            .get(self.position)
+            .ok_or("unexpected end of SQL")?
+            .clone();
         self.position += 1;
         Ok(value)
     }
 
     fn ident(&mut self) -> Result<String, String> {
         let value = self.next()?;
-        if !identifier(&value) || matches!(value.as_str(), "select" | "insert" | "update" | "delete" | "from" | "into" | "values" | "set" | "where" | "and" | "or" | "null" | "true" | "false" | "returning" | "limit" | "with" | "as" | "is") {
+        if !identifier(&value)
+            || matches!(
+                value.as_str(),
+                "select"
+                    | "insert"
+                    | "update"
+                    | "delete"
+                    | "from"
+                    | "into"
+                    | "values"
+                    | "set"
+                    | "where"
+                    | "and"
+                    | "or"
+                    | "null"
+                    | "true"
+                    | "false"
+                    | "returning"
+                    | "limit"
+                    | "with"
+                    | "as"
+                    | "is"
+            )
+        {
             return Err(format!("invalid literal SQL identifier {value}"));
         }
         Ok(value)
@@ -88,7 +131,9 @@ impl Parser {
 
     fn value(&mut self) -> Result<(), String> {
         let value = self.next()?;
-        if matches!(value.as_str(), "?" | "null" | "true" | "false") || value.bytes().all(|byte| byte.is_ascii_digit()) {
+        if matches!(value.as_str(), "?" | "null" | "true" | "false")
+            || value.bytes().all(|byte| byte.is_ascii_digit())
+        {
             Ok(())
         } else {
             Err("SQL values must be bound or simple numeric/boolean/null constants".into())
@@ -110,7 +155,10 @@ impl Parser {
             self.require("null")?;
         } else {
             let operator = self.next()?;
-            if !matches!(operator.as_str(), "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=") {
+            if !matches!(
+                operator.as_str(),
+                "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
+            ) {
                 return Err("unsupported comparison operator".into());
             }
             self.value()?;
@@ -157,13 +205,20 @@ impl Parser {
 }
 
 pub fn parse(sql: &str) -> Result<Query, String> {
-    let mut parser = Parser { tokens: tokenize(sql)?, position: 0 };
+    let mut parser = Parser {
+        tokens: tokenize(sql)?,
+        position: 0,
+    };
     let operation = match parser.next()?.as_str() {
         "select" => Operation::Select,
         "insert" => Operation::Insert,
         "update" => Operation::Update,
         "delete" => Operation::Delete,
-        _ => return Err("unsupported SQL statement; schema changes belong in native migrations".into()),
+        _ => {
+            return Err(
+                "unsupported SQL statement; schema changes belong in native migrations".into(),
+            );
+        }
     };
     let table = match operation {
         Operation::Select => {
@@ -220,10 +275,31 @@ mod tests {
 
     #[test]
     fn parses_parameterized_single_table_statements() {
-        assert_eq!(parse("SELECT id, name FROM users WHERE id = {input.id}").unwrap(), Query { table: "users".into(), operation: Operation::Select });
-        assert_eq!(parse("INSERT INTO invoices (id, total) VALUES ({id}, {total}) RETURNING id").unwrap().operation, Operation::Insert);
-        assert_eq!(parse("UPDATE invoices SET total = {total} WHERE id = {id}").unwrap().operation, Operation::Update);
-        assert_eq!(parse("DELETE FROM invoices WHERE id = {id}").unwrap().operation, Operation::Delete);
+        assert_eq!(
+            parse("SELECT id, name FROM users WHERE id = {input.id}").unwrap(),
+            Query {
+                table: "users".into(),
+                operation: Operation::Select
+            }
+        );
+        assert_eq!(
+            parse("INSERT INTO invoices (id, total) VALUES ({id}, {total}) RETURNING id")
+                .unwrap()
+                .operation,
+            Operation::Insert
+        );
+        assert_eq!(
+            parse("UPDATE invoices SET total = {total} WHERE id = {id}")
+                .unwrap()
+                .operation,
+            Operation::Update
+        );
+        assert_eq!(
+            parse("DELETE FROM invoices WHERE id = {id}")
+                .unwrap()
+                .operation,
+            Operation::Delete
+        );
     }
 
     #[test]
