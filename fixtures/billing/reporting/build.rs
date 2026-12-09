@@ -7,7 +7,10 @@ fn main() {
     let source = root.join("generated-source.rs");
     fs::write(
         output.join("generated.rs"),
-        format!("#[path = {:?}] mod generated_source;", source.to_str().unwrap()),
+        format!(
+            "#[path = {:?}] mod generated_source;",
+            source.to_str().unwrap()
+        ),
     )
     .unwrap();
 }
