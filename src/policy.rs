@@ -181,13 +181,13 @@ impl Catalog {
             {
                 findings.push(format!("manifest: {}: api and feature require a valid feature identity; other roles must omit it", package.name));
             }
-            if let Some(feature) = &manifest.feature {
-                if !identities.insert((format!("{:?}", manifest.role), feature.clone())) {
-                    findings.push(format!(
-                        "manifest: {}: duplicate {:?} for {feature}",
-                        package.name, manifest.role
-                    ));
-                }
+            if let Some(feature) = &manifest.feature
+                && !identities.insert((format!("{:?}", manifest.role), feature.clone()))
+            {
+                findings.push(format!(
+                    "manifest: {}: duplicate {:?} for {feature}",
+                    package.name, manifest.role
+                ));
             }
             if manifest.role != Role::Feature && !manifest.owns.is_empty() {
                 findings.push(format!(
@@ -222,17 +222,16 @@ impl Catalog {
             catalog.manifests.insert(package.id.clone(), manifest);
         }
         for package in metadata.members() {
-            if let Some(manifest) = catalog.manifests.get(&package.id) {
-                if manifest.role == Role::Feature
-                    && !catalog.manifests.values().any(|candidate| {
-                        candidate.role == Role::Api && candidate.feature == manifest.feature
-                    })
-                {
-                    findings.push(format!(
-                        "manifest: {}: feature requires a matching API crate",
-                        package.name
-                    ));
-                }
+            if let Some(manifest) = catalog.manifests.get(&package.id)
+                && manifest.role == Role::Feature
+                && !catalog.manifests.values().any(|candidate| {
+                    candidate.role == Role::Api && candidate.feature == manifest.feature
+                })
+            {
+                findings.push(format!(
+                    "manifest: {}: feature requires a matching API crate",
+                    package.name
+                ));
             }
         }
         (catalog, findings)
@@ -269,16 +268,16 @@ impl Catalog {
                 continue;
             };
             for edge in node.deps.iter().filter(|edge| edge.production()) {
-                if let Some(to) = self.manifests.get(&edge.pkg) {
-                    if !permitted(from, to) {
-                        findings.push(format!(
-                            "layer-direction: {} -> {}",
-                            package.name,
-                            packages
-                                .get(edge.pkg.as_str())
-                                .map_or(edge.pkg.as_str(), |target| target.name.as_str())
-                        ));
-                    }
+                if let Some(to) = self.manifests.get(&edge.pkg)
+                    && !permitted(from, to)
+                {
+                    findings.push(format!(
+                        "layer-direction: {} -> {}",
+                        package.name,
+                        packages
+                            .get(edge.pkg.as_str())
+                            .map_or(edge.pkg.as_str(), |target| target.name.as_str())
+                    ));
                 }
             }
             if from.role == Role::Tooling {

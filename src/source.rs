@@ -17,17 +17,17 @@ impl Suppressions {
         if path.is_ident("allow") || path.is_ident("expect") || path.is_ident("ignore") {
             self.findings.insert(path.segments[0].ident.to_string());
         }
-        if path.is_ident("cfg_attr") {
-            if let Meta::List(list) = meta {
-                match list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
-                    Ok(items) => {
-                        for item in items.iter().skip(1) {
-                            self.inspect(item);
-                        }
+        if path.is_ident("cfg_attr")
+            && let Meta::List(list) = meta
+        {
+            match list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
+                Ok(items) => {
+                    for item in items.iter().skip(1) {
+                        self.inspect(item);
                     }
-                    Err(_) => {
-                        self.findings.insert("unresolved cfg_attr".to_owned());
-                    }
+                }
+                Err(_) => {
+                    self.findings.insert("unresolved cfg_attr".to_owned());
                 }
             }
         }

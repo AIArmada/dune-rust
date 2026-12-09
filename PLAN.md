@@ -2,12 +2,12 @@
 
 ## Objective
 
-Build an independent Rust counterpart to AIArmada/dune. The core product is a development-time, agent-first architecture governance system for Rust workspaces, focused crates, applications and monorepos. Do not build a second runtime or wrap Rust unnecessarily. No Laravel, Commerce, PHP or mandatory web-framework dependency.
+Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a development-time, agent-first architecture governance system for Laravel Rust applications, Laravel package crates and Cargo monorepos containing Laravel Rust consumers. Do not build a second runtime or wrap Rust unnecessarily. Target official laravel-rust 0.3, not generic Rust, Axum, Laravel PHP or Commerce. Keep Dune out of the production application graph.
 
 ## Architecture decisions
 
-- Use Cargo metadata and the resolved dependency graph; use compiler visibility and native crate boundaries rather than filesystem imitation of PHP namespaces.
-- API crates contain contracts; implementation crates own use cases; adapters handle external integrations; composition assembles dependencies.
+- Follow the official Laravel Rust skeleton and package development guide; use Cargo metadata, native module privacy, compiler visibility and crate boundaries where justified. Do not require a crate per feature in ordinary Laravel applications.
+- Prefer Laravel-native handlers, action functions, model/ORM, providers, typed config, migrations, jobs, listeners and workflows. Add feature boundaries without inventing a runtime; use API crates only in the multi-crate profile.
 - One owner per logical durable resource. Any future writer enforcement must bind the real target and the actual writer, reject unresolved targets in supported adapters, and document unsupported ones.
 - Every enforced rule must expose a stable identifier, deterministic diagnostic, remediation, coverage record and positive/negative/bypass fixtures.
 - Prefer the stable toolchain and stable APIs. Introduce compiler-internal/nightly dependencies only after a documented necessity and an explicit decision.
@@ -18,7 +18,9 @@ Build an independent Rust counterpart to AIArmada/dune. The core product is a de
 - [x] Cargo CLI, strict package metadata schema, resolved workspace dependency direction.
 - [x] Logical resource catalog, deterministic inventory, transitive development-only boundary.
 - [x] Source AST suppression check and native CI command.
-- [x] Core unit fixtures and sample consumer.
+- [x] Core unit fixtures and initial sample consumer.
+- [x] Native library crate, service provider, command and Laravel application integration fixture authored.
+- [ ] Verify native provider command success/failure and a real Laravel application consumer against the pinned framework.
 - [ ] Build, format, Clippy, unit tests, consumer smoke test and exact-head CI green.
 - [ ] Generate and commit Cargo.lock, validate package naming and release metadata.
 
@@ -28,7 +30,7 @@ Build an independent Rust counterpart to AIArmada/dune. The core product is a de
 - [ ] Implement install/sync --dry-run, managed-file ownership, atomic writes, drift doctor, and no destructive overwrites.
 - [ ] Publish AGENTS.md and canonical dune-development skill with bootstrap/conversion, rules/remediation and verification references.
 - [ ] Add scaffold previews for role crates, feature API/implementation and composition; use Cargo-native manifests.
-- [ ] Consumer proof: standalone library, Axum app, CLI and mixed monorepo. No framework dependency in the checker.
+- [ ] Consumer proof: focused Laravel package, canonical Laravel Rust application, development CLI host and Laravel Cargo monorepo. No default framework features forced onto consumers.
 
 ## Wave 2 — architecture and API proof
 
@@ -39,7 +41,7 @@ Build an independent Rust counterpart to AIArmada/dune. The core product is a de
 
 ## Wave 3 — durable ownership, transactions and schema
 
-- [ ] Implement one canonical, typed persistence-boundary model for supported SQLx/PostgreSQL, cache, filesystem and stream operations.
+- [ ] Implement one canonical, typed persistence-boundary model for supported Laravel Rust ORM, native query builder and PostgreSQL, cache, filesystem and stream operations.
 - [ ] Define exact authorized writer identity, prove target ownership at mutation sites and prevent direct connection escapes in supported profiles.
 - [ ] Prove transaction boundaries and migration-only schema changes. Validate literal parameterized SQL, modifying CTEs and side effects; do not rely on regex alone.
 - [ ] Integration test duplicate physical relations, schemas, connection retargeting, transactions and cross-feature write attempts.
@@ -50,14 +52,14 @@ Build an independent Rust counterpart to AIArmada/dune. The core product is a de
 - [ ] Discover test identities across supported targets, reject ignored tests and hidden selection, reconcile execution receipts and detect omissions.
 - [ ] Distributed deterministic shards and SHA-256-bound evidence without arbitrary worker limits.
 - [ ] Feature maps and verification journeys with safe artifact paths, explicit argv, cleanup and nonempty evidence.
-- [ ] Snapshot public HTTP/CLI contracts where applicable; compare before/after during conversion.
+- [ ] Snapshot Laravel route:list, native console command identities and public HTTP/CLI contracts where applicable; compare before/after during conversion.
 - [ ] Verify production builds have no Dune runtime dependency and compare relevant feature configurations.
 
 ## Wave 5 — performance and adoption
 
 - [ ] Measure cold and incremental analysis, workspace scaling and false positives; implement cache only with correct invalidation.
 - [ ] Agent evaluation harness with reproducible isolated trials and objective evidence; do not claim agent improvements without measurement.
-- [ ] Trial on an AIArmada Rust consumer separately after its architecture is inspected; avoid changing unrelated repositories.
+- [ ] Trial on an AIArmada Laravel Rust consumer separately after its architecture is inspected; avoid changing unrelated repositories.
 - [ ] Complete docs, MIT licensing, lockfile, release workflow, supported toolchain matrix, reproducible installation and security review.
 
 ## Definition of done

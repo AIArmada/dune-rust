@@ -1,8 +1,8 @@
 # Dune for Rust
 
-Agent-first, deterministic architecture governance for Rust. Dune is a standalone development CLI, not an application framework, runtime, service container, ORM or macro ecosystem.
+Agent-first, deterministic architecture governance for Laravel Rust. Dune is a standalone development CLI, not an application framework, runtime, service container, ORM or macro ecosystem.
 
-This is the initial foundation of AIArmada/dune-rust. It does not depend on PHP, Laravel, Commerce, or a specific Rust web framework. The package and CLI names are aiarmada-dune and cargo-dune.
+This is the initial foundation of AIArmada/dune-rust. It is a native Laravel Rust package with a library, a development-only service provider and a standalone Cargo command. It depends on official Laravel Rust 0.3 with default features disabled; it does not depend on Laravel PHP, Commerce, or a separate web framework. The package and CLI names are aiarmada-dune and cargo-dune.
 
 ## Install from this checkout
 
@@ -18,9 +18,25 @@ From a consumer workspace root:
 
 Pass --manifest-path Cargo.toml to target a different workspace. Never add the CLI to application dependencies. The checker uses Cargo's resolved graph with all features and all targets represented in metadata. It fails with a nonzero exit on violations. Run cargo dune ci on each supported deployment target.
 
+## Native package integration
+
+Use the standalone CLI for normal adoption so no Dune dependency is linked into the deployed application. For a Laravel package test host, add this crate under dev-dependencies and register its native service provider only in the test application builder:
+
+    [dev-dependencies]
+    aiarmada-dune = { git = "https://github.com/AIArmada/dune-rust" }
+
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(aiarmada_dune::service_provider());
+        })
+
+The native command is dune:check. Never add this provider to production src/app.rs. A separate local development host can register it; the Cargo CLI performs the same check without booting an application. This is a single enforcement engine, not two implementations.
+
+See docs/laravel-package-development.md for package conventions, reference research and version policy.
+
 ## Architecture
 
-Use separate Cargo crates for public contracts and private implementations. Cargo's dependency resolution and Rust's privacy system enforce boundaries more reliably than import-name matching.
+Use native Laravel Rust application conventions by default; multi-crate projects may separate public contracts and private implementations where justified. Cargo's dependency resolution and Rust's privacy system enforce boundaries more reliably than import-name matching.
 
 | Role | Production workspace dependencies |
 | --- | --- |
@@ -33,7 +49,7 @@ Use separate Cargo crates for public contracts and private implementations. Carg
 
 Only a composition crate wires concrete features and adapters. Features own their business operations and persistence contracts. Keep private internals non-public. Public APIs expose owned DTOs, enums and narrow traits, not database connections or framework-specific request types. Prefer explicit injected collaborators over globals and service locators. Keep transactions in owning use cases and use native Rust/SQLx APIs at the persistence boundary. These semantic recommendations are not all enforced by this initial CLI.
 
-Each workspace member declares its role using Cargo package metadata:
+In the initial multi-crate profile, each workspace member declares its role using Cargo package metadata:
 
     [package.metadata.dune]
     schema = 1
@@ -50,7 +66,7 @@ An api crate declares the same feature identity without owns. Roles other than f
 - Transitive development-only governance dependency detection.
 - AST-based detection of allow, expect, ignore and nested cfg_attr suppressions in scanned conventional Rust source and Cargo target roots.
 - Deterministic inventory JSON, diagnostic ordering, and a nonzero exit on findings.
-- Native CI orchestration: rustfmt, Clippy, all-target workspace tests and library doctests, without test filters.
+- Native Laravel service provider and command (verification pending); native CI orchestration: rustfmt, Clippy, all-target workspace tests and library doctests, without test filters.
 - Positive and adversarial unit fixtures and a native sample consumer workspace.
 
 ## Proof boundaries
