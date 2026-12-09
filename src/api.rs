@@ -5,6 +5,17 @@ fn visible(visibility: &Visibility) -> bool {
     !matches!(visibility, Visibility::Inherited)
 }
 
+fn record_import(
+    alias: String,
+    path: Vec<String>,
+    imports: &mut BTreeMap<String, Vec<String>>,
+    findings: &mut BTreeSet<String>,
+) {
+    if imports.insert(alias.clone(), path.clone()).is_some_and(|previous| previous != path) {
+        findings.insert(format!("api-leak: ambiguous conditional import {alias}"));
+    }
+}
+
 fn collect_imports(
     tree: &UseTree,
     prefix: &mut Vec<String>,
@@ -31,14 +42,14 @@ fn collect_imports(
                 path.push(name.clone());
                 name
             };
-            imports.insert(alias, path);
+            record_import(alias, path, imports, findings);
         }
         UseTree::Rename(rename) => {
             let mut path = prefix.clone();
             if rename.ident != "self" {
                 path.push(rename.ident.to_string());
             }
-            imports.insert(rename.rename.to_string(), path);
+            record_import(rename.rename.to_string(), path, imports, findings);
         }
         UseTree::Glob(_) => {
             findings.insert("api-leak: API glob import obscures boundary type resolution".into());
@@ -58,11 +69,19 @@ impl Types {
             .iter()
             .map(|segment| segment.ident.to_string())
             .collect();
-        if let Some(first) = names.first()
+        let mut seen = BTreeSet::new();
+        while let Some(first) = names.first()
             && let Some(import) = self.imports.get(first)
         {
+            if !seen.insert(first.clone()) {
+                self.findings.insert("api-leak: cyclic import resolution".into());
+                return;
+            }
             let mut resolved = import.clone();
-            resolved.extend(names.into_iter().skip(1));
+            resolved.extend(names.iter().skip(1).cloned());
+            if resolved == names {
+                break;
+            }
             names = resolved;
         }
         let Some(first) = names.first() else { return };
@@ -113,6 +132,21 @@ pub fn signatures(file: &syn::File) -> BTreeSet<String> {
     }
     for item in &file.items {
         match item {
+            Item::Use(item) if visible(&item.vis) => {
+                checker.findings.insert("api-leak: public re-export obscures the declared contract".into());
+            }
+            Item::ExternCrate(item) if visible(&item.vis) => {
+                checker.findings.insert("api-leak: public external crate re-export".into());
+            }
+            Item::Mod(item) if visible(&item.vis) => {
+                if let Some((_, items)) = &item.content {
+                    let nested = syn::File { shebang: None, attrs: item.attrs.clone(), items: items.clone() };
+                    checker.findings.extend(signatures(&nested));
+                }
+            }
+            Item::Macro(_) | Item::Verbatim(_) => {
+                checker.findings.insert("api-leak: opaque contract item".into());
+            }
             Item::Fn(item) if visible(&item.vis) => checker.visit_signature(&item.sig),
             Item::Struct(item) if visible(&item.vis) => {
                 checker.visit_generics(&item.generics);
@@ -201,6 +235,18 @@ mod tests {
                 !signatures(&syn::parse_file(source).unwrap()).is_empty(),
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn rejects_chained_imports_conditional_aliases_and_public_reexports() {
+        for source in [
+            "use laravel::http as h; use h::Request as Input; pub fn handle(input: Input) {}",
+            "#[cfg(unix)] use laravel::http::Request as Input; #[cfg(windows)] use std::string::String as Input; pub fn handle(input: Input) {}",
+            "pub use laravel::http::Request;",
+            "pub mod nested { pub use laravel::http::Request; }",
+        ] {
+            assert!(!signatures(&syn::parse_file(source).unwrap()).is_empty(), "{source}");
         }
     }
 

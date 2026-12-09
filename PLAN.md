@@ -37,7 +37,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 
 - [x] Author local feature module declarations, private feature internals, direct API re-export and opaque item checks; exact-head CI pending.
 - [x] Author direct and import-alias API signature/type checks and API-crate checks; CI pending.
-- [ ] Extend full type/path resolution, arbitrary macro expansion and indirect re-export/feature-gate proof.
+- [x] Harden chained/conditional import resolution, direct public API re-exports and retargeted canonical feature modules; CI pending.
+- [ ] Extend full compiler type/path resolution and opaque macro-expanded proof.
 - [x] Author explicit direct external dependency/build-script classification, native framework alias, proc-macro and role checks; CI pending. Transitive external code remains a documented trust boundary.
 - [x] Author machine-readable rule registry and JSON check diagnostics with explicit proof limits; exact-head verification pending. Fixture evidence mapping remains open.
 - [x] Author direct contained custom paths, declared Cargo generated-source inventory and referenced AST checks, plus excluded-local-dependency checks; real build-script consumer CI pending.
@@ -53,7 +54,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [ ] Prove arbitrary supported receiver resolution and physical connection identity.
 - [x] Author direct transaction boundary and strict tokenized single-table SQL grammar; reject modifying CTEs, function calls, DDL and stacked statements in recognized runtime raw queries; verification pending.
 - [x] Author conventional native migration schema target ownership and connection escape rejection; CI pending.
-- [ ] Extend migration proof to custom registered paths, blueprint relationships, raw DDL and physical database identity.
+- [x] Reject recognized global durable calls in native migrations as well as direct receiver escapes; CI pending.
+- [ ] Extend migration proof to aliased/indirect calls, custom registered paths, blueprint relationships, raw DDL and physical database identity.
 - [ ] Integration test duplicate physical relations, schemas, connection retargeting, transactions and cross-feature write attempts.
 - [ ] Keep adapters optional; no mandatory database dependency in the CLI. Document limits for opaque code and unsupported drivers.
 

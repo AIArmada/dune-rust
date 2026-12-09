@@ -96,7 +96,8 @@
       "fixtures": [
         "modules::tests::feature_has_one_visible_api_and_private_implementation",
         "modules::tests::rejects_public_reexports_and_opaque_api_items",
-        "modules::tests::declared_feature_modules_match_metadata"
+        "modules::tests::declared_feature_modules_match_metadata",
+        "modules::tests::canonical_boundaries_cannot_be_retargeted_with_path_attributes"
       ]
     },
     {
@@ -174,7 +175,8 @@
       "remediation": "Expose native Rust value types and explicit public contracts",
       "fixtures": [
         "api::tests::detects_direct_and_renamed_framework_or_private_boundary_types",
-        "api::tests::native_api_may_call_implementation_without_leaking_it"
+        "api::tests::native_api_may_call_implementation_without_leaking_it",
+        "api::tests::rejects_chained_imports_conditional_aliases_and_public_reexports"
       ]
     },
     {

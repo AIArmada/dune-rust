@@ -30,12 +30,16 @@ fn visibility(item: &Item) -> Option<&Visibility> {
     }
 }
 
+fn canonical_module(module: &syn::ItemMod) -> bool {
+    module.content.is_none() && !module.attrs.iter().any(|attribute| attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr"))
+}
+
 fn root_declarations(file: &syn::File, declared: &BTreeSet<String>) -> Vec<String> {
     let mut findings = Vec::new();
     let mut found = BTreeSet::new();
     for item in &file.items {
         match item {
-            Item::Mod(module) if module.content.is_none() => {
+            Item::Mod(module) if canonical_module(module) => {
                 let name = module.ident.to_string();
                 if !declared.contains(&name) || !found.insert(name.clone()) {
                     findings.push(format!("unexpected or duplicate feature module {name}"));
@@ -60,7 +64,7 @@ fn feature_declarations(file: &syn::File) -> Vec<String> {
             && module.ident == "api"
         {
             api += 1;
-            if !public(&module.vis) || module.content.is_some() {
+            if !public(&module.vis) || !canonical_module(module) {
                 findings.push("api must be a visible out-of-line module".into());
             }
             continue;
@@ -118,7 +122,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
         };
         match read(root, "src/lib.rs") {
             Ok(file) => {
-                let count = file.items.iter().filter(|item| matches!(item, Item::Mod(module) if module.ident == "features" && module.content.is_none())).count();
+                let count = file.items.iter().filter(|item| matches!(item, Item::Mod(module) if module.ident == "features" && canonical_module(module))).count();
                 if count != 1 {
                     report(
                         "src/lib.rs",
@@ -181,6 +185,17 @@ mod tests {
             api_declarations(&syn::parse_file("pub struct Invoice { pub cents: u64 }").unwrap())
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn canonical_boundaries_cannot_be_retargeted_with_path_attributes() {
+        let declared = BTreeSet::from(["billing".to_owned()]);
+        let root = syn::parse_file(r#"#[path = "alternate.rs"] mod billing;"#).unwrap();
+        assert!(!root_declarations(&root, &declared).is_empty());
+        let feature = syn::parse_file(r#"#[path = "alternate.rs"] pub(crate) mod api;"#).unwrap();
+        assert!(!feature_declarations(&feature).is_empty());
+        let conditional = syn::parse_file(r#"#[cfg_attr(unix, path = "alternate.rs")] pub(crate) mod api;"#).unwrap();
+        assert!(!feature_declarations(&conditional).is_empty());
     }
 
     #[test]

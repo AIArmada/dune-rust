@@ -95,6 +95,15 @@ impl Schema<'_> {
 }
 
 impl<'ast> Visit<'ast> for Schema<'_> {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(path) = call.func.as_ref()
+            && path.path.segments.iter().any(|segment| matches!(segment.ident.to_string().as_str(), "db" | "redis" | "storage" | "cache"))
+        {
+            self.findings.insert("migration must not access global durable handles".into());
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
         if let Expr::MethodCall(builder) = call.receiver.as_ref()
             && builder.method == "schema"
@@ -253,6 +262,8 @@ mod tests {
         assert!(!evaluate(r#"tx.query("DROP TABLE users").statement().await"#).is_empty());
         assert!(!evaluate("let schema = tx.schema(); Ok(())").is_empty());
         assert!(!evaluate("helper(tx).await").is_empty());
+        assert!(!evaluate(r#"laravel::db::table("users").delete().await?; Ok(())"#).is_empty());
+        assert!(!evaluate(r#"db::connection("other").await?; Ok(())"#).is_empty());
         assert!(!evaluate("generate!(); Ok(())").is_empty());
     }
 }
