@@ -18,7 +18,10 @@ jobs:
       - name: Format
         run: cargo +stable fmt --all -- --check
       - name: Minimal feature build
-        run: cargo +stable check --locked --no-default-features
+        run: |
+          cargo +stable check --locked --no-default-features
+          cargo +stable tree --locked --no-default-features --edges normal,build > minimal-graph.txt
+          if grep -q 'tokio-postgres v' minimal-graph.txt; then exit 1; fi
       - name: Clippy
         run: cargo +stable clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Test
