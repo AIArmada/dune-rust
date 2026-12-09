@@ -59,16 +59,21 @@ impl Executable {
     }
 
     fn discover(&mut self) -> Result<(), String> {
-        self.suite.tests =
-            list_output(&self.invoke(&["--list", "--format", "terse", "--color", "never"])?, self.suite.doctest)?;
-        let ignored = list_output(&self.invoke(&[
-            "--ignored",
-            "--list",
-            "--format",
-            "terse",
-            "--color",
-            "never",
-        ])?, self.suite.doctest)?;
+        self.suite.tests = list_output(
+            &self.invoke(&["--list", "--format", "terse", "--color", "never"])?,
+            self.suite.doctest,
+        )?;
+        let ignored = list_output(
+            &self.invoke(&[
+                "--ignored",
+                "--list",
+                "--format",
+                "terse",
+                "--color",
+                "never",
+            ])?,
+            self.suite.doctest,
+        )?;
         if !ignored.is_empty() {
             return Err(format!(
                 "{}: ignored tests: {}",
@@ -142,8 +147,12 @@ fn list_output(output: &str, doctest: bool) -> Result<Vec<String>, String> {
             if !doctest && summaries > 1 {
                 return Err("duplicate test listing summary".into());
             }
-            let count = count.parse::<usize>().map_err(|_| "invalid test listing count")?;
-            total = total.checked_add(count).ok_or("test listing count overflow")?;
+            let count = count
+                .parse::<usize>()
+                .map_err(|_| "invalid test listing count")?;
+            total = total
+                .checked_add(count)
+                .ok_or("test listing count overflow")?;
         } else {
             return Err(format!("unexpected libtest listing output: {line}"));
         }
@@ -304,9 +313,20 @@ fn assignments(
     shard: usize,
     total: usize,
 ) -> Result<BTreeMap<String, Vec<String>>, String> {
-    let count = suites.iter().map(|suite| if suite.doctest { usize::from(!suite.tests.is_empty()) } else { suite.tests.len() }).sum::<usize>();
+    let count = suites
+        .iter()
+        .map(|suite| {
+            if suite.doctest {
+                usize::from(!suite.tests.is_empty())
+            } else {
+                suite.tests.len()
+            }
+        })
+        .sum::<usize>();
     if shard == 0 || total == 0 || shard > total || total > count {
-        return Err(format!("invalid shard {shard}/{total} for {count} independently executable groups"));
+        return Err(format!(
+            "invalid shard {shard}/{total} for {count} independently executable groups"
+        ));
     }
     let mut selected = BTreeMap::new();
     let mut index = 0;
@@ -364,7 +384,12 @@ fn validate_inventory(inventory: &Inventory) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_stdout(stdout: &str, expected: &[String], full_count: usize, doctest: bool) -> Result<(), String> {
+fn verify_stdout(
+    stdout: &str,
+    expected: &[String],
+    full_count: usize,
+    doctest: bool,
+) -> Result<(), String> {
     let expected: BTreeSet<_> = expected.iter().map(String::as_str).collect();
     if expected.len() > full_count || (doctest && expected.len() != full_count) {
         return Err("invalid test assignment".into());
@@ -375,7 +400,11 @@ fn verify_stdout(stdout: &str, expected: &[String], full_count: usize, doctest: 
     let mut filtered = 0usize;
     let mut group_count = 0usize;
     let mut running = None;
-    for line in stdout.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         if doctest && rustdoc_timing(line) {
             continue;
         }
@@ -383,7 +412,11 @@ fn verify_stdout(stdout: &str, expected: &[String], full_count: usize, doctest: 
             summaries += 1;
             let fields: Vec<_> = summary.split(';').map(str::trim).collect();
             let parse = |index: usize, suffix: &str| -> Result<usize, String> {
-                fields.get(index).and_then(|value| value.strip_suffix(suffix)).and_then(|value| value.parse::<usize>().ok()).ok_or_else(|| format!("invalid libtest summary: {line}"))
+                fields
+                    .get(index)
+                    .and_then(|value| value.strip_suffix(suffix))
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .ok_or_else(|| format!("invalid libtest summary: {line}"))
             };
             let group_passed = parse(0, " passed")?;
             let group_filtered = parse(4, " filtered out")?;
@@ -393,16 +426,35 @@ fn verify_stdout(stdout: &str, expected: &[String], full_count: usize, doctest: 
                 || (!doctest && summaries != 1)
                 || (doctest && group_filtered != 0)
             {
-                return Err(format!("libtest summary does not match expected execution: {line}"));
+                return Err(format!(
+                    "libtest summary does not match expected execution: {line}"
+                ));
             }
-            passed = passed.checked_add(group_passed).ok_or("test count overflow")?;
-            filtered = filtered.checked_add(group_filtered).ok_or("test count overflow")?;
+            passed = passed
+                .checked_add(group_passed)
+                .ok_or("test count overflow")?;
+            filtered = filtered
+                .checked_add(group_filtered)
+                .ok_or("test count overflow")?;
             group_count = 0;
-        } else if let Some(count) = line.strip_prefix("running ").and_then(|line| line.strip_suffix(" tests").or_else(|| line.strip_suffix(" test"))) {
-            if running.replace(count.parse::<usize>().map_err(|_| "invalid running test count")?).is_some() {
+        } else if let Some(count) = line.strip_prefix("running ").and_then(|line| {
+            line.strip_suffix(" tests")
+                .or_else(|| line.strip_suffix(" test"))
+        }) {
+            if running
+                .replace(
+                    count
+                        .parse::<usize>()
+                        .map_err(|_| "invalid running test count")?,
+                )
+                .is_some()
+            {
                 return Err("test group began before its predecessor finished".into());
             }
-        } else if let Some(name) = line.strip_prefix("test ").and_then(|line| line.strip_suffix(" ... ok")) {
+        } else if let Some(name) = line
+            .strip_prefix("test ")
+            .and_then(|line| line.strip_suffix(" ... ok"))
+        {
             if running.is_none() || !expected.contains(name) || !actual.insert(name) {
                 return Err(format!("unexpected or duplicate test execution {name}"));
             }
@@ -411,7 +463,13 @@ fn verify_stdout(stdout: &str, expected: &[String], full_count: usize, doctest: 
             return Err(format!("unexpected libtest output: {line}"));
         }
     }
-    if summaries == 0 || running.is_some() || group_count != 0 || actual != expected || passed != expected.len() || filtered != full_count - expected.len() {
+    if summaries == 0
+        || running.is_some()
+        || group_count != 0
+        || actual != expected
+        || passed != expected.len()
+        || filtered != full_count - expected.len()
+    {
         return Err("missing or mismatched libtest executions".into());
     }
     Ok(())
@@ -454,8 +512,13 @@ fn execute(
                 args.extend(batch.iter().map(String::as_str));
             }
             let stdout = executable.invoke(&args)?;
-            verify_stdout(&stdout, batch, executable.suite.tests.len(), executable.suite.doctest)
-                .map_err(|error| format!("{}: {error}\n{stdout}", executable.suite.key))?;
+            verify_stdout(
+                &stdout,
+                batch,
+                executable.suite.tests.len(),
+                executable.suite.doctest,
+            )
+            .map_err(|error| format!("{}: {error}\n{stdout}", executable.suite.key))?;
             executions.push(Execution {
                 suite: executable.suite.key.clone(),
                 sha256: evidence::digest(stdout.as_bytes()),
@@ -474,7 +537,11 @@ fn reconcile_receipt(inventory: &Inventory, hash: &str, receipt: &Receipt) -> Re
     let mut expected_batches = Vec::new();
     for suite in &inventory.suites {
         if let Some(tests) = selected.get(&suite.key) {
-            expected_batches.extend(chunks(tests, suite.doctest).into_iter().map(|batch| (suite, batch)));
+            expected_batches.extend(
+                chunks(tests, suite.doctest)
+                    .into_iter()
+                    .map(|batch| (suite, batch)),
+            );
         }
     }
     if expected_batches.len() != receipt.executions.len() {
@@ -593,7 +660,13 @@ mod tests {
         assert!(verify_stdout(&valid.replace("test b ... ok\n", ""), &names, 3, false).is_err());
         assert!(verify_stdout(&valid.replace("0 ignored", "1 ignored"), &names, 3, false).is_err());
         assert!(
-            verify_stdout(&valid.replace("test b ... ok", "test a ... ok"), &names, 3, false).is_err()
+            verify_stdout(
+                &valid.replace("test b ... ok", "test a ... ok"),
+                &names,
+                3,
+                false
+            )
+            .is_err()
         );
     }
 
@@ -639,13 +712,32 @@ mod tests {
         assert!(list_output(list, false).is_err());
         let output = "running 1 test\ntest a ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 1 test\ntest b ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
         assert!(verify_stdout(output, &suites[0].tests, 2, true).is_ok());
-        assert!(verify_stdout(&output.replace("test b ... ok\n", ""), &suites[0].tests, 2, true).is_err());
-        assert!(verify_stdout(&output.replace("0 filtered out", "1 filtered out"), &suites[0].tests, 2, true).is_err());
+        assert!(
+            verify_stdout(
+                &output.replace("test b ... ok\n", ""),
+                &suites[0].tests,
+                2,
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            verify_stdout(
+                &output.replace("0 filtered out", "1 filtered out"),
+                &suites[0].tests,
+                2,
+                true
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn parses_libtest_listing_and_rejects_custom_outputs() {
-        assert_eq!(list_output("b: test\na: test\n", false).unwrap(), ["a", "b"]);
+        assert_eq!(
+            list_output("b: test\na: test\n", false).unwrap(),
+            ["a", "b"]
+        );
         assert!(list_output("a: test\na: test\n", false).is_err());
         assert!(list_output("arbitrary harness output", false).is_err());
         assert!(list_output("a: benchmark", false).is_err());
