@@ -24,3 +24,7 @@ Explicit top-level Laravel model declarations with a unique simple identifier an
 ## Native migration ownership
 
 Dune scans conventional database/migrations/*.rs and checks native migrate functions with an explicit AnyTransaction or AnyConnection reference. Supported direct schema create, alter, drop, drop_if_exists, and rename operations must name literal tables owned by the package. Both rename endpoints are checked. Connection escapes and opaque migration macros are rejected. Raw migration SQL, custom registered migration paths, physical schema/connection identity and nested blueprint relationship targets are not proven. These limits are deliberate, not a claim that all valid Laravel migrations can already pass.
+
+## Native Redis and stream subset
+
+Recognized single-key Redis mutations on the default connection use the same exact writer catalog. Literal keys map to store:<key>; supported publish and stream mutations map to stream:<key>. Unknown methods, named connections, raw command builders, pipelines and Lua are rejected rather than allowed silently. Dynamic namespaces and the atomic Lua used by AIArmada/games still require stronger key and script proof. Do not rewrite those atomic operations into separate commands merely to pass Dune.

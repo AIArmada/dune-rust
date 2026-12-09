@@ -197,6 +197,16 @@
         "migrations::tests::native_migrations_require_owned_literal_tables",
         "migrations::tests::rejects_raw_migration_sql_handles_and_opaque_macros"
       ]
+    },
+    {
+      "id": "redis-owner",
+      "summary": "Recognized native Redis writes require exact owned resource keys",
+      "proof": "Direct default-connection and module operations with literal single resource key; stream operations use stream catalog; raw connection/script/command chains rejected",
+      "limits": "Dynamic namespace key construction, arbitrary Lua, pipelines, transactions, raw drivers and physical Redis database identity are not proven",
+      "remediation": "Use an owned literal resource or extend native key and script proof without sacrificing atomicity",
+      "fixtures": [
+        "durable::tests::native_redis_literal_keys_and_streams_require_owning_writers"
+      ]
     }
   ]
 }

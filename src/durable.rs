@@ -10,6 +10,7 @@ enum Domain {
     Db,
     Cache,
     Storage,
+    Redis,
 }
 
 fn domain_path(path: &Path) -> Option<(Domain, String)> {
@@ -29,6 +30,7 @@ fn domain_path(path: &Path) -> Option<(Domain, String)> {
                 "db" => Domain::Db,
                 "cache" => Domain::Cache,
                 "storage" => Domain::Storage,
+                "redis" => Domain::Redis,
                 _ => return None,
             };
             Some((domain, name.clone()))
@@ -114,6 +116,7 @@ fn write_method(domain: Domain, name: &str) -> bool {
                 | "append"
                 | "prepend"
         ),
+        Domain::Redis => matches!(name, "set" | "set_ex" | "set_nx" | "del" | "expire" | "persist" | "incr" | "decr" | "hset" | "hdel" | "sadd" | "srem" | "zadd" | "zrem" | "lpush" | "rpush" | "lpop" | "rpop" | "publish" | "xadd" | "xdel" | "xtrim"),
     }
 }
 
@@ -150,6 +153,7 @@ fn read_method(domain: Domain, name: &str) -> bool {
                 | "read_stream"
                 | "temporary_url"
         ),
+        Domain::Redis => matches!(name, "get" | "exists" | "ttl" | "pttl" | "hget" | "hgetall" | "smembers" | "scard" | "zcard" | "zscore" | "lrange" | "llen" | "xlen" | "xrange"),
     }
 }
 
@@ -241,6 +245,10 @@ impl Checker<'_> {
         args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
         methods: &[&ExprMethodCall],
     ) {
+        if domain == Domain::Redis {
+            self.redis(name, args, methods);
+            return;
+        }
         let handle = matches!(
             (domain, name),
             (Domain::Db, "table") | (Domain::Cache, "store") | (Domain::Storage, "disk")
@@ -323,6 +331,30 @@ impl Checker<'_> {
         } else if matches!(domain, Domain::Cache | Domain::Storage) && !read_method(domain, name) {
             self.findings.add("write-owner", format!("default, dynamic or unsupported durable operation {name}; use a literal named store"));
         }
+    }
+
+    fn redis(&mut self, name: &str, args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>, methods: &[&ExprMethodCall]) {
+        let (operation, arguments) = if name == "default_connection" && args.is_empty() && methods.len() == 1 {
+            (methods[0].method.to_string(), &methods[0].args)
+        } else if methods.is_empty() && name != "default_connection" && name != "connection" {
+            (name.to_owned(), args)
+        } else {
+            self.findings.add("redis-owner", "unresolved Redis connection or command chain");
+            return;
+        };
+        if read_method(Domain::Redis, &operation) {
+            return;
+        }
+        if !write_method(Domain::Redis, &operation) {
+            self.findings.add("redis-owner", format!("unsupported Redis operation {operation}; raw commands, scripts, pipelines and dynamic connections need separate ownership proof"));
+            return;
+        }
+        let Some(key) = arguments.first().and_then(literal) else {
+            self.findings.add("redis-owner", "Redis writes require an exact literal resource key");
+            return;
+        };
+        let kind = if matches!(operation.as_str(), "publish" | "xadd" | "xdel" | "xtrim") { "stream" } else { "store" };
+        self.authorize(&format!("{kind}:{key}"));
     }
 
     fn model_call(&mut self, path: &Path, methods: &[&ExprMethodCall]) -> bool {
@@ -455,10 +487,10 @@ impl Checker<'_> {
             UseTree::Rename(rename) => {
                 if prefix
                     .iter()
-                    .any(|name| matches!(name.as_str(), "db" | "cache" | "storage"))
+                    .any(|name| matches!(name.as_str(), "db" | "cache" | "storage" | "redis"))
                     || matches!(
                         rename.ident.to_string().as_str(),
-                        "laravel" | "db" | "cache" | "storage"
+                        "laravel" | "db" | "cache" | "storage" | "redis" | "redis"
                     )
                 {
                     self.findings.add(
@@ -470,7 +502,7 @@ impl Checker<'_> {
             UseTree::Glob(_) => {
                 if prefix
                     .iter()
-                    .any(|name| matches!(name.as_str(), "db" | "cache" | "storage"))
+                    .any(|name| matches!(name.as_str(), "db" | "cache" | "storage" | "redis"))
                 {
                     self.findings.add(
                         "write-owner",
@@ -481,7 +513,7 @@ impl Checker<'_> {
             UseTree::Name(name) => {
                 if prefix
                     .iter()
-                    .any(|part| matches!(part.as_str(), "db" | "cache" | "storage"))
+                    .any(|part| matches!(part.as_str(), "db" | "cache" | "storage" | "redis"))
                     && matches!(
                         name.ident.to_string().as_str(),
                         "table"
@@ -594,6 +626,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
         if domain_path(&path.path).is_some_and(|(domain, name)| {
+            if domain == Domain::Redis { return true; }
             matches!(
                 (domain, name.as_str()),
                 (
@@ -672,6 +705,22 @@ mod tests {
     #[test]
     fn permits_literal_native_table_and_named_store_owned_writes() {
         assert!(evaluate(r#"async fn issue() { db::table("invoices").filter(col("id").eq(1)).update(db::values! { paid: true }).await; cache::store("billing")?.put("key", "value", ttl).await; storage::disk("billing")?.put("key", "value").await; db::query!("UPDATE invoices SET paid = {paid} WHERE id = {id}").update().await; db::transaction(async |_| {}).await; }"#).is_empty());
+    }
+
+    #[test]
+    fn native_redis_literal_keys_and_streams_require_owning_writers() {
+        let check = |code| inspect(&syn::parse_file(code).unwrap(), "src/actions.rs", &|resource, writer| matches!(resource, "store:counter" | "stream:events") && writer == Some("src/actions.rs#issue"), &|_| false, &crate::orm::Models::default());
+        assert!(check(r#"async fn issue() { redis::default_connection()?.incr("counter", 1).await?; redis::default_connection()?.publish("events", message).await?; }"#).is_empty());
+        for code in [
+            r#"async fn handle() { redis::default_connection()?.set("counter", 1).await?; }"#,
+            r#"async fn issue() { redis::default_connection()?.set("foreign", 1).await?; }"#,
+            r#"async fn issue() { redis::default_connection()?.set(key, 1).await?; }"#,
+            r#"async fn issue() { redis::connection("other")?.set("counter", 1).await?; }"#,
+            r#"async fn issue() { redis::default_connection()?.eval(script).key("counter").await?; }"#,
+            r#"async fn issue() { redis::default_connection()?.command("FLUSHALL").await?; }"#,
+        ] {
+            assert!(!check(code).is_empty(), "{code}");
+        }
     }
 
     #[test]
