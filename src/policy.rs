@@ -287,7 +287,9 @@ impl Catalog {
                 || generated.iter().any(|name| {
                     let path = Path::new(name);
                     path.extension().is_none_or(|extension| extension != "rs")
-                        || path.components().any(|component| !matches!(component, std::path::Component::Normal(_)))
+                        || path
+                            .components()
+                            .any(|component| !matches!(component, std::path::Component::Normal(_)))
                 })
             {
                 findings.push(format!("source-safety: {}: generated_sources require unique contained .rs paths and a declared build script", package.name));
@@ -466,7 +468,9 @@ impl Catalog {
     }
 
     pub fn generated_sources(&self, package: &Package) -> &[String] {
-        self.manifests.get(&package.id).map_or(&[], |manifest| manifest.generated_sources.as_slice())
+        self.manifests
+            .get(&package.id)
+            .map_or(&[], |manifest| manifest.generated_sources.as_slice())
     }
 
     pub fn is_api(&self, package: &Package) -> bool {
