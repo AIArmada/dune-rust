@@ -478,21 +478,32 @@ impl Checker<'_> {
     }
 
     fn model_instance(&mut self, path: &Path, methods: &[&ExprMethodCall]) -> bool {
-        let Some(name) = path.get_ident() else { return false };
-        let Some(table) = self.instances.table(&name.to_string()) else { return false };
+        let Some(name) = path.get_ident() else {
+            return false;
+        };
+        let Some(table) = self.instances.table(&name.to_string()) else {
+            return false;
+        };
         if methods.is_empty() {
             return false;
         }
         let table = table.map(str::to_owned);
         let operation = methods[0].method.to_string();
-        if methods.len() == 1 && matches!(operation.as_str(), "delete" | "increment" | "decrement") {
+        if methods.len() == 1 && matches!(operation.as_str(), "delete" | "increment" | "decrement")
+        {
             if let Some(table) = table {
                 self.authorize(&table);
             } else {
-                self.findings.add("model-owner", "unresolved native instance origin or connection");
+                self.findings.add(
+                    "model-owner",
+                    "unresolved native instance origin or connection",
+                );
             }
         } else if methods.len() != 1 || !matches!(operation.as_str(), "refresh" | "is" | "is_not") {
-            self.findings.add("model-owner", format!("unsupported model instance or relationship operation {operation}"));
+            self.findings.add(
+                "model-owner",
+                format!("unsupported model instance or relationship operation {operation}"),
+            );
         }
         true
     }
@@ -510,17 +521,28 @@ impl Checker<'_> {
             if names.last().is_some_and(|name| name == "update") {
                 match mac.parse_body::<Expr>() {
                     Ok(Expr::Struct(expression)) if expression.rest.is_none() => {
-                        let table = expression.path.get_ident().and_then(|name| self.instances.table(&name.to_string())).flatten().map(str::to_owned);
+                        let table = expression
+                            .path
+                            .get_ident()
+                            .and_then(|name| self.instances.table(&name.to_string()))
+                            .flatten()
+                            .map(str::to_owned);
                         if let Some(table) = table {
                             self.authorize(&table);
                         } else {
-                            self.findings.add("model-owner", "native instance update requires a proven local model origin");
+                            self.findings.add(
+                                "model-owner",
+                                "native instance update requires a proven local model origin",
+                            );
                         }
                         for field in &expression.fields {
                             self.visit_expr(&field.expr);
                         }
                     }
-                    _ => self.findings.add("model-owner", "opaque instance update requires explicit receiver and field expressions"),
+                    _ => self.findings.add(
+                        "model-owner",
+                        "opaque instance update requires explicit receiver and field expressions",
+                    ),
                 }
             } else {
                 match self.models.create_targets(mac) {
@@ -644,7 +666,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         let previous = self.writer.take();
-        let instances = std::mem::replace(&mut self.instances, crate::orm::InstanceBindings::build(item, self.models));
+        let instances = std::mem::replace(
+            &mut self.instances,
+            crate::orm::InstanceBindings::build(item, self.models),
+        );
         syn::visit::visit_item_fn(self, item);
         self.instances = instances;
         self.writer = previous;

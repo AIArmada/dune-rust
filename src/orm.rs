@@ -75,7 +75,9 @@ impl Models {
 
     pub fn type_table(&self, ty: &Type) -> Option<Option<&str>> {
         match ty {
-            Type::Path(ty) if ty.qself.is_none() => self.table(&ty.path.segments.last()?.ident.to_string()),
+            Type::Path(ty) if ty.qself.is_none() => {
+                self.table(&ty.path.segments.last()?.ident.to_string())
+            }
             Type::Reference(ty) => self.type_table(&ty.elem),
             Type::Paren(ty) => self.type_table(&ty.elem),
             _ => None,
@@ -92,16 +94,22 @@ impl Models {
         match expression {
             Expr::Macro(value) if value.mac.path.segments.last()?.ident == "create" => {
                 let expression = value.mac.parse_body::<Expr>().ok()?;
-                let Expr::Struct(model) = expression else { return None };
-                self.table(&model.path.segments.last()?.ident.to_string()).map(|table| table.map(str::to_owned))
+                let Expr::Struct(model) = expression else {
+                    return None;
+                };
+                self.table(&model.path.segments.last()?.ident.to_string())
+                    .map(|table| table.map(str::to_owned))
             }
             Expr::Call(value) => {
-                let Expr::Path(path) = value.func.as_ref() else { return None };
+                let Expr::Path(path) = value.func.as_ref() else {
+                    return None;
+                };
                 let mut segments = path.path.segments.iter().rev();
                 if segments.next()?.ident != "find_or_fail" {
                     return None;
                 }
-                self.table(&segments.next()?.ident.to_string()).map(|table| table.map(str::to_owned))
+                self.table(&segments.next()?.ident.to_string())
+                    .map(|table| table.map(str::to_owned))
             }
             _ => None,
         }
@@ -224,10 +232,15 @@ impl InstanceBindings {
                 };
                 if let Some(binding) = binding {
                     let name = binding.ident.to_string();
-                    let origin = local.init.as_ref().and_then(|init| self.models.local_origin(&init.expr));
+                    let origin = local
+                        .init
+                        .as_ref()
+                        .and_then(|init| self.models.local_origin(&init.expr));
                     if declared.is_some() || origin.is_some() {
                         let table = match (declared, origin) {
-                            (Some(Some(expected)), Some(Some(actual))) if expected == actual => Some(actual),
+                            (Some(Some(expected)), Some(Some(actual))) if expected == actual => {
+                                Some(actual)
+                            }
                             (None, Some(Some(actual))) => Some(actual),
                             _ => None,
                         };
@@ -239,7 +252,11 @@ impl InstanceBindings {
 
             fn visit_item_fn(&mut self, _: &'ast syn::ItemFn) {}
         }
-        Locals { models, tables: &mut tables }.visit_block(&function.block);
+        Locals {
+            models,
+            tables: &mut tables,
+        }
+        .visit_block(&function.block);
         for (name, table) in &mut tables {
             if ambiguity.names.get(name) != Some(&1) || ambiguity.invalidated.contains(name) {
                 *table = None;
@@ -295,7 +312,10 @@ mod tests {
             "async fn issue() { let invoice: Invoice = Invoice::find_or_fail(1).await?; }",
         ] {
             let function = syn::parse_str(source).unwrap();
-            assert_eq!(InstanceBindings::build(&function, &models).table("invoice"), Some(Some("table:invoices")));
+            assert_eq!(
+                InstanceBindings::build(&function, &models).table("invoice"),
+                Some(Some("table:invoices"))
+            );
         }
         for source in [
             "async fn issue(invoice: Invoice) {}",
@@ -305,7 +325,11 @@ mod tests {
             "async fn issue() { let invoice = create!(Invoice { id: 1 }).await?; let invoice = helper(); }",
         ] {
             let function = syn::parse_str(source).unwrap();
-            assert_eq!(InstanceBindings::build(&function, &models).table("invoice"), Some(None), "{source}");
+            assert_eq!(
+                InstanceBindings::build(&function, &models).table("invoice"),
+                Some(None),
+                "{source}"
+            );
         }
     }
 
