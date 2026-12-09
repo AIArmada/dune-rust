@@ -473,7 +473,12 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             }
         }
         if catalog.runtime_governed(package) {
-            findings.extend(crate::migrations::check(root, package, catalog, &runtime_files));
+            findings.extend(crate::migrations::check(
+                root,
+                package,
+                catalog,
+                &runtime_files,
+            ));
         }
         let (models, model_findings) = crate::orm::Models::build(&runtime_files, |resource| {
             catalog.owns_resource(package, resource)
