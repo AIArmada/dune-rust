@@ -92,7 +92,10 @@ impl Constants {
             }
         }
         scripts.retain(|name, _| !names.opaque && !names.imports.contains(name));
-        Self { scripts, opaque: names.opaque || names.imports.contains("format") }
+        Self {
+            scripts,
+            opaque: names.opaque || names.imports.contains("format"),
+        }
     }
 }
 
@@ -104,18 +107,39 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    pub fn build(function: &syn::ItemFn, constants: &Constants, direct: fn(&Expr) -> Option<String>) -> Self {
+    pub fn build(
+        function: &syn::ItemFn,
+        constants: &Constants,
+        direct: fn(&Expr) -> Option<String>,
+    ) -> Self {
         let mut names = Names::default();
         names.visit_item_fn(function);
-        let scripts = constants.scripts.iter().filter(|(name, _)| !names.opaque && !names.bindings.contains_key(*name) && !names.imports.contains(*name)).map(|(name, script)| (name.clone(), script.clone())).collect();
+        let scripts = constants
+            .scripts
+            .iter()
+            .filter(|(name, _)| {
+                !names.opaque
+                    && !names.bindings.contains_key(*name)
+                    && !names.imports.contains(*name)
+            })
+            .map(|(name, script)| (name.clone(), script.clone()))
+            .collect();
         let mut candidates = BTreeMap::new();
         if !names.opaque && !constants.opaque && !names.imports.contains("format") {
             for statement in &function.block.stmts {
-                let Stmt::Local(local) = statement else { continue };
-                let Pat::Ident(binding) = &local.pat else { continue };
+                let Stmt::Local(local) = statement else {
+                    continue;
+                };
+                let Pat::Ident(binding) = &local.pat else {
+                    continue;
+                };
                 let name = binding.ident.to_string();
-                if binding.mutability.is_some() || binding.by_ref.is_some() || binding.subpat.is_some()
-                    || !local.attrs.is_empty() || names.bindings.get(&name) != Some(&1) || names.imports.contains(&name)
+                if binding.mutability.is_some()
+                    || binding.by_ref.is_some()
+                    || binding.subpat.is_some()
+                    || !local.attrs.is_empty()
+                    || names.bindings.get(&name) != Some(&1)
+                    || names.imports.contains(&name)
                 {
                     continue;
                 }
@@ -127,7 +151,11 @@ impl Inputs {
                 }
             }
         }
-        Self { scripts, candidates, keys: BTreeMap::new() }
+        Self {
+            scripts,
+            candidates,
+            keys: BTreeMap::new(),
+        }
     }
 
     pub fn activate(&mut self, statement: &Stmt) {
@@ -141,8 +169,12 @@ impl Inputs {
 
     pub fn script(&self, expression: &Expr) -> Option<String> {
         literal(expression).or_else(|| {
-            let Expr::Path(path) = expression else { return None };
-            self.scripts.get(&path.path.get_ident()?.to_string()).cloned()
+            let Expr::Path(path) = expression else {
+                return None;
+            };
+            self.scripts
+                .get(&path.path.get_ident()?.to_string())
+                .cloned()
         })
     }
 
@@ -151,7 +183,9 @@ impl Inputs {
             Expr::Reference(value) if value.mutability.is_none() => &*value.expr,
             other => other,
         };
-        let Expr::Path(path) = expression else { return None };
+        let Expr::Path(path) = expression else {
+            return None;
+        };
         self.keys.get(&path.path.get_ident()?.to_string()).cloned()
     }
 }

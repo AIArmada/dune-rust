@@ -528,7 +528,10 @@ impl Checker<'_> {
             }
             return;
         }
-        let Some(key) = arguments.first().and_then(|expression| self.redis_key(expression)) else {
+        let Some(key) = arguments
+            .first()
+            .and_then(|expression| self.redis_key(expression))
+        else {
             self.findings.add(
                 "redis-owner",
                 "Redis writes require a literal key or fixed literal namespace",
@@ -965,7 +968,8 @@ fn inspect(
         if let Item::Fn(function) = item {
             checker.writer = Some(format!("{relative}#{}", function.sig.ident));
             checker.instances = crate::orm::InstanceBindings::build(function, models);
-            checker.redis_inputs = crate::redis_inputs::Inputs::build(function, &constants, Checker::redis_resource);
+            checker.redis_inputs =
+                crate::redis_inputs::Inputs::build(function, &constants, Checker::redis_resource);
             for statement in &function.block.stmts {
                 checker.visit_stmt(statement);
                 checker.redis_inputs.activate(statement);
