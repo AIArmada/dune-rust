@@ -159,7 +159,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 let start = std::time::Instant::now();
                 let (metadata, _, findings) = inspect(&manifest, true)?;
                 let elapsed = start.elapsed().as_micros();
-                if reference.as_ref().is_some_and(|previous| previous != &findings) {
+                if reference
+                    .as_ref()
+                    .is_some_and(|previous| previous != &findings)
+                {
                     return Err("architecture diagnostics changed during benchmark".into());
                 }
                 let packages = metadata.members().count();
@@ -302,7 +305,11 @@ mod tests {
             .map(|rule| rule["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids.len(), rules.len());
-        assert!(rules.iter().all(|rule| rule["fixtures"].as_array().is_some_and(|fixtures| !fixtures.is_empty())));
+        assert!(rules.iter().all(|rule| {
+            rule["fixtures"]
+                .as_array()
+                .is_some_and(|fixtures| !fixtures.is_empty())
+        }));
         assert!(rules.iter().all(|rule| {
             rule["proof"]
                 .as_str()

@@ -108,17 +108,13 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
         }
         let declared: BTreeSet<_> = features.into_iter().map(str::to_owned).collect();
         let mut report = |file: &str, issues: Vec<String>| {
-            findings.extend(
-                issues
-                    .into_iter()
-                    .map(|issue| {
-                        if let Some(message) = issue.strip_prefix("api-leak: ") {
-                            format!("api-leak: {}:{file}: {message}", package.name)
-                        } else {
-                            format!("module-boundary: {}:{file}: {issue}", package.name)
-                        }
-                    }),
-            );
+            findings.extend(issues.into_iter().map(|issue| {
+                if let Some(message) = issue.strip_prefix("api-leak: ") {
+                    format!("api-leak: {}:{file}: {message}", package.name)
+                } else {
+                    format!("module-boundary: {}:{file}: {issue}", package.name)
+                }
+            }));
         };
         match read(root, "src/lib.rs") {
             Ok(file) => {

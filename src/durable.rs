@@ -359,12 +359,14 @@ impl Checker<'_> {
                 }
             }
             UseTree::Rename(rename) => {
-                if prefix.iter().any(|name| {
-                    matches!(name.as_str(), "db" | "cache" | "storage")
-                }) || matches!(
-                    rename.ident.to_string().as_str(),
-                    "laravel" | "db" | "cache" | "storage"
-                ) {
+                if prefix
+                    .iter()
+                    .any(|name| matches!(name.as_str(), "db" | "cache" | "storage"))
+                    || matches!(
+                        rename.ident.to_string().as_str(),
+                        "laravel" | "db" | "cache" | "storage"
+                    )
+                {
                     self.findings.add(
                         "write-owner",
                         "native durable imports must use canonical module names",
@@ -560,7 +562,10 @@ mod tests {
     #[test]
     fn native_results_can_be_processed_after_await() {
         assert!(evaluate(r#"async fn issue() { let value = db::table("invoices").first().await?.unwrap_or_default(); use laravel::http::Request as Input; }"#).is_empty());
-        assert!(!evaluate(r#"async fn issue() { db::table("users").delete().await?.to_string(); }"#).is_empty());
+        assert!(
+            !evaluate(r#"async fn issue() { db::table("users").delete().await?.to_string(); }"#)
+                .is_empty()
+        );
     }
 
     #[test]
