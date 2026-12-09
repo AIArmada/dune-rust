@@ -3,8 +3,8 @@
 mod adoption;
 mod api;
 mod durable;
-mod evidence;
 mod evaluation;
+mod evidence;
 mod modules;
 mod orm;
 mod paths;
@@ -148,7 +148,8 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             };
         }
         "eval:run" => {
-            let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
+            let manifest =
+                fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
             let metadata = Metadata::load(&manifest)?;
             return match positional.as_slice() {
                 [spec, output] => evaluation::run(&metadata.workspace_root, spec, output),

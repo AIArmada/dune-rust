@@ -39,15 +39,41 @@ impl Executable {
     fn invoke(&self, args: &[&str]) -> Result<String, String> {
         match &self.runner {
             Runner::Libtest(path) => libtest(path, &self.cwd, args),
-            Runner::Doctest(package) => evidence::capture(Command::new("cargo").current_dir(&self.cwd).env_remove("RUST_TEST_NOCAPTURE").args(["test", "--locked", "--all-features", "--doc", "-p", package, "--"]).args(args)),
+            Runner::Doctest(package) => evidence::capture(
+                Command::new("cargo")
+                    .current_dir(&self.cwd)
+                    .env_remove("RUST_TEST_NOCAPTURE")
+                    .args([
+                        "test",
+                        "--locked",
+                        "--all-features",
+                        "--doc",
+                        "-p",
+                        package,
+                        "--",
+                    ])
+                    .args(args),
+            ),
         }
     }
 
     fn discover(&mut self) -> Result<(), String> {
-        self.suite.tests = list_output(&self.invoke(&["--list", "--format", "terse", "--color", "never"])?)?;
-        let ignored = list_output(&self.invoke(&["--ignored", "--list", "--format", "terse", "--color", "never"])?)?;
+        self.suite.tests =
+            list_output(&self.invoke(&["--list", "--format", "terse", "--color", "never"])?)?;
+        let ignored = list_output(&self.invoke(&[
+            "--ignored",
+            "--list",
+            "--format",
+            "terse",
+            "--color",
+            "never",
+        ])?)?;
         if !ignored.is_empty() {
-            return Err(format!("{}: ignored tests: {}", self.suite.key, ignored.join(", ")));
+            return Err(format!(
+                "{}: ignored tests: {}",
+                self.suite.key,
+                ignored.join(", ")
+            ));
         }
         Ok(())
     }
@@ -88,8 +114,18 @@ fn list_output(output: &str) -> Result<Vec<String>, String> {
                 "custom benchmark targets are not supported by strict libtest reconciliation"
                     .into(),
             );
-        } else if let Some(count) = line.strip_suffix(" tests, 0 benchmarks").or_else(|| line.strip_suffix(" test, 0 benchmarks")) {
-            if summary.replace(count.parse::<usize>().map_err(|_| "invalid test listing count")?).is_some() {
+        } else if let Some(count) = line
+            .strip_suffix(" tests, 0 benchmarks")
+            .or_else(|| line.strip_suffix(" test, 0 benchmarks"))
+        {
+            if summary
+                .replace(
+                    count
+                        .parse::<usize>()
+                        .map_err(|_| "invalid test listing count")?,
+                )
+                .is_some()
+            {
                 return Err("duplicate test listing summary".into());
             }
         } else {
@@ -170,7 +206,10 @@ fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> 
         let mut executable = Executable {
             runner: Runner::Libtest(PathBuf::from(path)),
             cwd,
-            suite: Suite { key: key.clone(), tests: Vec::new() },
+            suite: Suite {
+                key: key.clone(),
+                tests: Vec::new(),
+            },
         };
         executable.discover()?;
         if suites.insert(key, executable).is_some() {
@@ -178,20 +217,35 @@ fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> 
         }
     }
     for package in metadata.members() {
-        let manifest = package.manifest_path.strip_prefix(&metadata.workspace_root).map_err(|error| error.to_string())?.to_string_lossy().replace('\\', "/");
+        let manifest = package
+            .manifest_path
+            .strip_prefix(&metadata.workspace_root)
+            .map_err(|error| error.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
         for target in &package.targets {
             if target.test && !target.kind.iter().any(|kind| kind == "custom-build") {
                 let key = format!("{manifest}:{}:{}", target.kind.join(","), target.name);
                 if !suites.contains_key(&key) {
-                    return Err(format!("missing standard libtest artifact for declared test target {key}; custom harnesses are unsupported"));
+                    return Err(format!(
+                        "missing standard libtest artifact for declared test target {key}; custom harnesses are unsupported"
+                    ));
                 }
             }
-            if target.doctest && target.kind.iter().any(|kind| kind == "lib" || kind == "rlib") {
+            if target.doctest
+                && target
+                    .kind
+                    .iter()
+                    .any(|kind| kind == "lib" || kind == "rlib")
+            {
                 let key = format!("{manifest}:doctest:{}", target.name);
                 let mut executable = Executable {
                     runner: Runner::Doctest(package.id.clone()),
                     cwd: metadata.workspace_root.clone(),
-                    suite: Suite { key: key.clone(), tests: Vec::new() },
+                    suite: Suite {
+                        key: key.clone(),
+                        tests: Vec::new(),
+                    },
                 };
                 executable.discover()?;
                 if suites.insert(key, executable).is_some() {

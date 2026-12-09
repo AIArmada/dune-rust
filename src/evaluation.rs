@@ -14,14 +14,23 @@ struct Spec {
     repetitions: usize,
 }
 
-fn collect(root: &Path, relative: &Path, entries: &mut BTreeMap<String, String>) -> Result<(), String> {
+fn collect(
+    root: &Path,
+    relative: &Path,
+    entries: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
     let directory = paths::within(root, relative)?;
-    let mut children = fs::read_dir(&directory).map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
+    let mut children = fs::read_dir(&directory)
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
     children.sort_by_key(|entry| entry.file_name());
     for child in children {
         let path = relative.join(child.file_name());
-        let name = path.to_str().ok_or("evaluation requires UTF-8 file names")?.replace('\\', "/");
+        let name = path
+            .to_str()
+            .ok_or("evaluation requires UTF-8 file names")?
+            .replace('\\', "/");
         if matches!(name.as_str(), "target" | ".git") {
             continue;
         }
@@ -29,9 +38,15 @@ fn collect(root: &Path, relative: &Path, entries: &mut BTreeMap<String, String>)
         if ty.is_dir() {
             collect(root, &path, entries)?;
         } else if ty.is_file() {
-            entries.insert(name, evidence::digest(&fs::read(child.path()).map_err(|error| error.to_string())?));
+            entries.insert(
+                name,
+                evidence::digest(&fs::read(child.path()).map_err(|error| error.to_string())?),
+            );
         } else {
-            return Err(format!("evaluation: unsupported file type {}", path.display()));
+            return Err(format!(
+                "evaluation: unsupported file type {}",
+                path.display()
+            ));
         }
     }
     Ok(())
@@ -43,7 +58,11 @@ fn tree(root: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(entries)
 }
 
-fn copy_seed(source: &Path, destination: &Path, entries: &BTreeMap<String, String>) -> Result<(), String> {
+fn copy_seed(
+    source: &Path,
+    destination: &Path,
+    entries: &BTreeMap<String, String>,
+) -> Result<(), String> {
     for (name, expected) in entries {
         let bytes = evidence::read(source, name)?;
         if evidence::digest(&bytes) != *expected {
@@ -55,22 +74,40 @@ fn copy_seed(source: &Path, destination: &Path, entries: &BTreeMap<String, Strin
 }
 
 fn treatment(name: &str, templates: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    templates.iter().filter(|(path, _)| match name {
-        "guidance" => path.as_str() == "AGENTS.md",
-        "skill" => path.as_str() != "AGENTS.md",
-        "both" => true,
-        _ => false,
-    }).map(|(name, content)| (name.clone(), content.clone())).collect()
+    templates
+        .iter()
+        .filter(|(path, _)| match name {
+            "guidance" => path.as_str() == "AGENTS.md",
+            "skill" => path.as_str() != "AGENTS.md",
+            "both" => true,
+            _ => false,
+        })
+        .map(|(name, content)| (name.clone(), content.clone()))
+        .collect()
 }
 
-fn execute(argv: &[String], root: &Path, workspace: &Path, prompt: &str) -> Result<serde_json::Value, String> {
-    let program = argv.first().filter(|value| !value.is_empty()).ok_or("empty evaluation command")?;
-    let args: Vec<_> = argv[1..].iter().map(|arg| arg.replace("{root}", &root.to_string_lossy())).collect();
-    let result = Command::new(program).args(args).current_dir(workspace)
+fn execute(
+    argv: &[String],
+    root: &Path,
+    workspace: &Path,
+    prompt: &str,
+) -> Result<serde_json::Value, String> {
+    let program = argv
+        .first()
+        .filter(|value| !value.is_empty())
+        .ok_or("empty evaluation command")?;
+    let args: Vec<_> = argv[1..]
+        .iter()
+        .map(|arg| arg.replace("{root}", &root.to_string_lossy()))
+        .collect();
+    let result = Command::new(program)
+        .args(args)
+        .current_dir(workspace)
         .env("DUNE_EVALUATION_PROMPT", prompt)
         .env_remove("GITHUB_TOKEN")
         .env_remove("GH_TOKEN")
-        .output().map_err(|error| format!("evaluation: {program}: {error}"))?;
+        .output()
+        .map_err(|error| format!("evaluation: {program}: {error}"))?;
     Ok(json!({
         "passed": result.status.success(),
         "exit_code": result.status.code(),
@@ -82,8 +119,11 @@ fn execute(argv: &[String], root: &Path, workspace: &Path, prompt: &str) -> Resu
 pub fn run(root: &Path, spec: &str, output: &str) -> Result<(), String> {
     let spec_bytes = evidence::read(root, spec)?;
     let spec: Spec = serde_json::from_slice(&spec_bytes).map_err(|error| error.to_string())?;
-    if spec.schema != 1 || spec.prompt.trim().is_empty() || !(1..=100).contains(&spec.repetitions)
-        || spec.adapter.is_empty() || spec.oracle.is_empty()
+    if spec.schema != 1
+        || spec.prompt.trim().is_empty()
+        || !(1..=100).contains(&spec.repetitions)
+        || spec.adapter.is_empty()
+        || spec.oracle.is_empty()
     {
         return Err("invalid evaluation specification".into());
     }
@@ -117,7 +157,9 @@ pub fn run(root: &Path, spec: &str, output: &str) -> Result<(), String> {
             let after_adapter = tree(&workspace)?;
             let oracle = execute(&spec.oracle, root, &workspace, &spec.prompt)?;
             let after_oracle = tree(&workspace)?;
-            let passed = adapter["passed"] == true && oracle["passed"] == true && after_adapter == after_oracle;
+            let passed = adapter["passed"] == true
+                && oracle["passed"] == true
+                && after_adapter == after_oracle;
             receipts.push(json!({
                 "trial": relative,
                 "treatment": name,
@@ -134,7 +176,10 @@ pub fn run(root: &Path, spec: &str, output: &str) -> Result<(), String> {
     }
     let mut totals = BTreeMap::new();
     for name in ["none", "guidance", "skill", "both"] {
-        let passed = receipts.iter().filter(|receipt| receipt["treatment"] == name && receipt["passed"] == true).count();
+        let passed = receipts
+            .iter()
+            .filter(|receipt| receipt["treatment"] == name && receipt["passed"] == true)
+            .count();
         totals.insert(name, json!({"passed": passed, "trials": spec.repetitions}));
     }
     let result = json!({
@@ -145,8 +190,15 @@ pub fn run(root: &Path, spec: &str, output: &str) -> Result<(), String> {
         "trials": receipts,
         "trust_boundary": "Caller must sandbox external adapter/oracle processes; this harness copies files but is not an OS sandbox."
     });
-    evidence::write(&output, "result.json", &serde_json::to_vec_pretty(&result).map_err(|error| error.to_string())?)?;
-    println!("{}", serde_json::to_string_pretty(&result["totals"]).map_err(|error| error.to_string())?);
+    evidence::write(
+        &output,
+        "result.json",
+        &serde_json::to_vec_pretty(&result).map_err(|error| error.to_string())?,
+    )?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&result["totals"]).map_err(|error| error.to_string())?
+    );
     Ok(())
 }
 
