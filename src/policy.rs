@@ -618,6 +618,7 @@ impl Catalog {
         }
     }
 
+    #[cfg(feature = "postgres")]
     pub fn table_names(&self) -> Vec<String> {
         self.resources
             .keys()
