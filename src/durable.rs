@@ -76,7 +76,10 @@ fn literal(expr: &Expr) -> Option<String> {
 }
 
 fn valid_redis_name(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
+    !value.is_empty()
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        })
 }
 
 fn write_method(domain: Domain, name: &str) -> bool {
@@ -385,7 +388,10 @@ impl Checker<'_> {
             && expression.mac.path.is_ident("format")
         {
             use syn::{Token, punctuated::Punctuated};
-            let args = expression.mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated).ok()?;
+            let args = expression
+                .mac
+                .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
+                .ok()?;
             let value = literal(args.first()?)?;
             let (prefix, suffix) = value.split_once(':')?;
             if !valid_redis_name(prefix) || suffix.is_empty() {
@@ -412,7 +418,11 @@ impl Checker<'_> {
         if eval.args.len() != 1 {
             return Err("native eval requires exactly one literal script".into());
         }
-        let script = eval.args.first().and_then(literal).ok_or("unresolved Lua script; use a literal script")?;
+        let script = eval
+            .args
+            .first()
+            .and_then(literal)
+            .ok_or("unresolved Lua script; use a literal script")?;
         let access = crate::redis_lua::inspect(&script)?;
         let mut keys = Vec::new();
         let mut arguments = 0usize;
@@ -421,7 +431,11 @@ impl Checker<'_> {
                 return Err("invalid native eval key or argument arity".into());
             }
             match method.method.to_string().as_str() {
-                "key" => keys.push(Self::redis_resource(method.args.first().ok_or("missing key")?).ok_or("unresolved Redis script key; use a literal key or fixed literal namespace")?),
+                "key" => keys.push(
+                    Self::redis_resource(method.args.first().ok_or("missing key")?).ok_or(
+                        "unresolved Redis script key; use a literal key or fixed literal namespace",
+                    )?,
+                ),
                 "arg" => arguments += 1,
                 _ => return Err("unsupported native eval chain".into()),
             }
@@ -444,7 +458,8 @@ impl Checker<'_> {
         args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
         methods: &[&ExprMethodCall],
     ) {
-        if name == "default_connection" && args.is_empty()
+        if name == "default_connection"
+            && args.is_empty()
             && methods.last().is_some_and(|method| method.method == "eval")
         {
             if let Err(error) = self.redis_eval(methods) {
@@ -958,8 +973,10 @@ mod tests {
                 &syn::parse_file(code).unwrap(),
                 "src/actions.rs",
                 &|resource, writer| {
-                    matches!(resource, "redis-key:counter" | "redis-key:events" | "redis-prefix:rooms")
-                        && writer == Some("src/actions.rs#issue")
+                    matches!(
+                        resource,
+                        "redis-key:counter" | "redis-key:events" | "redis-prefix:rooms"
+                    ) && writer == Some("src/actions.rs#issue")
                 },
                 &|_| false,
                 &crate::orm::Models::default(),

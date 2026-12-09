@@ -107,7 +107,11 @@ impl Parser {
     }
 
     fn next(&mut self) -> Result<Token, String> {
-        let token = self.tokens.get(self.pos).cloned().ok_or("unexpected end of Lua script")?;
+        let token = self
+            .tokens
+            .get(self.pos)
+            .cloned()
+            .ok_or("unexpected end of Lua script")?;
         self.pos += 1;
         Ok(token)
     }
@@ -146,7 +150,12 @@ impl Parser {
             "ZSCORE" | "HGET" if args.len() == 2 => (false, 1),
             "EXISTS" if !args.is_empty() => (false, args.len()),
             "DEL" if !args.is_empty() => (true, args.len()),
-            "SET" | "ZADD" | "ZREM" | "HSET" | "HDEL" | "SADD" | "SREM" | "LPUSH" | "RPUSH" | "XADD" | "XDEL" | "XTRIM" if args.len() >= 2 => (true, 1),
+            "SET" | "ZADD" | "ZREM" | "HSET" | "HDEL" | "SADD" | "SREM" | "LPUSH" | "RPUSH"
+            | "XADD" | "XDEL" | "XTRIM"
+                if args.len() >= 2 =>
+            {
+                (true, 1)
+            }
             "PEXPIRE" | "EXPIRE" | "INCRBY" | "DECRBY" | "PUBLISH" if args.len() >= 2 => (true, 1),
             "ZREMRANGEBYSCORE" if args.len() == 3 => (true, 1),
             "INCR" | "DECR" | "PERSIST" if args.len() == 1 => (true, 1),
@@ -248,7 +257,11 @@ impl Parser {
         if depth > 64 {
             return Err("Lua proof nesting limit exceeded".into());
         }
-        while self.pos < self.tokens.len() && !self.at("end") && !self.at("else") && !self.at("elseif") {
+        while self.pos < self.tokens.len()
+            && !self.at("end")
+            && !self.at("else")
+            && !self.at("elseif")
+        {
             if self.eat(";") {
                 continue;
             }
@@ -256,8 +269,37 @@ impl Parser {
                 let Token::Word(name) = self.next()? else {
                     return Err("expected Lua local identifier".into());
                 };
-                if matches!(name.as_str(), "KEYS" | "ARGV" | "redis" | "math" | "tonumber" | "type" | "if" | "then" | "end" | "else" | "elseif" | "local" | "return" | "and" | "or" | "not" | "true" | "false" | "nil" | "function" | "for" | "while" | "repeat" | "until" | "do" | "break" | "in")
-                    || name.starts_with('_') || self.locals.contains(&name)
+                if matches!(
+                    name.as_str(),
+                    "KEYS"
+                        | "ARGV"
+                        | "redis"
+                        | "math"
+                        | "tonumber"
+                        | "type"
+                        | "if"
+                        | "then"
+                        | "end"
+                        | "else"
+                        | "elseif"
+                        | "local"
+                        | "return"
+                        | "and"
+                        | "or"
+                        | "not"
+                        | "true"
+                        | "false"
+                        | "nil"
+                        | "function"
+                        | "for"
+                        | "while"
+                        | "repeat"
+                        | "until"
+                        | "do"
+                        | "break"
+                        | "in"
+                ) || name.starts_with('_')
+                    || self.locals.contains(&name)
                 {
                     return Err("reserved or shadowed Lua local".into());
                 }
@@ -317,7 +359,12 @@ mod tests {
         assert_eq!(result.keys, BTreeSet::from([1, 2, 3]));
         assert_eq!(result.writes, BTreeSet::from([1, 2]));
         assert_eq!(result.arguments, BTreeSet::from([1, 2]));
-        assert_eq!(inspect("return redis.call('DEL', KEYS[1], KEYS[2])").unwrap().writes, BTreeSet::from([1, 2]));
+        assert_eq!(
+            inspect("return redis.call('DEL', KEYS[1], KEYS[2])")
+                .unwrap()
+                .writes,
+            BTreeSet::from([1, 2])
+        );
     }
 
     #[test]
