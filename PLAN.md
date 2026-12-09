@@ -22,7 +22,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [x] Native library crate, service provider, command and Laravel application integration fixture authored.
 - [ ] Verify native provider command success/failure and a real Laravel application consumer against the pinned framework.
 - [ ] Build, format, Clippy, unit tests, consumer smoke test and exact-head CI green.
-- [ ] Generate and commit Cargo.lock, validate package naming and release metadata.
+- [x] Generate and commit Cargo.lock for the package and Laravel consumer.
+- [ ] Validate package naming and release metadata.
 
 ## Wave 1 — adoption and native agent context
 

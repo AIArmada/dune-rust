@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod policy;
-mod source;
 mod provider;
+mod source;
 
 pub use provider::service_provider;
 
