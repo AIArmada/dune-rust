@@ -1,0 +1,18 @@
+# Native durable ownership
+
+Declare resources once. The optional writers map identifies exact top-level functions, not a feature-wide permission:
+
+    [package.metadata.dune.features.receipts]
+    owns = ["table:receipts", "store:receipts"]
+
+    [package.metadata.dune.features.receipts.writers]
+    "table:receipts" = ["src/features/receipts/actions.rs#issue"]
+    "store:receipts" = ["src/features/receipts/persistence.rs#cache_receipt"]
+
+For a feature crate, use the crate-level writers table and src/actions.rs or src/persistence.rs paths. A missing writer list authorizes no recognized writes. Writer files must exist and contain exactly one matching top-level function.
+
+The supported check recognizes direct Laravel 0.3 db::table("literal"), cache::store("literal"), storage::disk("literal") and single-literal db::query! chains. Known mutation methods require an exact owner/writer match; unknown terminal operations, handle escapes and retargeting are rejected. Direct db::transaction requires a visible closure in a declared owning action. The SQL grammar intentionally accepts only simple single-table SELECT/INSERT/UPDATE/DELETE, bound variable/field captures, basic predicates, and limited RETURNING. It rejects comments, quoted/qualified identifiers, functions, stacked statements, CTEs, DDL and operation/terminal mismatches. Native migrations are the intended schema location; migration body enforcement is not yet complete.
+
+This is not full semantic Rust or PostgreSQL proof. In particular, model-generated methods, ORM relationships and instance writes, indirect/renamed paths beyond the recognized forms, raw drivers, custom macros, builder arguments containing opaque macro tokens, physical connection identity, server-side functions, triggers and arbitrary external code require further analysis and integration proof. Do not describe the rule as a complete write firewall. Do not rewrite legitimate Laravel model semantics into lower-level SQL just to satisfy a diagnostic.
+
+References: https://github.com/laravel/rust-framework/tree/main/docs (database.md, queries.md, models.md, cache.md, filesystem.md, migrations.md).

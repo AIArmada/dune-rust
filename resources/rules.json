@@ -68,6 +68,36 @@
         "modules::tests::rejects_public_reexports_and_opaque_api_items",
         "modules::tests::declared_feature_modules_match_metadata"
       ]
+    },
+    {
+      "id": "write-owner",
+      "summary": "Authorize supported native durable writes by exact owner and writer",
+      "proof": "Literal direct Laravel db table, cache store, storage disk and supported SQL terminals mapped to exact feature-owned file#function declarations",
+      "limits": "No general Rust type/call graph, ORM receiver inference, raw driver or opaque macro expansion proof; only recognized call forms and bounded SQL subset",
+      "remediation": "Use declared owning action or persistence functions and literal native resource chains",
+      "fixtures": [
+        "durable::tests::permits_literal_native_table_and_named_store_owned_writes",
+        "durable::tests::rejects_foreign_targets_and_undeclared_writers",
+        "durable::tests::rejects_opaque_handles_retargeting_aliases_and_nested_function_bypass"
+      ]
+    },
+    {
+      "id": "transaction-owner",
+      "summary": "Recognized native transactions belong in declared owning actions",
+      "proof": "Direct db::transaction call with visible closure and action writer identity",
+      "limits": "Does not prove transaction propagation through opaque calls or physical connection identity",
+      "remediation": "Put the native transaction in the owning action"
+    },
+    {
+      "id": "schema-sql",
+      "summary": "Reject unresolved raw SQL and runtime schema operations",
+      "proof": "Tokenized strict single-table SQL grammar; statement/terminal consistency and ownership checks",
+      "limits": "Only SELECT, INSERT, UPDATE, DELETE subset with simple literal identifiers and bound values; views, triggers, functions, search path, migration contents and ORM are not generally proven",
+      "remediation": "Use supported bound native queries and native migration files for schema changes",
+      "fixtures": [
+        "sql::tests::parses_parameterized_single_table_statements",
+        "sql::tests::rejects_stacked_statements_ctes_functions_ddl_and_dynamic_identifiers"
+      ]
     }
   ]
 }

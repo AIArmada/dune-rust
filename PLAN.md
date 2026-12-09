@@ -44,9 +44,12 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 
 ## Wave 3 — durable ownership, transactions and schema
 
-- [ ] Implement one canonical, typed persistence-boundary model for supported Laravel Rust ORM, native query builder and PostgreSQL, cache, filesystem and stream operations.
-- [ ] Define exact authorized writer identity, prove target ownership at mutation sites and prevent direct connection escapes in supported profiles.
-- [ ] Prove transaction boundaries and migration-only schema changes. Validate literal parameterized SQL, modifying CTEs and side effects; do not rely on regex alone.
+- [x] Author literal native query-builder/cache/disk ownership checks and exact writer manifest mapping; exact-head CI pending.
+- [ ] Extend proof to Laravel ORM, relationships, streams, driver escapes and semantic type resolution.
+- [x] Author exact file#function writer validation, named resource target checks and recognized connection escape rejection; verification pending.
+- [ ] Prove arbitrary supported receiver resolution and physical connection identity.
+- [x] Author direct transaction boundary and strict tokenized single-table SQL grammar; reject modifying CTEs, function calls, DDL and stacked statements in recognized runtime raw queries; verification pending.
+- [ ] Extend migration schema ownership and transaction/SQL proof to additional native forms.
 - [ ] Integration test duplicate physical relations, schemas, connection retargeting, transactions and cross-feature write attempts.
 - [ ] Keep adapters optional; no mandatory database dependency in the CLI. Document limits for opaque code and unsupported drivers.
 

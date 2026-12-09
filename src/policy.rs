@@ -118,12 +118,16 @@ struct Manifest {
     owns: Vec<String>,
     #[serde(default)]
     features: BTreeMap<String, Feature>,
+    #[serde(default)]
+    writers: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Feature {
     owns: Vec<String>,
+    #[serde(default)]
+    writers: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -131,6 +135,9 @@ pub struct Ownership {
     resource: String,
     feature: String,
     package: String,
+    #[serde(skip)]
+    package_id: String,
+    writers: Vec<String>,
 }
 
 #[derive(Default)]
@@ -151,6 +158,26 @@ fn valid_resource(resource: &str) -> bool {
     resource.split_once(':').is_some_and(|(kind, name)| {
         matches!(kind, "table" | "store" | "stream") && valid_name(name)
     })
+}
+
+fn validate_writer(package: &Package, feature: &str, local: bool, writer: &str) -> Result<(), String> {
+    let (path, function) = writer.split_once('#').ok_or("expected package-relative file.rs#function")?;
+    if syn::parse_str::<syn::Ident>(function).is_err() {
+        return Err("invalid writer function identifier".into());
+    }
+    let prefix = if local { format!("src/features/{feature}/") } else { "src/".into() };
+    let tail = path.strip_prefix(&prefix).ok_or("writer must belong to its own feature")?;
+    if !tail.ends_with(".rs") || !(matches!(tail, "actions.rs" | "persistence.rs") || tail.starts_with("actions/") || tail.starts_with("persistence/")) {
+        return Err("writer must be in actions or persistence".into());
+    }
+    let root = package.manifest_path.parent().ok_or("missing package root")?;
+    let full = crate::paths::within(root, Path::new(path))?;
+    let file = syn::parse_file(&std::fs::read_to_string(full).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    let count = file.items.iter().filter(|item| matches!(item, syn::Item::Fn(item) if item.sig.ident == function)).count();
+    if count != 1 {
+        return Err("writer must identify exactly one top-level function".into());
+    }
+    Ok(())
 }
 
 fn permitted(from: &Manifest, to: &Manifest) -> bool {
@@ -219,10 +246,12 @@ impl Catalog {
                     package.name
                 ));
             }
-            if let Some(feature) = &manifest.feature {
-                for resource in &manifest.owns {
-                    catalog.declare(package, feature, resource, &mut findings);
+            if manifest.role == Role::Feature {
+                if let Some(feature) = &manifest.feature {
+                    catalog.declare_feature(package, feature, &manifest.owns, &manifest.writers, false, &mut findings);
                 }
+            } else if !manifest.writers.is_empty() {
+                findings.push(format!("resource-owner: {}: crate-level writers require feature role", package.name));
             }
             for (feature, declaration) in &manifest.features {
                 if !valid_name(feature) {
@@ -231,9 +260,7 @@ impl Catalog {
                         package.name
                     ));
                 }
-                for resource in &declaration.owns {
-                    catalog.declare(package, feature, resource, &mut findings);
-                }
+                catalog.declare_feature(package, feature, &declaration.owns, &declaration.writers, true, &mut findings);
             }
             catalog.manifests.insert(package.id.clone(), manifest);
         }
@@ -253,35 +280,72 @@ impl Catalog {
         (catalog, findings)
     }
 
-    fn declare(
+    fn declare_feature(
         &mut self,
         package: &Package,
         feature: &str,
-        resource: &str,
+        owns: &[String],
+        writers: &BTreeMap<String, Vec<String>>,
+        local: bool,
         findings: &mut Vec<String>,
     ) {
-        if !valid_resource(resource) {
-            findings.push(format!(
-                "resource-owner: {}: invalid resource {resource}",
-                package.name
-            ));
-            return;
+        for resource in writers.keys() {
+            if !owns.contains(resource) {
+                findings.push(format!("resource-owner: {}::{feature}: writer declared for unowned {resource}", package.name));
+            }
         }
-        if let Some(previous) = self.resources.get(resource) {
-            findings.push(format!(
-                "resource-owner: {resource}: {}::{} and {}::{feature}",
-                previous.package, previous.feature, package.name
-            ));
-        } else {
+        for resource in owns {
+            if !valid_resource(resource) {
+                findings.push(format!("resource-owner: {}: invalid resource {resource}", package.name));
+                continue;
+            }
+            if let Some(previous) = self.resources.get(resource) {
+                findings.push(format!("resource-owner: {resource}: {}::{} and {}::{feature}", previous.package, previous.feature, package.name));
+                continue;
+            }
+            let mut authorized = BTreeSet::new();
+            for writer in writers.get(resource).into_iter().flatten() {
+                if !authorized.insert(writer.clone()) {
+                    findings.push(format!("resource-owner: {resource}: duplicate writer {writer}"));
+                    continue;
+                }
+                if let Err(error) = validate_writer(package, feature, local, writer) {
+                    findings.push(format!("resource-owner: {resource}: {writer}: {error}"));
+                }
+            }
             self.resources.insert(
                 resource.to_owned(),
                 Ownership {
                     resource: resource.to_owned(),
                     feature: feature.to_owned(),
                     package: package.name.clone(),
+                    package_id: package.id.clone(),
+                    writers: authorized.into_iter().collect(),
                 },
             );
         }
+    }
+
+    pub fn runtime_governed(&self, package: &Package) -> bool {
+        self.manifests.get(&package.id).is_some_and(|manifest| manifest.role != Role::Tooling)
+    }
+
+    pub fn writer_allowed(&self, package: &Package, resource: &str, writer: Option<&str>) -> bool {
+        writer.is_some_and(|writer| {
+            self.resources.get(resource).is_some_and(|owner| {
+                owner.package_id == package.id && owner.writers.iter().any(|allowed| allowed == writer)
+            })
+        })
+    }
+
+    pub fn transaction_allowed(&self, package: &Package, writer: Option<&str>) -> bool {
+        writer.is_some_and(|writer| {
+            let path = writer.split('#').next().unwrap_or_default();
+            (path.ends_with("/actions.rs") || path.contains("/actions/"))
+                && self.resources.values().any(|owner| {
+                    owner.package_id == package.id && owner.writers.iter().any(|allowed| allowed == writer)
+                })
+        })
     }
 
     pub fn local_features(&self, package: &Package) -> Option<Vec<&str>> {

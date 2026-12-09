@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
 mod adoption;
+mod durable;
 mod modules;
 mod paths;
 mod policy;
 mod provider;
 mod source;
+mod sql;
 
 pub use provider::service_provider;
 
@@ -148,7 +150,7 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
     let (catalog, mut findings) = Catalog::build(&metadata);
     findings.extend(catalog.edges(&metadata));
     if scan_source {
-        findings.extend(source::check(&metadata));
+        findings.extend(source::check(&metadata, &catalog));
         findings.extend(modules::check(&metadata, &catalog));
     }
     findings.sort();

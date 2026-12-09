@@ -1,4 +1,4 @@
-use crate::policy::Metadata;
+use crate::policy::{Catalog, Metadata, Package};
 use std::{
     collections::BTreeSet,
     fs,
@@ -60,14 +60,18 @@ impl<'ast> Visit<'ast> for Suppressions {
     }
 }
 
-fn inspect_text(source: &str) -> Result<BTreeSet<String>, String> {
-    let file = syn::parse_file(source).map_err(|error| error.to_string())?;
+fn inspect_file(file: &syn::File) -> BTreeSet<String> {
     let mut visitor = Suppressions::default();
-    visitor.visit_file(&file);
-    Ok(visitor.findings)
+    visitor.visit_file(file);
+    visitor.findings
 }
 
-fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mut Vec<String>) {
+#[cfg(test)]
+fn inspect_text(source: &str) -> Result<BTreeSet<String>, String> {
+    syn::parse_file(source).map(|file| inspect_file(&file)).map_err(|error| error.to_string())
+}
+
+fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mut Vec<String>, runtime: Option<(&Package, &Catalog, &Path)>) {
     let label = path.strip_prefix(root).unwrap_or(path).display();
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -85,7 +89,7 @@ fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mu
             Ok(entries) => {
                 for entry in entries {
                     match entry {
-                        Ok(entry) => scan(&entry.path(), root, visited, findings),
+                        Ok(entry) => scan(&entry.path(), root, visited, findings, runtime),
                         Err(error) => findings.push(format!("source-safety: {label}: {error}")),
                     }
                 }
@@ -97,9 +101,14 @@ fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mu
     {
         match fs::read_to_string(path)
             .map_err(|error| error.to_string())
-            .and_then(|source| inspect_text(&source))
+            .and_then(|source| syn::parse_file(&source).map_err(|error| error.to_string()))
         {
-            Ok(attributes) => {
+            Ok(file) => {
+                let mut attributes = inspect_file(&file);
+                if let Some((package, catalog, package_root)) = runtime {
+                    let relative = path.strip_prefix(package_root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+                    attributes.extend(crate::durable::check(&file, &relative, package, catalog));
+                }
                 for attribute in attributes {
                     if let Some((rule, message)) = attribute.split_once(": ") {
                         findings.push(format!("{rule}: {label}: {message}"));
@@ -111,7 +120,7 @@ fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mu
     }
 }
 
-pub fn check(metadata: &Metadata) -> Vec<String> {
+pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
     let mut findings = Vec::new();
     let mut visited = BTreeSet::new();
     for package in metadata.members() {
@@ -139,7 +148,10 @@ pub fn check(metadata: &Metadata) -> Vec<String> {
         for directory in ["src", "tests", "examples", "benches"] {
             let path = root.join(directory);
             match fs::symlink_metadata(&path) {
-                Ok(_) => scan(&path, &metadata.workspace_root, &mut visited, &mut findings),
+                Ok(_) => {
+                    let runtime = (directory == "src" && catalog.runtime_governed(package)).then_some((package, catalog, root));
+                    scan(&path, &metadata.workspace_root, &mut visited, &mut findings, runtime);
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => findings.push(format!("source-safety: {}: {error}", path.display())),
             }
@@ -164,6 +176,7 @@ pub fn check(metadata: &Metadata) -> Vec<String> {
                 &metadata.workspace_root,
                 &mut visited,
                 &mut findings,
+                (catalog.runtime_governed(package) && !target.kind.iter().any(|kind| matches!(kind.as_str(), "test" | "example" | "bench"))).then_some((package, catalog, root)),
             );
         }
     }

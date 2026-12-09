@@ -1,0 +1,324 @@
+use crate::{policy::{Catalog, Package}, sql::{self, Operation}};
+use std::collections::BTreeSet;
+use syn::{Expr, ExprMethodCall, Item, Lit, LitStr, Path, UseTree, visit::Visit};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Domain {
+    Db,
+    Cache,
+    Storage,
+}
+
+fn domain_path(path: &Path) -> Option<(Domain, String)> {
+    let names: Vec<_> = path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+    let parts = if names.first().is_some_and(|name| name == "laravel") { &names[1..] } else { &names[..] };
+    match parts {
+        [module, name] => {
+            let domain = match module.as_str() {
+                "db" => Domain::Db,
+                "cache" => Domain::Cache,
+                "storage" => Domain::Storage,
+                _ => return None,
+            };
+            Some((domain, name.clone()))
+        }
+        _ => None,
+    }
+}
+
+fn unwrap(expr: &Expr) -> &Expr {
+    match expr {
+        Expr::Await(value) => unwrap(&value.base),
+        Expr::Try(value) => unwrap(&value.expr),
+        Expr::Paren(value) => unwrap(&value.expr),
+        Expr::Group(value) => unwrap(&value.expr),
+        _ => expr,
+    }
+}
+
+fn chain<'a>(expr: &'a Expr, methods: &mut Vec<&'a ExprMethodCall>) -> &'a Expr {
+    let expr = unwrap(expr);
+    if let Expr::MethodCall(method) = expr {
+        methods.push(method);
+        chain(&method.receiver, methods)
+    } else {
+        expr
+    }
+}
+
+fn literal(expr: &Expr) -> Option<String> {
+    match unwrap(expr) {
+        Expr::Lit(value) => match &value.lit {
+            Lit::Str(value) => Some(value.value()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn write_method(domain: Domain, name: &str) -> bool {
+    match domain {
+        Domain::Db => matches!(name, "insert" | "insert_get_id" | "insert_or_ignore" | "upsert" | "update" | "update_or_insert" | "delete" | "increment" | "decrement"),
+        Domain::Cache => matches!(name, "put" | "put_many" | "add" | "forget" | "pull" | "touch" | "remember" | "flexible" | "increment" | "decrement" | "increment_or_add" | "decrement_or_add"),
+        Domain::Storage => matches!(name, "put" | "write_stream" | "delete" | "make_directory" | "delete_directory" | "copy" | "move_file" | "append" | "prepend"),
+    }
+}
+
+fn read_method(domain: Domain, name: &str) -> bool {
+    match domain {
+        Domain::Db => matches!(name, "get" | "first" | "find" | "value" | "pluck" | "count" | "exists" | "doesnt_exist" | "max" | "min" | "sum" | "avg"),
+        Domain::Cache => matches!(name, "get" | "has" | "many" | "missing"),
+        Domain::Storage => matches!(name, "get" | "json" | "get_with_limit" | "exists" | "missing" | "url" | "size" | "last_modified" | "files" | "directories" | "read_stream" | "temporary_url"),
+    }
+}
+
+fn modifier(domain: Domain, name: &str) -> bool {
+    domain == Domain::Db && matches!(name, "filter" | "select" | "add_select" | "order_by" | "limit" | "offset" | "distinct" | "group_by")
+}
+
+fn sql_method(operation: Operation, name: &str) -> bool {
+    match operation {
+        Operation::Select => matches!(name, "select" | "select_one" | "select_as" | "select_one_as" | "scalar"),
+        Operation::Insert => matches!(name, "insert" | "insert_returning_id" | "insert_returning" | "insert_returning_all" | "insert_returning_as" | "insert_returning_all_as"),
+        Operation::Update => matches!(name, "update" | "update_returning" | "update_returning_all" | "update_returning_as" | "update_returning_all_as"),
+        Operation::Delete => matches!(name, "delete" | "delete_returning" | "delete_returning_all" | "delete_returning_as" | "delete_returning_all_as"),
+    }
+}
+
+#[derive(Default)]
+struct Findings {
+    issues: BTreeSet<String>,
+}
+
+impl Findings {
+    fn add(&mut self, rule: &str, message: impl AsRef<str>) {
+        self.issues.insert(format!("{rule}: {}", message.as_ref()));
+    }
+}
+
+struct Checker<'a> {
+    writer: Option<String>,
+    allowed: &'a dyn Fn(&str, Option<&str>) -> bool,
+    transaction_allowed: &'a dyn Fn(Option<&str>) -> bool,
+    findings: Findings,
+}
+
+impl Checker<'_> {
+    fn authorize(&mut self, resource: &str) {
+        if !(self.allowed)(resource, self.writer.as_deref()) {
+            self.findings.add("write-owner", format!("unauthorized writer {} for {resource}", self.writer.as_deref().unwrap_or("<unresolved>")));
+        }
+    }
+
+    fn native_call(&mut self, domain: Domain, name: &str, args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>, methods: &[&ExprMethodCall]) {
+        let handle = matches!((domain, name), (Domain::Db, "table") | (Domain::Cache, "store") | (Domain::Storage, "disk"));
+        if handle {
+            let resource = if args.len() == 1 { args.first().and_then(literal) } else { None };
+            let Some(resource) = resource else {
+                self.findings.add("write-owner", "native durable handle requires a literal resource name");
+                return;
+            };
+            let kind = if domain == Domain::Db { "table" } else { "store" };
+            let Some((terminal, preceding)) = methods.split_first() else {
+                self.findings.add("write-owner", "native durable handles must not escape a direct terminal chain");
+                return;
+            };
+            if preceding.iter().any(|method| !modifier(domain, &method.method.to_string())) {
+                self.findings.add("write-owner", "unsupported or retargeted durable handle chain");
+                return;
+            }
+            let terminal = terminal.method.to_string();
+            if write_method(domain, &terminal) {
+                self.authorize(&format!("{kind}:{resource}"));
+            } else if !read_method(domain, &terminal) {
+                self.findings.add("write-owner", format!("unsupported durable terminal {terminal}"));
+            }
+            return;
+        }
+        if domain == Domain::Db && name == "transaction" {
+            if !(self.transaction_allowed)(self.writer.as_deref()) {
+                self.findings.add("transaction-owner", "transaction must be inside a declared owning action");
+            }
+            if args.len() != 1 || !matches!(args.first(), Some(Expr::Closure(_))) {
+                self.findings.add("transaction-owner", "transaction requires a directly visible closure");
+            }
+        } else if domain == Domain::Db && matches!(name, "connection" | "raw" | "schema" | "query" | "statement" | "unprepared" | "begin_transaction") {
+            self.findings.add("schema-sql", format!("unsupported native database escape {name}"));
+        } else if matches!(domain, Domain::Cache | Domain::Storage)
+            && !read_method(domain, name)
+        {
+            self.findings.add("write-owner", format!("default, dynamic or unsupported durable operation {name}; use a literal named store"));
+        }
+    }
+
+    fn raw_query(&mut self, mac: &syn::Macro, methods: &[&ExprMethodCall]) {
+        let parsed = mac.parse_body::<LitStr>().map_err(|_| "query requires one literal SQL template".to_owned()).and_then(|literal| sql::parse(&literal.value()));
+        match parsed {
+            Ok(query) => {
+                if methods.len() != 1 || !sql_method(query.operation, &methods[0].method.to_string()) {
+                    self.findings.add("schema-sql", "SQL statement and terminal operation do not match");
+                } else if query.operation != Operation::Select {
+                    self.authorize(&format!("table:{}", query.table));
+                }
+            }
+            Err(error) => self.findings.add("schema-sql", error),
+        }
+    }
+
+    fn inspect_use(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
+        match tree {
+            UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.inspect_use(&path.tree, prefix);
+                prefix.pop();
+            }
+            UseTree::Group(group) => {
+                for item in &group.items {
+                    self.inspect_use(item, prefix);
+                }
+            }
+            UseTree::Rename(rename) => {
+                if prefix.first().is_some_and(|name| matches!(name.as_str(), "laravel" | "db" | "cache" | "storage"))
+                    || matches!(rename.ident.to_string().as_str(), "laravel" | "db" | "cache" | "storage")
+                {
+                    self.findings.add("write-owner", "native durable imports must use canonical module names");
+                }
+            }
+            UseTree::Glob(_) => {
+                if prefix.iter().any(|name| matches!(name.as_str(), "db" | "cache" | "storage")) {
+                    self.findings.add("write-owner", "durable module glob imports obscure target resolution");
+                }
+            }
+            UseTree::Name(name) => {
+                if prefix.iter().any(|part| matches!(part.as_str(), "db" | "cache" | "storage"))
+                    && matches!(name.ident.to_string().as_str(), "table" | "store" | "disk" | "transaction" | "query" | "raw" | "connection" | "schema" | "put" | "forget" | "delete" | "flush" | "remember" | "build")
+                {
+                    self.findings.add("write-owner", "import the native module rather than its durable operation");
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Checker<'_> {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.inspect_use(&item.tree, &mut Vec::new());
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        let previous = self.writer.take();
+        syn::visit::visit_item_fn(self, item);
+        self.writer = previous;
+    }
+
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if item.attrs.iter().any(|attr| attr.path().is_ident("cfg") && attr.parse_args::<syn::Ident>().is_ok_and(|ident| ident == "test")) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, item);
+    }
+
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        let mut methods = Vec::new();
+        let root = chain(expr, &mut methods);
+        match root {
+            Expr::Call(call) => {
+                if let Expr::Path(path) = unwrap(&call.func)
+                    && let Some((domain, name)) = domain_path(&path.path)
+                {
+                    self.native_call(domain, &name, &call.args, &methods);
+                    for arg in &call.args { self.visit_expr(arg); }
+                    for method in methods { for arg in &method.args { self.visit_expr(arg); } }
+                    return;
+                }
+            }
+            Expr::Macro(expression) => {
+                if let Some((Domain::Db, name)) = domain_path(&expression.mac.path) {
+                    if name == "query" {
+                        self.raw_query(&expression.mac, &methods);
+                        for method in methods { for arg in &method.args { self.visit_expr(arg); } }
+                        return;
+                    }
+                    if name == "raw" {
+                        self.findings.add("schema-sql", "opaque raw SQL expression is unsupported");
+                        return;
+                    }
+                }
+            }
+            _ => {}
+        }
+        syn::visit::visit_expr(self, expr);
+    }
+
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        if domain_path(&path.path).is_some_and(|(domain, name)| {
+            matches!((domain, name.as_str()), (Domain::Db, "table" | "transaction" | "connection" | "raw" | "query" | "schema") | (Domain::Cache, "store") | (Domain::Storage, "disk"))
+                || write_method(domain, &name)
+        }) {
+            self.findings.add("write-owner", "durable callable capture is unsupported");
+        }
+        syn::visit::visit_expr_path(self, path);
+    }
+}
+
+fn inspect(file: &syn::File, relative: &str, allowed: &dyn Fn(&str, Option<&str>) -> bool, transaction: &dyn Fn(Option<&str>) -> bool) -> BTreeSet<String> {
+    let mut checker = Checker { writer: None, allowed, transaction_allowed: transaction, findings: Findings::default() };
+    for item in &file.items {
+        if let Item::Fn(function) = item {
+            checker.writer = Some(format!("{relative}#{}", function.sig.ident));
+            checker.visit_block(&function.block);
+            checker.writer = None;
+        } else {
+            checker.visit_item(item);
+        }
+    }
+    checker.findings.issues
+}
+
+pub fn check(file: &syn::File, relative: &str, package: &Package, catalog: &Catalog) -> BTreeSet<String> {
+    inspect(file, relative, &|resource, writer| catalog.writer_allowed(package, resource, writer), &|writer| catalog.transaction_allowed(package, writer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn evaluate(code: &str) -> BTreeSet<String> {
+        inspect(&syn::parse_file(code).unwrap(), "src/actions.rs", &|resource, writer| resource == "table:invoices" && writer == Some("src/actions.rs#issue") || resource == "store:billing" && writer == Some("src/actions.rs#issue"), &|writer| writer == Some("src/actions.rs#issue"))
+    }
+
+    #[test]
+    fn permits_literal_native_table_and_named_store_owned_writes() {
+        assert!(evaluate(r#"async fn issue() { db::table("invoices").filter(col("id").eq(1)).update(db::values! { paid: true }).await; cache::store("billing")?.put("key", "value", ttl).await; storage::disk("billing")?.put("key", "value").await; db::query!("UPDATE invoices SET paid = {paid} WHERE id = {id}").update().await; db::transaction(async |_| {}).await; }"#).is_empty());
+    }
+
+    #[test]
+    fn rejects_foreign_targets_and_undeclared_writers() {
+        assert!(evaluate(r#"async fn issue() { db::table("users").delete().await; }"#).iter().any(|finding| finding.contains("table:users")));
+        assert!(evaluate(r#"async fn handle() { db::table("invoices").delete().await; }"#).iter().any(|finding| finding.contains("unauthorized writer")));
+    }
+
+    #[test]
+    fn rejects_opaque_handles_retargeting_aliases_and_nested_function_bypass() {
+        for code in [
+            r#"fn issue() { let query = db::table("invoices"); }"#,
+            r#"fn issue() { let write = db::table; }"#,
+            r#"fn issue() { db::table("invoices").connection("other").delete(); }"#,
+            r#"fn issue() { db::table(name).delete(); }"#,
+            r#"use laravel::db as other; fn issue() {}"#,
+            r#"fn issue() { fn nested() { db::table("invoices").delete(); } }"#,
+            r#"fn issue() { cache::remember("key", ttl, f); }"#,
+            r#"fn issue() { storage::disk("billing")?.copy_to_disk(other, "key"); }"#,
+            r#"fn issue() { db::query!("DELETE FROM users").select(); }"#,
+            r#"fn issue() { db::query!("DROP TABLE invoices").statement(); }"#,
+            r#"fn handle() { db::transaction(async |_| {}); }"#,
+        ] {
+            assert!(!evaluate(code).is_empty(), "{code}");
+        }
+    }
+
+    #[test]
+    fn permits_direct_reads_and_unrelated_methods() {
+        assert!(evaluate(r#"fn read() { db::table("invoices").count(); storage::get("file"); other.update(); }"#).is_empty());
+    }
+}
