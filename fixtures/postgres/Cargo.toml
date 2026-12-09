@@ -11,7 +11,7 @@ name = "app"
 laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false, features = ["database-postgres", "redis"] }
 
 [dev-dependencies]
-aiarmada-dune = { path = "../.." }
+aiarmada-dune = { path = "../..", features = ["postgres"] }
 
 [package.metadata.dune]
 schema = 1

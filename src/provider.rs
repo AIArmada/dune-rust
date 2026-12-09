@@ -28,6 +28,7 @@ impl Check {
     }
 }
 
+#[cfg(feature = "postgres")]
 #[derive(clap::Parser)]
 #[command(name = "dune:postgres")]
 struct Postgres {
@@ -37,6 +38,7 @@ struct Postgres {
     schema: String,
 }
 
+#[cfg(feature = "postgres")]
 #[laravel::console::command]
 impl Postgres {
     async fn handle(self, console: &mut Console) -> u8 {
@@ -58,6 +60,7 @@ struct DuneServiceProvider;
 impl ServiceProvider for DuneServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.commands().add::<Check>();
+        #[cfg(feature = "postgres")]
         app.commands().add::<Postgres>();
     }
 }

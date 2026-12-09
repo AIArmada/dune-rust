@@ -10,6 +10,7 @@ mod modules;
 mod orm;
 mod paths;
 mod policy;
+#[cfg(feature = "postgres")]
 mod postgres;
 mod provider;
 mod redis_lua;
@@ -18,6 +19,7 @@ mod sql;
 mod test_inventory;
 mod verification;
 
+#[cfg(feature = "postgres")]
 pub use postgres::verify as verify_postgres;
 pub use provider::service_provider;
 

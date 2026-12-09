@@ -19,6 +19,10 @@ name = "aiarmada_dune"
 name = "cargo-dune"
 path = "src/main.rs"
 
+[features]
+default = []
+postgres = ["laravel/database-postgres"]
+
 [dependencies]
 laravel = { package = "laravel-rust", version = "0.3", default-features = false }
 clap = { version = "4", features = ["derive"] }

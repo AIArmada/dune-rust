@@ -118,3 +118,5 @@ The source principles are taken from the Laravel Dune architecture at commit 986
 See [verification](docs/verification.md), [durable ownership](docs/durable-ownership.md), and [agent evaluation](docs/evaluation.md) for the native checks and their proof limits. The evaluation harness does not claim measured model improvement without real trials.
 
 See [release readiness and installation](docs/release.md) for the minimum toolchain, archive install and production feature matrix.
+
+The optional `postgres` Cargo feature is for a native development/test provider host only. It enables Laravel's PostgreSQL driver and the read-only `dune:postgres --schema public` command. The default CLI does not enable the driver.
