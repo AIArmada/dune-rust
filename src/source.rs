@@ -120,6 +120,9 @@ fn scan(
                         .to_string_lossy()
                         .replace('\\', "/");
                     attributes.extend(crate::durable::check(&file, &relative, package, catalog));
+                    if catalog.is_api(package) {
+                        attributes.extend(crate::api::signatures(&file));
+                    }
                 }
                 for attribute in attributes {
                     if let Some((rule, message)) = attribute.split_once(": ") {

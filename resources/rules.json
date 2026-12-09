@@ -120,6 +120,24 @@
         "test_inventory::tests::partitions_individual_tests_deterministically",
         "test_inventory::tests::parses_libtest_listing_and_rejects_custom_outputs"
       ]
+    },
+    {
+      "id": "dependency-class",
+      "summary": "Explicit external production dependency and build-script trust classification",
+      "proof": "Resolved direct Cargo graph, package source/target kinds, native framework alias and role checks",
+      "limits": "Classification is a declared audit boundary, not proof of external code purity or transitive macro behavior",
+      "remediation": "Declare direct dependency classes and build-script presence; isolate external SDKs in adapter/host boundaries"
+    },
+    {
+      "id": "api-leak",
+      "summary": "Reject recognized framework and private implementation types at public API boundaries",
+      "proof": "AST signature/type paths, direct import aliases and local type aliases in API files and API crates",
+      "limits": "No arbitrary compiler type resolution, macro-expanded signatures or external re-export proof",
+      "remediation": "Expose native Rust value types and explicit public contracts",
+      "fixtures": [
+        "api::tests::detects_direct_and_renamed_framework_or_private_boundary_types",
+        "api::tests::native_api_may_call_implementation_without_leaking_it"
+      ]
     }
   ]
 }

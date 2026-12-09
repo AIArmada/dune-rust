@@ -44,6 +44,8 @@ struct Node {
 #[derive(Debug, Deserialize)]
 struct Edge {
     pkg: String,
+    #[serde(default)]
+    name: String,
     dep_kinds: Vec<Kind>,
 }
 
@@ -120,6 +122,10 @@ struct Manifest {
     features: BTreeMap<String, Feature>,
     #[serde(default)]
     writers: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    dependencies: BTreeMap<String, DependencyClass>,
+    #[serde(default)]
+    build_script: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,6 +134,26 @@ struct Feature {
     owns: Vec<String>,
     #[serde(default)]
     writers: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum DependencyClass {
+    Framework,
+    Pure,
+    Adapter,
+    Macro,
+    Build,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DependencyBoundary {
+    package: String,
+    dependency: String,
+    alias: String,
+    kinds: Vec<String>,
+    class: Option<DependencyClass>,
+    proc_macro: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -238,6 +264,10 @@ impl Catalog {
                     continue;
                 }
             };
+            let actual_build = package.targets.iter().any(|target| target.kind.iter().any(|kind| kind == "custom-build"));
+            if actual_build != manifest.build_script {
+                findings.push(format!("dependency-class: {}: declare build_script = true exactly when Cargo has a build script", package.name));
+            }
             if manifest.schema != 1 {
                 findings.push(format!("manifest: {}: unsupported schema", package.name));
             }
@@ -405,6 +435,59 @@ impl Catalog {
         })
     }
 
+    pub fn is_api(&self, package: &Package) -> bool {
+        self.manifests.get(&package.id).is_some_and(|manifest| manifest.role == Role::Api)
+    }
+
+    pub fn dependency_boundaries(&self, metadata: &Metadata) -> (Vec<DependencyBoundary>, Vec<String>) {
+        let mut rows = Vec::new();
+        let mut findings = Vec::new();
+        let Some(resolve) = &metadata.resolve else {
+            return (rows, vec!["dependency-class: missing Cargo resolution".into()]);
+        };
+        let nodes: BTreeMap<_, _> = resolve.nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+        let packages: BTreeMap<_, _> = metadata.packages.iter().map(|package| (package.id.as_str(), package)).collect();
+        for package in metadata.members() {
+            let Some(manifest) = self.manifests.get(&package.id) else { continue };
+            let Some(node) = nodes.get(package.id.as_str()) else { continue };
+            let mut direct = BTreeSet::new();
+            for edge in node.deps.iter().filter(|edge| edge.production() && !metadata.workspace_members.contains(&edge.pkg)) {
+                let Some(dependency) = packages.get(edge.pkg.as_str()) else { continue };
+                if dependency.source.is_none() {
+                    continue;
+                }
+                direct.insert(dependency.name.as_str());
+                let class = manifest.dependencies.get(&dependency.name).copied();
+                let proc_macro = dependency.targets.iter().any(|target| target.kind.iter().any(|kind| kind == "proc-macro"));
+                let kinds: BTreeSet<_> = edge.dep_kinds.iter().map(|kind| kind.kind.as_deref().unwrap_or("normal").to_owned()).filter(|kind| kind != "dev").collect();
+                let alias = if edge.name.is_empty() { dependency.name.replace('-', "_") } else { edge.name.clone() };
+                let invalid = match class {
+                    None => Some("missing explicit classification"),
+                    Some(DependencyClass::Framework) if dependency.name != "laravel-rust" => Some("framework classification is reserved for laravel-rust"),
+                    Some(DependencyClass::Framework) if matches!(manifest.role, Role::Api | Role::Shared) => Some("pure API/shared crates cannot depend on Laravel runtime"),
+                    Some(DependencyClass::Framework) if alias != "laravel" => Some("Laravel dependency must use canonical laravel crate name"),
+                    Some(kind) if dependency.name == "laravel-rust" && kind != DependencyClass::Framework => Some("laravel-rust must be classified as framework"),
+                    Some(kind) if proc_macro && kind != DependencyClass::Macro => Some("direct procedural macro must be classified as macro"),
+                    Some(DependencyClass::Macro) if !proc_macro => Some("macro classification requires a procedural macro target"),
+                    Some(DependencyClass::Build) if kinds.iter().any(|kind| kind != "build") || kinds.is_empty() => Some("build-only dependency cannot be on a normal production edge"),
+                    Some(DependencyClass::Adapter) if !matches!(manifest.role, Role::Adapter | Role::Application | Role::Package | Role::Tooling) => Some("external SDK dependency belongs in an adapter or application/package host boundary"),
+                    _ => None,
+                };
+                if let Some(reason) = invalid {
+                    findings.push(format!("dependency-class: {} -> {}: {reason}", package.name, dependency.name));
+                }
+                rows.push(DependencyBoundary { package: package.name.clone(), dependency: dependency.name.clone(), alias, kinds: kinds.into_iter().collect(), class, proc_macro });
+            }
+            for name in manifest.dependencies.keys() {
+                if !direct.contains(name.as_str()) {
+                    findings.push(format!("dependency-class: {}: stale or non-production classification {name}", package.name));
+                }
+            }
+        }
+        rows.sort_by(|a, b| (&a.package, &a.dependency, &a.alias).cmp(&(&b.package, &b.dependency, &b.alias)));
+        (rows, findings)
+    }
+
     pub fn local_features(&self, package: &Package) -> Option<Vec<&str>> {
         let manifest = self.manifests.get(&package.id)?;
         if matches!(manifest.role, Role::Application | Role::Package) {
@@ -502,6 +585,7 @@ impl Catalog {
                 }
             }
         }
+        findings.extend(self.dependency_boundaries(metadata).1);
         findings
     }
 }
@@ -607,6 +691,7 @@ mod tests {
         });
         resolve.nodes[0].deps.push(Edge {
             pkg: "outside".into(),
+            name: "outside".into(),
             dep_kinds: vec![Kind { kind: None }],
         });
         let (catalog, _) = Catalog::build(&metadata);
@@ -618,6 +703,9 @@ mod tests {
         );
         metadata.packages.last_mut().unwrap().source =
             Some("registry+https://example.invalid/index".into());
+        assert!(catalog.edges(&metadata).iter().any(|finding| finding.starts_with("dependency-class:")));
+        metadata.packages[0].metadata["dune"]["dependencies"] = json!({"outside":"pure"});
+        let (catalog, _) = Catalog::build(&metadata);
         assert!(catalog.edges(&metadata).is_empty());
     }
 
@@ -634,6 +722,7 @@ mod tests {
         });
         resolve.nodes[0].deps.push(Edge {
             pkg: "tool".into(),
+            name: "tool".into(),
             dep_kinds: vec![Kind { kind: None }],
         });
         let (catalog, _) = Catalog::build(&metadata);

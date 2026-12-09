@@ -145,7 +145,10 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             }
             let api = format!("src/features/{feature}/api.rs");
             match read(root, &api) {
-                Ok(file) => report(&api, api_declarations(&file)),
+                Ok(file) => {
+                    report(&api, api_declarations(&file));
+                    report(&api, crate::api::signatures(&file).into_iter().collect());
+                }
                 Err(error) => report(&api, vec![error]),
             }
         }

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod adoption;
+mod api;
 mod durable;
 mod evidence;
 mod modules;
@@ -85,7 +86,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|coverage|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|tests|tests:discover|tests:shard|tests:reconcile> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|tests|tests:discover|tests:shard|tests:reconcile> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
@@ -142,10 +143,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 _ => Err(format!("invalid arguments for {command}")),
             };
         }
-        "check" | "inventory" | "ci" => {}
+        "check" | "inventory" | "dependencies" | "ci" => {}
         _ => return Err(format!("unknown command: {command}")),
     }
-    let (metadata, catalog, findings) = inspect(&manifest, command != "inventory")?;
+    let (metadata, catalog, findings) = inspect(&manifest, !matches!(command.as_str(), "inventory" | "dependencies"))?;
     if json {
         println!("{}", diagnostics_json(&findings)?);
     }
@@ -156,7 +157,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             findings.join("\n")
         });
     }
-    if command == "inventory" {
+    if command == "dependencies" {
+        let (rows, _) = catalog.dependency_boundaries(&metadata);
+        println!("{}", serde_json::to_string_pretty(&rows).map_err(|error| error.to_string())?);
+    } else if command == "inventory" {
         let rows = catalog.inventory(resource.as_deref());
         if resource.is_some() && rows.is_empty() {
             return Err("unknown resource".to_owned());

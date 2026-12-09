@@ -36,3 +36,11 @@ unsafe_code = "forbid"
 [package.metadata.dune]
 schema = 1
 role = "tooling"
+
+[package.metadata.dune.dependencies]
+laravel-rust = "framework"
+clap = "pure"
+serde = "pure"
+serde_json = "pure"
+sha2 = "pure"
+syn = "pure"

@@ -13,3 +13,6 @@ role = "package"
 
 [package.metadata.dune.features.reports]
 owns = ["store:reports"]
+
+[package.metadata.dune.dependencies]
+laravel-rust = "framework"

@@ -1,0 +1,162 @@
+use std::collections::{BTreeMap, BTreeSet};
+use syn::{Item, UseTree, Visibility, visit::Visit};
+
+fn visible(visibility: &Visibility) -> bool {
+    !matches!(visibility, Visibility::Inherited)
+}
+
+fn collect_imports(tree: &UseTree, prefix: &mut Vec<String>, imports: &mut BTreeMap<String, Vec<String>>, findings: &mut BTreeSet<String>) {
+    match tree {
+        UseTree::Path(path) => {
+            prefix.push(path.ident.to_string());
+            collect_imports(&path.tree, prefix, imports, findings);
+            prefix.pop();
+        }
+        UseTree::Group(group) => {
+            for item in &group.items {
+                collect_imports(item, prefix, imports, findings);
+            }
+        }
+        UseTree::Name(name) => {
+            let name = name.ident.to_string();
+            let mut path = prefix.clone();
+            let alias = if name == "self" {
+                prefix.last().cloned().unwrap_or(name)
+            } else {
+                path.push(name.clone());
+                name
+            };
+            imports.insert(alias, path);
+        }
+        UseTree::Rename(rename) => {
+            let mut path = prefix.clone();
+            if rename.ident != "self" {
+                path.push(rename.ident.to_string());
+            }
+            imports.insert(rename.rename.to_string(), path);
+        }
+        UseTree::Glob(_) => {
+            findings.insert("api-leak: API glob import obscures boundary type resolution".into());
+        }
+    }
+}
+
+struct Types {
+    imports: BTreeMap<String, Vec<String>>,
+    findings: BTreeSet<String>,
+}
+
+impl Types {
+    fn inspect(&mut self, path: &syn::Path) {
+        let mut names: Vec<_> = path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+        if let Some(first) = names.first()
+            && let Some(import) = self.imports.get(first)
+        {
+            let mut resolved = import.clone();
+            resolved.extend(names.into_iter().skip(1));
+            names = resolved;
+        }
+        let Some(first) = names.first() else { return };
+        let forbidden = matches!(first.as_str(), "laravel" | "laravel_rust" | "sqlx" | "redis" | "reqwest" | "axum" | "super")
+            || first == "crate" && !matches!(names.get(1).map(String::as_str), Some("shared" | "api"))
+                && !(names.get(1).is_some_and(|name| name == "features") && names.get(3).is_some_and(|name| name == "api"))
+            || matches!(first.as_str(), "std" | "core")
+                && names.iter().any(|name| matches!(name.as_str(), "Mutex" | "RwLock" | "RefCell" | "Cell" | "UnsafeCell"));
+        if forbidden {
+            self.findings.insert(format!("api-leak: forbidden boundary path {}", names.join("::")));
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Types {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        self.inspect(path);
+        syn::visit::visit_path(self, path);
+    }
+}
+
+pub fn signatures(file: &syn::File) -> BTreeSet<String> {
+    let mut checker = Types { imports: BTreeMap::new(), findings: BTreeSet::new() };
+    for item in &file.items {
+        if let Item::Use(item) = item {
+            collect_imports(&item.tree, &mut Vec::new(), &mut checker.imports, &mut checker.findings);
+        }
+    }
+    for item in &file.items {
+        match item {
+            Item::Fn(item) if visible(&item.vis) => checker.visit_signature(&item.sig),
+            Item::Struct(item) if visible(&item.vis) => {
+                checker.visit_generics(&item.generics);
+                for field in &item.fields { checker.visit_type(&field.ty); }
+            }
+            Item::Enum(item) if visible(&item.vis) => {
+                checker.visit_generics(&item.generics);
+                for variant in &item.variants {
+                    for field in &variant.fields { checker.visit_type(&field.ty); }
+                }
+            }
+            Item::Trait(item) if visible(&item.vis) => {
+                checker.visit_generics(&item.generics);
+                for bound in &item.supertraits { checker.visit_type_param_bound(bound); }
+                for item in &item.items {
+                    match item {
+                        syn::TraitItem::Fn(item) => checker.visit_signature(&item.sig),
+                        syn::TraitItem::Type(item) => {
+                            checker.visit_generics(&item.generics);
+                            for bound in &item.bounds { checker.visit_type_param_bound(bound); }
+                            if let Some((_, ty)) = &item.default { checker.visit_type(ty); }
+                        }
+                        syn::TraitItem::Const(item) => checker.visit_type(&item.ty),
+                        _ => {}
+                    }
+                }
+            }
+            Item::Type(item) => {
+                checker.visit_generics(&item.generics);
+                checker.visit_type(&item.ty);
+            }
+            Item::Const(item) if visible(&item.vis) => checker.visit_type(&item.ty),
+            Item::Static(item) if visible(&item.vis) => checker.visit_type(&item.ty),
+            Item::Impl(item) => {
+                checker.visit_generics(&item.generics);
+                checker.visit_type(&item.self_ty);
+                if let Some((_, path, _)) = &item.trait_ { checker.visit_path(path); }
+                for child in &item.items {
+                    match child {
+                        syn::ImplItem::Fn(method) if item.trait_.is_some() || visible(&method.vis) => checker.visit_signature(&method.sig),
+                        syn::ImplItem::Type(item) => checker.visit_type(&item.ty),
+                        syn::ImplItem::Const(item) if visible(&item.vis) => checker.visit_type(&item.ty),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    checker.findings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_direct_and_renamed_framework_or_private_boundary_types() {
+        for source in [
+            "pub fn handle(request: laravel::http::Request) {}",
+            "use laravel::http::Request as Input; pub struct Dto { value: Input }",
+            "use crate::features::billing::persistence::Row as Hidden; pub type Public = Hidden;",
+            "use super::actions::Internal; pub trait Api { fn get(&self) -> Internal; }",
+            "type Secret = laravel::Result<String>; pub fn get() -> Secret { todo!() }",
+            "use std::cell::RefCell as Slot; pub struct Dto { data: Slot<String> }",
+        ] {
+            assert!(!signatures(&syn::parse_file(source).unwrap()).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn native_api_may_call_implementation_without_leaking_it() {
+        let file = syn::parse_file("pub fn total(value: u64) -> u64 { super::actions::total(value) } pub struct Invoice { pub cents: u64 } pub fn shared() -> crate::features::other::api::Value { todo!() }").unwrap();
+        assert!(signatures(&file).is_empty());
+    }
+}

@@ -18,3 +18,6 @@ role = "application"
 
 [package.metadata.dune.features.receipts]
 owns = ["table:receipts"]
+
+[package.metadata.dune.dependencies]
+laravel-rust = "framework"
