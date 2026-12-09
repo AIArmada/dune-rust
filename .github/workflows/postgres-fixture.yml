@@ -29,12 +29,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - name: Generate initial fixture lock evidence
-        run: |
-          cargo +stable generate-lockfile --manifest-path fixtures/postgres/Cargo.toml
-          echo DUNE_POSTGRES_LOCK_BEGIN
-          cat fixtures/postgres/Cargo.lock
-          echo DUNE_POSTGRES_LOCK_END
       - name: Native integration
         run: |
           cargo +stable fmt --manifest-path fixtures/postgres/Cargo.toml --all -- --check
