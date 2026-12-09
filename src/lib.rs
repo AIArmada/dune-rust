@@ -70,6 +70,8 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 "verify:run"
                     | "routes:snapshot"
                     | "routes:compare"
+                    | "commands:snapshot"
+                    | "commands:compare"
                     | "tests:discover"
                     | "tests:shard"
                     | "tests:reconcile"
@@ -91,7 +93,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|commands:snapshot|commands:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
@@ -137,6 +139,8 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 ("verify:run", [name]) => verification::journey(root, name, dry_run),
                 ("routes:snapshot", [output]) => verification::snapshot(root, &manifest, output),
                 ("routes:compare", [before, after]) => verification::compare(root, before, after),
+                ("commands:snapshot", [output]) => verification::command_snapshot(root, &manifest, output),
+                ("commands:compare", [before, after]) => verification::command_compare(root, before, after),
                 ("tests", []) => test_inventory::run(&metadata),
                 ("tests:discover", [output]) => test_inventory::discover(&metadata, output),
                 ("tests:shard", [inventory, selector, output]) => {

@@ -68,6 +68,14 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- routes:snapshot target/routes-before.json --manifest-path fixtures/billing/app/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- routes:snapshot target/routes-after.json --manifest-path fixtures/billing/app/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- routes:compare target/routes-before.json target/routes-after.json --manifest-path fixtures/billing/app/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- commands:snapshot target/commands-before.txt --manifest-path fixtures/billing/app/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- commands:snapshot target/commands-after.txt --manifest-path fixtures/billing/app/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- commands:compare target/commands-before.txt target/commands-after.txt --manifest-path fixtures/billing/app/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- verify:map --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- verify:run invoice --manifest-path fixtures/billing/Cargo.toml
+          if cargo +stable run --locked --bin cargo-dune -- verify:run failure --manifest-path fixtures/billing/Cargo.toml; then exit 1; fi
+          test -f fixtures/billing/target/journey-failure-cleaned
+          test ! -d fixtures/billing/target/journey-failure
           cargo +stable run --locked --manifest-path fixtures/billing/Cargo.toml -p billing-app -- route:list
           cargo +stable tree --locked --manifest-path fixtures/billing/Cargo.toml --edges normal,build -p billing-app > consumer-graph.txt
           if grep -q aiarmada-dune consumer-graph.txt; then exit 1; fi

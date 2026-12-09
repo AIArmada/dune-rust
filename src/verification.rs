@@ -294,6 +294,35 @@ pub fn compare(root: &Path, before: &str, after: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn normalize_commands(output: &str) -> Result<String, String> {
+    if output.contains('\u{1b}') || !output.lines().any(|line| line.trim() == "Commands:") {
+        return Err("native console list must contain an uncolored Commands section".into());
+    }
+    Ok(output.lines().map(str::trim_end).collect::<Vec<_>>().join("\n") + "\n")
+}
+
+pub fn command_snapshot(root: &Path, manifest: &Path, output: &str) -> Result<(), String> {
+    let help = evidence::capture(Command::new("cargo")
+        .args(["run", "--locked", "--manifest-path"])
+        .arg(manifest)
+        .args(["--", "list"])
+        .env("NO_COLOR", "1")
+        .env("COLUMNS", "160")
+        .current_dir(manifest.parent().ok_or("missing manifest parent")?))?;
+    evidence::write(root, output, normalize_commands(&help)?.as_bytes())
+}
+
+pub fn command_compare(root: &Path, before: &str, after: &str) -> Result<(), String> {
+    let read = |path: &str| -> Result<String, String> {
+        let bytes = evidence::read(root, path)?;
+        normalize_commands(&String::from_utf8(bytes).map_err(|error| error.to_string())?)
+    };
+    if read(before)? != read(after)? {
+        return Err("native console command help changed".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +339,14 @@ mod tests {
         assert!(map_sections(&MAP.replace("Issue invoice", "<!-- invisible -->")).is_err());
         assert!(map_sections(&MAP.replace("Preconditions:", "Wrong:")).is_err());
         assert!(map_sections(&MAP.replace("Start app", "~~~rust\nfn main() {}")).is_err());
+    }
+
+    #[test]
+    fn native_command_snapshot_retains_command_help() {
+        let first = "Usage: app\n\nCommands:\n  migrate   Run migrations\n";
+        assert_eq!(normalize_commands(first).unwrap(), first);
+        assert_ne!(normalize_commands(first).unwrap(), normalize_commands(&first.replace("migrate", "deploy")).unwrap());
+        assert!(normalize_commands("unexpected output").is_err());
     }
 
     #[test]

@@ -112,3 +112,7 @@ The self-contained implementation plan in PLAN.md is the acceptance ledger for s
 ## Existing Dune alignment
 
 The source principles are taken from the Laravel Dune architecture at commit 986be075535f267e6a9d3021c7a497bf7c66aace156fa575336bf10f1a2ef56a. Language-specific PHP rules are not copied. Native Rust tools remain canonical.
+
+## Verification and evaluation documentation
+
+See [verification](docs/verification.md), [durable ownership](docs/durable-ownership.md), and [agent evaluation](docs/evaluation.md) for the native checks and their proof limits. The evaluation harness does not claim measured model improvement without real trials.

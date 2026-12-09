@@ -22,3 +22,7 @@ Each shard rebuilds and rediscovers the same source, lockfile, toolchain and tes
 ## Performance baseline
 
 Run cargo dune benchmark 5 --manifest-path Cargo.toml. It reports full architecture-check elapsed microseconds for the first and repeated runs, includes Cargo metadata time, verifies diagnostic stability and fails if architecture findings exist. It does not manipulate OS caches or claim a controlled cold-cache measurement. Use the same toolchain and revision for comparisons; no speculative cache is introduced.
+
+## Console contract snapshots
+
+Laravel 0.3's native list command renders Clap help rather than a JSON list. cargo dune commands:snapshot target/commands-before.txt --manifest-path <app/Cargo.toml> captures the uncolored native help, and commands:compare compares the full text with only trailing whitespace and line endings normalized. The comparison includes command identities and descriptions. It is intentionally not a fabricated JSON command registry.
