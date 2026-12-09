@@ -418,6 +418,10 @@ impl Catalog {
             .is_some_and(|manifest| manifest.role != Role::Tooling)
     }
 
+    pub fn owns_resource(&self, package: &Package, resource: &str) -> bool {
+        self.resources.get(resource).is_some_and(|owner| owner.package_id == package.id)
+    }
+
     pub fn writer_allowed(&self, package: &Package, resource: &str, writer: Option<&str>) -> bool {
         writer.is_some_and(|writer| {
             self.resources.get(resource).is_some_and(|owner| {

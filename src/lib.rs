@@ -5,6 +5,7 @@ mod api;
 mod durable;
 mod evidence;
 mod modules;
+mod orm;
 mod paths;
 mod policy;
 mod provider;

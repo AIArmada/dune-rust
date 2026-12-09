@@ -79,6 +79,7 @@ fn scan(
     visited: &mut BTreeSet<PathBuf>,
     findings: &mut Vec<String>,
     runtime: Option<(&Package, &Catalog, &Path)>,
+    runtime_files: &mut Vec<(String, syn::File)>,
 ) {
     let label = path.strip_prefix(root).unwrap_or(path).display();
     let metadata = match fs::symlink_metadata(path) {
@@ -97,7 +98,7 @@ fn scan(
             Ok(entries) => {
                 for entry in entries {
                     match entry {
-                        Ok(entry) => scan(&entry.path(), root, visited, findings, runtime),
+                        Ok(entry) => scan(&entry.path(), root, visited, findings, runtime, runtime_files),
                         Err(error) => findings.push(format!("source-safety: {label}: {error}")),
                     }
                 }
@@ -119,7 +120,7 @@ fn scan(
                         .unwrap_or(path)
                         .to_string_lossy()
                         .replace('\\', "/");
-                    attributes.extend(crate::durable::check(&file, &relative, package, catalog));
+                    runtime_files.push((relative, file.clone()));
                     if catalog.is_api(package) {
                         attributes.extend(crate::api::signatures(&file));
                     }
@@ -160,6 +161,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             findings.push(format!("source-safety: {error}"));
             continue;
         }
+        let mut runtime_files = Vec::new();
         for directory in ["src", "tests", "examples", "benches"] {
             let path = root.join(directory);
             match fs::symlink_metadata(&path) {
@@ -172,6 +174,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                         &mut visited,
                         &mut findings,
                         runtime,
+                        &mut runtime_files,
                     );
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -204,7 +207,17 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                         .iter()
                         .any(|kind| matches!(kind.as_str(), "test" | "example" | "bench")))
                 .then_some((package, catalog, root)),
+                &mut runtime_files,
             );
+        }
+        let (models, model_findings) = crate::orm::Models::build(&runtime_files, |resource| catalog.owns_resource(package, resource));
+        findings.extend(model_findings.into_iter().map(|finding| format!("model-owner: {}: {finding}", package.name)));
+        for (relative, file) in runtime_files {
+            for finding in crate::durable::check(&file, &relative, package, catalog, &models) {
+                if let Some((rule, message)) = finding.split_once(": ") {
+                    findings.push(format!("{rule}: {}:{relative}: {message}", package.name));
+                }
+            }
         }
     }
     findings

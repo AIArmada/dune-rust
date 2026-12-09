@@ -46,7 +46,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 ## Wave 3 — durable ownership, transactions and schema
 
 - [x] Author literal native query-builder/cache/disk ownership checks and exact writer manifest mapping; exact-head CI pending.
-- [ ] Extend proof to Laravel ORM, relationships, streams, driver escapes and semantic type resolution.
+- [x] Author bounded native model inventory, direct query and explicit create macro ownership; CI pending.
+- [ ] Extend proof to typed instance receivers, relationships, streams, Redis and raw driver escapes, and semantic type resolution.
 - [x] Author exact file#function writer validation, named resource target checks and recognized connection escape rejection; verification pending.
 - [ ] Prove arbitrary supported receiver resolution and physical connection identity.
 - [x] Author direct transaction boundary and strict tokenized single-table SQL grammar; reject modifying CTEs, function calls, DDL and stacked statements in recognized runtime raw queries; verification pending.

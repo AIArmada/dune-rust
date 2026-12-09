@@ -215,6 +215,7 @@ impl Findings {
 
 struct Checker<'a> {
     writer: Option<String>,
+    models: &'a crate::orm::Models,
     allowed: &'a dyn Fn(&str, Option<&str>) -> bool,
     transaction_allowed: &'a dyn Fn(Option<&str>) -> bool,
     findings: Findings,
@@ -322,6 +323,62 @@ impl Checker<'_> {
         } else if matches!(domain, Domain::Cache | Domain::Storage) && !read_method(domain, name) {
             self.findings.add("write-owner", format!("default, dynamic or unsupported durable operation {name}; use a literal named store"));
         }
+    }
+
+    fn model_call(&mut self, path: &Path, methods: &[&ExprMethodCall]) -> bool {
+        let mut segments = path.segments.iter().rev();
+        let Some(operation) = segments.next() else { return false };
+        let Some(model) = segments.next() else { return false };
+        let Some(table) = self.models.table(&model.ident.to_string()) else { return false };
+        let Some(table) = table.map(str::to_owned) else {
+            self.findings.add("model-owner", "unresolved native model table");
+            return true;
+        };
+        let operation = operation.ident.to_string();
+        if operation == "query" {
+            if let Some((terminal, preceding)) = methods.split_first() {
+                if preceding.iter().any(|method| !modifier(Domain::Db, &method.method.to_string())) {
+                    self.findings.add("model-owner", "unsupported or retargeted native model query");
+                } else if write_method(Domain::Db, &terminal.method.to_string()) {
+                    self.authorize(&table);
+                } else if !read_method(Domain::Db, &terminal.method.to_string())
+                    && !matches!(terminal.method.to_string().as_str(), "find_or_fail" | "first_or_fail")
+                {
+                    self.findings.add("model-owner", "unsupported native model query terminal");
+                }
+            } else {
+                self.findings.add("model-owner", "native model query handle escape");
+            }
+        } else if matches!(operation.as_str(), "insert" | "upsert" | "create" | "update_or_create" | "first_or_create" | "delete") {
+            if !methods.is_empty() || operation == "create" {
+                self.findings.add("model-owner", "unsupported model write builder; use an explicit supported native operation");
+            } else {
+                self.authorize(&table);
+            }
+        } else if !matches!(operation.as_str(), "find" | "find_or_fail" | "all") {
+            self.findings.add("model-owner", format!("unsupported native model operation {operation}"));
+        }
+        true
+    }
+
+    fn model_macro(&mut self, mac: &syn::Macro) -> bool {
+        let names: Vec<_> = mac.path.segments.iter().map(|segment| segment.ident.to_string()).collect();
+        if matches!(names.last().map(String::as_str), Some("create" | "update"))
+            && (names.len() == 1 || names.iter().any(|part| part == "model"))
+        {
+            if names.last().is_some_and(|name| name == "update") {
+                self.findings.add("model-owner", "native instance update target requires receiver type and connection proof");
+            } else {
+                match self.models.create_targets(mac) {
+                    Ok(resources) => {
+                        for resource in resources { self.authorize(&resource); }
+                    }
+                    Err(error) => self.findings.add("model-owner", error),
+                }
+            }
+            return true;
+        }
+        false
     }
 
     fn raw_query(&mut self, mac: &syn::Macro, methods: &[&ExprMethodCall]) {
@@ -445,6 +502,13 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         match root {
             Expr::Call(call) => {
                 if let Expr::Path(path) = unwrap(&call.func)
+                    && self.model_call(&path.path, &methods)
+                {
+                    for arg in &call.args { self.visit_expr(arg); }
+                    for method in methods { for arg in &method.args { self.visit_expr(arg); } }
+                    return;
+                }
+                if let Expr::Path(path) = unwrap(&call.func)
                     && let Some((domain, name)) = domain_path(&path.path)
                 {
                     self.native_call(domain, &name, &call.args, &methods);
@@ -460,6 +524,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 }
             }
             Expr::Macro(expression) => {
+                if self.model_macro(&expression.mac) { return; }
                 if let Some((Domain::Db, name)) = domain_path(&expression.mac.path) {
                     if name == "query" {
                         self.raw_query(&expression.mac, &methods);
@@ -505,9 +570,11 @@ fn inspect(
     relative: &str,
     allowed: &dyn Fn(&str, Option<&str>) -> bool,
     transaction: &dyn Fn(Option<&str>) -> bool,
+    models: &crate::orm::Models,
 ) -> BTreeSet<String> {
     let mut checker = Checker {
         writer: None,
+        models,
         allowed,
         transaction_allowed: transaction,
         findings: Findings::default(),
@@ -529,12 +596,14 @@ pub fn check(
     relative: &str,
     package: &Package,
     catalog: &Catalog,
+    models: &crate::orm::Models,
 ) -> BTreeSet<String> {
     inspect(
         file,
         relative,
         &|resource, writer| catalog.writer_allowed(package, resource, writer),
         &|writer| catalog.transaction_allowed(package, writer),
+        models,
     )
 }
 
@@ -551,12 +620,24 @@ mod tests {
                     || resource == "store:billing" && writer == Some("src/actions.rs#issue")
             },
             &|writer| writer == Some("src/actions.rs#issue"),
+            &crate::orm::Models::default(),
         )
     }
 
     #[test]
     fn permits_literal_native_table_and_named_store_owned_writes() {
         assert!(evaluate(r#"async fn issue() { db::table("invoices").filter(col("id").eq(1)).update(db::values! { paid: true }).await; cache::store("billing")?.put("key", "value", ttl).await; storage::disk("billing")?.put("key", "value").await; db::query!("UPDATE invoices SET paid = {paid} WHERE id = {id}").update().await; db::transaction(async |_| {}).await; }"#).is_empty());
+    }
+
+    #[test]
+    fn native_model_queries_and_creation_use_the_same_writer_catalog() {
+        let (models, findings) = crate::orm::Models::build(&[("src/models.rs".into(), syn::parse_file(r#"#[model(table = "invoices")] struct Invoice { id: i64 }"#).unwrap())], |_| true);
+        assert!(findings.is_empty());
+        let check = |code| inspect(&syn::parse_file(code).unwrap(), "src/actions.rs", &|resource, writer| resource == "table:invoices" && writer == Some("src/actions.rs#issue"), &|_| false, &models);
+        assert!(check("async fn issue() { Invoice::query().delete().await; create!(Invoice { id: 1 }).await; }").is_empty());
+        assert!(!check("async fn handle() { Invoice::query().delete().await; }").is_empty());
+        assert!(!check("async fn issue() { Invoice::query().connection(\"other\").delete().await; }").is_empty());
+        assert!(!check("async fn issue() { update!(invoice { id: 1 }).await; }").is_empty());
     }
 
     #[test]

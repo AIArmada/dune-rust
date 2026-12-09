@@ -16,3 +16,7 @@ The supported check recognizes direct Laravel 0.3 db::table("literal"), cache::s
 This is not full semantic Rust or PostgreSQL proof. In particular, model-generated methods, ORM relationships and instance writes, indirect/renamed paths beyond the recognized forms, raw drivers, custom macros, builder arguments containing opaque macro tokens, physical connection identity, server-side functions, triggers and arbitrary external code require further analysis and integration proof. Do not describe the rule as a complete write firewall. Do not rewrite legitimate Laravel model semantics into lower-level SQL just to satisfy a diagnostic.
 
 References: https://github.com/laravel/rust-framework/tree/main/docs (database.md, queries.md, models.md, cache.md, filesystem.md, migrations.md).
+
+## Initial native ORM proof
+
+Explicit top-level Laravel model declarations with a unique simple identifier and literal owned table are inventoried from the existing source scan. Direct model query writes and explicit create! struct expressions (including visible nested model targets) use the same writer authorization as the query builder. Named connection declarations and retargeted query chains are rejected. Instance update macros, unsupported create builders and unresolved nested creation expressions fail closed. This is bounded syntax evidence, not Rust type or connection propagation proof. Do not replace legitimate model operations with raw SQL simply to satisfy a diagnostic; extend the supported native form instead.
