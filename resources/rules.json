@@ -199,7 +199,8 @@
       "remediation": "Use native literal schema operations in the owning package and extend proof for unsupported migrations",
       "fixtures": [
         "migrations::tests::native_migrations_require_owned_literal_tables",
-        "migrations::tests::rejects_raw_migration_sql_handles_and_opaque_macros"
+        "migrations::tests::rejects_raw_migration_sql_handles_and_opaque_macros",
+        "migrations::tests::discovers_custom_native_migration_paths_and_rejects_opaque_registration"
       ]
     },
     {

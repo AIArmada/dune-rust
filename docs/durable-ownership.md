@@ -23,7 +23,7 @@ Explicit top-level Laravel model declarations with a unique simple identifier an
 
 ## Native migration ownership
 
-Dune scans conventional database/migrations/*.rs and checks native migrate functions with an explicit Transaction or Connection reference. Supported direct schema create, alter, drop, drop_if_exists, and rename operations must name literal tables owned by the package. Both rename endpoints are checked. Connection escapes and opaque migration macros are rejected. Raw migration SQL, custom registered migration paths, physical schema/connection identity and nested blueprint relationship targets are not proven. These limits are deliberate, not a claim that all valid Laravel migrations can already pass.
+Dune scans conventional database/migrations/*.rs and literal directories registered by the native migrations! macro and checks native migrate functions with an explicit Transaction or Connection reference. Supported direct schema create, alter, drop, drop_if_exists, and rename operations must name literal tables owned by the package. Both rename endpoints are checked. Connection escapes and opaque migration macros are rejected. Raw migration SQL, opaque macro-generated registrations, physical schema/connection identity and nested blueprint relationship targets are not proven. Direct durable import aliases in migrations and migration/schema registration macro aliases are rejected. Native schema dumps require separate physical schema proof. These limits are deliberate, not a claim that all valid Laravel migrations can already pass.
 
 ## Native Redis and stream subset
 

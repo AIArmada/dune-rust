@@ -1,6 +1,6 @@
 use crate::policy::{Catalog, Package};
-use std::{collections::BTreeSet, fs, path::Path};
-use syn::{Expr, ExprMethodCall, FnArg, Item, Lit, Pat, Type, visit::Visit};
+use std::{collections::BTreeSet, fs, path::{Path, PathBuf}};
+use syn::{Expr, ExprMethodCall, FnArg, Item, Lit, LitStr, Pat, Token, Type, UseTree, parse::{Parse, ParseStream}, visit::Visit};
 
 fn literal(expression: &Expr) -> Option<&syn::LitStr> {
     match expression {
@@ -39,6 +39,92 @@ fn transaction_parameter(function: &syn::ItemFn) -> Option<String> {
         Some(binding.ident.to_string())
     } else {
         None
+    }
+}
+
+struct Registration {
+    directory: LitStr,
+}
+
+impl Parse for Registration {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        input.parse::<syn::Visibility>()?;
+        input.parse::<Token![fn]>()?;
+        input.parse::<syn::Ident>()?;
+        input.parse::<Token![=]>()?;
+        let directory = input.parse()?;
+        if !input.is_empty() {
+            return Err(input.error("expected a literal native migrations directory"));
+        }
+        Ok(Self { directory })
+    }
+}
+
+#[derive(Default)]
+struct Registrations {
+    directories: BTreeSet<PathBuf>,
+    findings: BTreeSet<String>,
+}
+
+impl<'ast> Visit<'ast> for Registrations {
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if mac.path.segments.last().is_some_and(|segment| segment.ident == "migrations") {
+            match mac.parse_body::<Registration>() {
+                Ok(registration) => {
+                    self.directories.insert(PathBuf::from(registration.directory.value()));
+                }
+                Err(error) => {
+                    self.findings.insert(format!("unresolved native migrations registration: {error}"));
+                }
+            }
+        } else if mac.path.segments.last().is_some_and(|segment| segment.ident == "schema") {
+            self.findings.insert("native schema dump requires separate physical schema proof".into());
+        }
+        syn::visit::visit_macro(self, mac);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        fn opaque(tree: &UseTree) -> bool {
+            match tree {
+                UseTree::Path(path) => opaque(&path.tree),
+                UseTree::Group(group) => group.items.iter().any(opaque),
+                UseTree::Rename(rename) => matches!(rename.ident.to_string().as_str(), "migrations" | "schema"),
+                _ => false,
+            }
+        }
+        if opaque(&item.tree) {
+            self.findings.insert("native migration/schema registration aliases are unsupported".into());
+        }
+    }
+}
+
+fn registration_directories(files: &[(String, syn::File)]) -> (BTreeSet<PathBuf>, BTreeSet<String>) {
+    let mut visitor = Registrations::default();
+    for (_, file) in files {
+        visitor.visit_file(file);
+    }
+    (visitor.directories, visitor.findings)
+}
+
+fn durable_import(tree: &UseTree, prefix: &mut Vec<String>) -> bool {
+    match tree {
+        UseTree::Path(path) => {
+            prefix.push(path.ident.to_string());
+            let rejected = durable_import(&path.tree, prefix);
+            prefix.pop();
+            rejected
+        }
+        UseTree::Group(group) => group.items.iter().any(|item| durable_import(item, prefix)),
+        UseTree::Name(name) => {
+            let name = name.ident.to_string();
+            prefix.iter().any(|part| matches!(part.as_str(), "db" | "redis" | "cache" | "storage"))
+                && !matches!(name.as_str(), "Transaction" | "Connection" | "Driver" | "col" | "Lock")
+        }
+        UseTree::Rename(rename) => {
+            prefix.iter().any(|part| matches!(part.as_str(), "db" | "redis" | "cache" | "storage"))
+                || matches!(rename.ident.to_string().as_str(), "laravel" | "db" | "redis" | "cache" | "storage")
+        }
+        UseTree::Glob(_) => prefix.iter().any(|part| matches!(part.as_str(), "db" | "redis" | "cache" | "storage" | "laravel")),
     }
 }
 
@@ -95,6 +181,12 @@ impl Schema<'_> {
 }
 
 impl<'ast> Visit<'ast> for Schema<'_> {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if durable_import(&item.tree, &mut Vec::new()) {
+            self.findings.insert("migration durable imports must use explicit native schema types".into());
+        }
+    }
+
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         if let Expr::Path(path) = call.func.as_ref()
             && path.path.segments.iter().any(|segment| {
@@ -160,7 +252,11 @@ fn inspect(file: &syn::File, owns: &dyn Fn(&str) -> bool) -> BTreeSet<String> {
     let mut entry = None;
     for item in &file.items {
         match item {
-            Item::Use(_) => {}
+            Item::Use(item) => {
+                if durable_import(&item.tree, &mut Vec::new()) {
+                    findings.insert("migration durable imports must use explicit native schema types".into());
+                }
+            }
             Item::Fn(function) if function.sig.ident == "migrate" && entry.is_none() => {
                 entry = Some(function)
             }
@@ -188,14 +284,29 @@ fn inspect(file: &syn::File, owns: &dyn Fn(&str) -> bool) -> BTreeSet<String> {
     checker.findings
 }
 
-pub fn check(root: &Path, package: &Package, catalog: &Catalog) -> Vec<String> {
-    let relative = Path::new("database/migrations");
+pub fn check(root: &Path, package: &Package, catalog: &Catalog, files: &[(String, syn::File)]) -> Vec<String> {
+    let (mut directories, issues) = registration_directories(files);
+    let mut findings: Vec<_> = issues.into_iter().map(|issue| format!("migration-owner: {}: {issue}", package.name)).collect();
+    let conventional = PathBuf::from("database/migrations");
+    let registered = directories.clone();
+    directories.insert(conventional);
+    for relative in directories {
+        findings.extend(check_directory(root, package, catalog, &relative, registered.contains(&relative)));
+    }
+    findings
+}
+
+fn check_directory(root: &Path, package: &Package, catalog: &Catalog, relative: &Path, required: bool) -> Vec<String> {
     let directory = match crate::paths::within(root, relative) {
         Ok(path) => path,
         Err(error) => return vec![format!("migration-owner: {}: {error}", package.name)],
     };
     if !directory.exists() {
-        return Vec::new();
+        return if required {
+            vec![format!("migration-owner: {}: registered migration directory {} does not exist", package.name, relative.display())]
+        } else {
+            Vec::new()
+        };
     }
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
@@ -264,6 +375,22 @@ mod tests {
     }
 
     #[test]
+    fn discovers_custom_native_migration_paths_and_rejects_opaque_registration() {
+        let source = syn::parse_file(r#"laravel::db::migrations!(fn migrations = "database/custom");"#).unwrap();
+        let (directories, findings) = registration_directories(&[("src/app.rs".into(), source)]);
+        assert_eq!(directories, BTreeSet::from([PathBuf::from("database/custom")]));
+        assert!(findings.is_empty());
+        for source in [
+            "laravel::db::migrations!(fn migrations = path);",
+            "use laravel::db::migrations as load;",
+            "laravel::db::schema!(\"database/schema\");",
+        ] {
+            let file = syn::parse_file(source).unwrap();
+            assert!(!registration_directories(&[("src/app.rs".into(), file)]).1.is_empty());
+        }
+    }
+
+    #[test]
     fn rejects_raw_migration_sql_handles_and_opaque_macros() {
         assert!(!evaluate(r#"tx.query("DROP TABLE users").statement().await"#).is_empty());
         assert!(!evaluate("let schema = tx.schema(); Ok(())").is_empty());
@@ -271,5 +398,7 @@ mod tests {
         assert!(!evaluate(r#"laravel::db::table("users").delete().await?; Ok(())"#).is_empty());
         assert!(!evaluate(r#"db::connection("other").await?; Ok(())"#).is_empty());
         assert!(!evaluate("generate!(); Ok(())").is_empty());
+        let file = syn::parse_file("use laravel::db::table as raw; pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> { raw(\"users\").delete().await?; Ok(()) }").unwrap();
+        assert!(!inspect(&file, &|_| true).is_empty());
     }
 }

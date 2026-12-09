@@ -55,7 +55,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [x] Author direct transaction boundary and strict tokenized single-table SQL grammar; reject modifying CTEs, function calls, DDL and stacked statements in recognized runtime raw queries; verification pending.
 - [x] Author conventional native migration schema target ownership and connection escape rejection; CI pending.
 - [x] Reject recognized global durable calls in native migrations as well as direct receiver escapes; CI pending.
-- [ ] Extend migration proof to aliased/indirect calls, custom registered paths, blueprint relationships, raw DDL and physical database identity.
+- [x] Author literal native registered migration directory discovery and direct durable import alias rejection; CI pending.
+- [ ] Extend migration proof to opaque/indirect calls, blueprint relationships, raw DDL and physical database identity.
 - [x] Author native Laravel PostgreSQL integration fixture with owned model creation, transaction rollback and negative cross-feature/retargeted query checks; lockfile committed in 0ec2de4; native integration verification pending.
 - [ ] Integrate duplicate physical relation/schema identity proof.
 - [ ] Keep adapters optional; no mandatory database dependency in the CLI. Document limits for opaque code and unsupported drivers.
