@@ -576,25 +576,25 @@ impl Checker<'_> {
                     && (name.ident == "default_connection"
                         || write_method(Domain::Redis, &name.ident.to_string())))
                     || prefix
-                    .iter()
-                    .any(|part| matches!(part.as_str(), "db" | "cache" | "storage" | "redis"))
-                    && matches!(
-                        name.ident.to_string().as_str(),
-                        "table"
-                            | "store"
-                            | "disk"
-                            | "transaction"
-                            | "query"
-                            | "raw"
-                            | "connection"
-                            | "schema"
-                            | "put"
-                            | "forget"
-                            | "delete"
-                            | "flush"
-                            | "remember"
-                            | "build"
-                    )
+                        .iter()
+                        .any(|part| matches!(part.as_str(), "db" | "cache" | "storage" | "redis"))
+                        && matches!(
+                            name.ident.to_string().as_str(),
+                            "table"
+                                | "store"
+                                | "disk"
+                                | "transaction"
+                                | "query"
+                                | "raw"
+                                | "connection"
+                                | "schema"
+                                | "put"
+                                | "forget"
+                                | "delete"
+                                | "flush"
+                                | "remember"
+                                | "build"
+                        )
                 {
                     self.findings.add(
                         "write-owner",
@@ -698,23 +698,22 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             return;
         }
         if mac.path.is_ident("values")
-            || domain_path(&mac.path).is_some_and(|(domain, name)| {
-                domain == Domain::Db && name == "values"
-            })
+            || domain_path(&mac.path)
+                .is_some_and(|(domain, name)| domain == Domain::Db && name == "values")
         {
             match syn::parse_str::<Expr>(&format!("DuneValues {{ {} }}", mac.tokens)) {
                 Ok(expression) => self.visit_expr(&expression),
-                Err(_) => self.findings.add(
-                    "write-owner",
-                    "opaque native values expression",
-                ),
+                Err(_) => self
+                    .findings
+                    .add("write-owner", "opaque native values expression"),
             }
             return;
         }
         if domain_path(&mac.path).is_some_and(|(domain, name)| {
             domain == Domain::Db && matches!(name.as_str(), "query" | "raw")
         }) {
-            self.findings.add("schema-sql", "native SQL requires a visible terminal");
+            self.findings
+                .add("schema-sql", "native SQL requires a visible terminal");
         }
         syn::visit::visit_macro(self, mac);
     }
