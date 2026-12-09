@@ -69,7 +69,7 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 
 - [x] Implement repeatable full-check performance baseline; CI measurement pending.
 - [ ] Measure controlled cold-cache performance and workspace scaling; no speculative cache.
-- [ ] Agent evaluation harness with reproducible isolated trials and objective evidence; do not claim agent improvements without measurement.
+- [x] Author independent seed-copy/context ablation harness and deterministic smoke oracle; CI pending. Real agent efficacy and externally sandboxed execution remain unmeasured.
 - [ ] Trial on an AIArmada Laravel Rust consumer separately after its architecture is inspected; avoid changing unrelated repositories.
 - [ ] Complete docs, MIT licensing, lockfile, release workflow, supported toolchain matrix, reproducible installation and security review.
 

@@ -63,7 +63,7 @@ struct State {
     files: BTreeMap<String, String>,
 }
 
-fn templates() -> BTreeMap<String, String> {
+pub(crate) fn templates() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("AGENTS.md".into(), format!("{START}\n{GUIDANCE}{END}\n")),
         (

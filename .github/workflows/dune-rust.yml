@@ -40,6 +40,10 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- tests:reconcile target/dune/inventory.json target/dune/shard-1.json target/dune/shard-2.json --manifest-path fixtures/billing/Cargo.toml
       - name: Architecture benchmark
         run: cargo +stable run --locked --bin cargo-dune -- benchmark 5 --manifest-path fixtures/billing/Cargo.toml
+      - name: Agent evaluation harness smoke
+        run: |
+          cargo +stable run --locked --bin cargo-dune -- eval:run fixtures/evaluation/spec.json target/evaluation/smoke
+          python3 -c 'import json; result=json.load(open("target/evaluation/smoke/result.json")); assert all(x["passed"] == 1 and x["trials"] == 1 for x in result["totals"].values())'
       - name: Consumer smoke
         run: |
           cargo +stable run --locked --bin cargo-dune -- install --dry-run --manifest-path fixtures/billing/Cargo.toml

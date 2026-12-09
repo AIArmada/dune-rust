@@ -4,6 +4,7 @@ mod adoption;
 mod api;
 mod durable;
 mod evidence;
+mod evaluation;
 mod modules;
 mod orm;
 mod paths;
@@ -72,6 +73,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                     | "tests:shard"
                     | "tests:reconcile"
                     | "benchmark"
+                    | "eval:run"
             ) && !arg.starts_with('-') =>
             {
                 positional.push(arg);
@@ -88,7 +90,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
@@ -143,6 +145,14 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                     test_inventory::reconcile(&metadata, inventory, receipts)
                 }
                 _ => Err(format!("invalid arguments for {command}")),
+            };
+        }
+        "eval:run" => {
+            let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
+            let metadata = Metadata::load(&manifest)?;
+            return match positional.as_slice() {
+                [spec, output] => evaluation::run(&metadata.workspace_root, spec, output),
+                _ => Err("eval:run requires specification and fresh output directory".into()),
             };
         }
         "benchmark" => {
