@@ -546,7 +546,7 @@ impl Checker<'_> {
                     .any(|name| matches!(name.as_str(), "db" | "cache" | "storage" | "redis"))
                     || matches!(
                         rename.ident.to_string().as_str(),
-                        "laravel" | "db" | "cache" | "storage" | "redis" | "redis"
+                        "laravel" | "db" | "cache" | "storage" | "redis"
                     )
                 {
                     self.findings.add(
