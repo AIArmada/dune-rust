@@ -26,3 +26,15 @@ with tempfile.TemporaryDirectory(prefix="dune-postgres-negative-") as directory:
         assert any(f["rule"] == rule for f in findings), findings
     actions.write_text(original)
     subprocess.run([str(binary), "check"], cwd=root, check=True)
+
+    migrations = root / "database/migrations"
+    custom = root / "database/custom"
+    migrations.rename(custom)
+    app = root / "src/lib.rs"
+    app.write_text(app.read_text().replace("database/migrations", "database/custom"))
+    subprocess.run([str(binary), "check"], cwd=root, check=True)
+    migration = next(custom.glob("*create_accounts.rs"))
+    migration.write_text(migration.read_text().replace('"accounts"', '"foreign_table"'))
+    result = subprocess.run([str(binary), "check", "--json"], cwd=root, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert any(f["rule"] == "migration-owner" for f in json.loads(result.stdout)["diagnostics"])

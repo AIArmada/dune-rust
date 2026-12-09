@@ -235,7 +235,16 @@ impl InstanceBindings {
                     let origin = local
                         .init
                         .as_ref()
-                        .and_then(|init| self.models.local_origin(&init.expr));
+                        .and_then(|init| {
+                            self.models.local_origin(&init.expr).or_else(|| {
+                                let expression = match &*init.expr {
+                                    Expr::Reference(reference) => &*reference.expr,
+                                    other => other,
+                                };
+                                let Expr::Path(path) = expression else { return None };
+                                self.tables.contains_key(&path.path.get_ident()?.to_string()).then_some(None)
+                            })
+                        });
                     if declared.is_some() || origin.is_some() {
                         let table = match (declared, origin) {
                             (Some(Some(expected)), Some(Some(actual))) if expected == actual => {

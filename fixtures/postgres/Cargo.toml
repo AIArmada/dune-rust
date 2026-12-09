@@ -18,7 +18,7 @@ role = "application"
 owns = ["table:invoices"]
 
 [package.metadata.dune.features.billing.writers]
-"table:invoices" = ["src/features/billing/actions.rs#issue", "src/features/billing/actions.rs#reject"]
+"table:invoices" = ["src/features/billing/actions.rs#issue", "src/features/billing/actions.rs#reject", "src/features/billing/actions.rs#revise", "src/features/billing/actions.rs#remove"]
 
 [package.metadata.dune.features.accounts]
 owns = ["table:accounts"]

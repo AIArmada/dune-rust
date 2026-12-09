@@ -23,3 +23,11 @@ pub async fn reject(cents: i64) -> Result<(), features::billing::api::IssueError
 }
 
 pub use features::billing::api::IssueError;
+
+pub async fn revise(id: i64, cents: i64) -> Result<(), IssueError> {
+    features::billing::api::revise(id, cents).await
+}
+
+pub async fn remove(id: i64) -> Result<(), IssueError> {
+    features::billing::api::remove(id).await
+}

@@ -18,5 +18,10 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
         .await;
     assert!(app::reject(900).await.is_err());
     app.assert_database_count("invoices", 1).await;
+    app::revise(id, 750).await.unwrap();
+    app.assert_database_has("invoices", json!({ "id": id, "cents": 750 }))
+        .await;
+    app::remove(id).await.unwrap();
+    app.assert_database_empty("invoices").await;
     app.assert_database_empty("accounts").await;
 }
