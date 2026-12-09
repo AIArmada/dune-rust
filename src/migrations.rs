@@ -33,8 +33,8 @@ fn transaction_parameter(function: &syn::ItemFn) -> Option<String> {
         return None;
     };
     let kind = ty.path.segments.last()?.ident.to_string();
-    if (kind == "AnyTransaction" && reference.mutability.is_some())
-        || (kind == "AnyConnection" && reference.mutability.is_none())
+    if (kind == "Transaction" && reference.mutability.is_some())
+        || (kind == "Connection" && reference.mutability.is_none())
     {
         Some(binding.ident.to_string())
     } else {
@@ -176,7 +176,7 @@ fn inspect(file: &syn::File, owns: &dyn Fn(&str) -> bool) -> BTreeSet<String> {
     };
     let Some(receiver) = transaction_parameter(function) else {
         findings
-            .insert("migrate requires a native AnyTransaction or AnyConnection reference".into());
+            .insert("migrate requires a native Transaction or Connection reference".into());
         return findings;
     };
     let mut checker = Schema {
@@ -244,7 +244,7 @@ mod tests {
 
     fn evaluate(body: &str) -> BTreeSet<String> {
         let source = format!(
-            "pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {{ {body} }}"
+            "pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {{ {body} }}"
         );
         inspect(&syn::parse_file(&source).unwrap(), &|resource| {
             resource == "table:invoices"
