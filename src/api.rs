@@ -11,7 +11,10 @@ fn record_import(
     imports: &mut BTreeMap<String, Vec<String>>,
     findings: &mut BTreeSet<String>,
 ) {
-    if imports.insert(alias.clone(), path.clone()).is_some_and(|previous| previous != path) {
+    if imports
+        .insert(alias.clone(), path.clone())
+        .is_some_and(|previous| previous != path)
+    {
         findings.insert(format!("api-leak: ambiguous conditional import {alias}"));
     }
 }
@@ -74,7 +77,8 @@ impl Types {
             && let Some(import) = self.imports.get(first)
         {
             if !seen.insert(first.clone()) {
-                self.findings.insert("api-leak: cyclic import resolution".into());
+                self.findings
+                    .insert("api-leak: cyclic import resolution".into());
                 return;
             }
             let mut resolved = import.clone();
@@ -133,19 +137,29 @@ pub fn signatures(file: &syn::File) -> BTreeSet<String> {
     for item in &file.items {
         match item {
             Item::Use(item) if visible(&item.vis) => {
-                checker.findings.insert("api-leak: public re-export obscures the declared contract".into());
+                checker
+                    .findings
+                    .insert("api-leak: public re-export obscures the declared contract".into());
             }
             Item::ExternCrate(item) if visible(&item.vis) => {
-                checker.findings.insert("api-leak: public external crate re-export".into());
+                checker
+                    .findings
+                    .insert("api-leak: public external crate re-export".into());
             }
             Item::Mod(item) if visible(&item.vis) => {
                 if let Some((_, items)) = &item.content {
-                    let nested = syn::File { shebang: None, attrs: item.attrs.clone(), items: items.clone() };
+                    let nested = syn::File {
+                        shebang: None,
+                        attrs: item.attrs.clone(),
+                        items: items.clone(),
+                    };
                     checker.findings.extend(signatures(&nested));
                 }
             }
             Item::Macro(_) | Item::Verbatim(_) => {
-                checker.findings.insert("api-leak: opaque contract item".into());
+                checker
+                    .findings
+                    .insert("api-leak: opaque contract item".into());
             }
             Item::Fn(item) if visible(&item.vis) => checker.visit_signature(&item.sig),
             Item::Struct(item) if visible(&item.vis) => {
@@ -246,7 +260,10 @@ mod tests {
             "pub use laravel::http::Request;",
             "pub mod nested { pub use laravel::http::Request; }",
         ] {
-            assert!(!signatures(&syn::parse_file(source).unwrap()).is_empty(), "{source}");
+            assert!(
+                !signatures(&syn::parse_file(source).unwrap()).is_empty(),
+                "{source}"
+            );
         }
     }
 

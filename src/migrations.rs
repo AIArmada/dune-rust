@@ -97,9 +97,15 @@ impl Schema<'_> {
 impl<'ast> Visit<'ast> for Schema<'_> {
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         if let Expr::Path(path) = call.func.as_ref()
-            && path.path.segments.iter().any(|segment| matches!(segment.ident.to_string().as_str(), "db" | "redis" | "storage" | "cache"))
+            && path.path.segments.iter().any(|segment| {
+                matches!(
+                    segment.ident.to_string().as_str(),
+                    "db" | "redis" | "storage" | "cache"
+                )
+            })
         {
-            self.findings.insert("migration must not access global durable handles".into());
+            self.findings
+                .insert("migration must not access global durable handles".into());
         }
         syn::visit::visit_expr_call(self, call);
     }

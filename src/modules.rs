@@ -31,7 +31,10 @@ fn visibility(item: &Item) -> Option<&Visibility> {
 }
 
 fn canonical_module(module: &syn::ItemMod) -> bool {
-    module.content.is_none() && !module.attrs.iter().any(|attribute| attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr"))
+    module.content.is_none()
+        && !module.attrs.iter().any(|attribute| {
+            attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr")
+        })
 }
 
 fn root_declarations(file: &syn::File, declared: &BTreeSet<String>) -> Vec<String> {
@@ -194,7 +197,9 @@ mod tests {
         assert!(!root_declarations(&root, &declared).is_empty());
         let feature = syn::parse_file(r#"#[path = "alternate.rs"] pub(crate) mod api;"#).unwrap();
         assert!(!feature_declarations(&feature).is_empty());
-        let conditional = syn::parse_file(r#"#[cfg_attr(unix, path = "alternate.rs")] pub(crate) mod api;"#).unwrap();
+        let conditional =
+            syn::parse_file(r#"#[cfg_attr(unix, path = "alternate.rs")] pub(crate) mod api;"#)
+                .unwrap();
         assert!(!feature_declarations(&conditional).is_empty());
     }
 
