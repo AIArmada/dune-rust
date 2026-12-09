@@ -56,6 +56,18 @@
       "proof": "Exact managed content comparison and conflict detection",
       "limits": "Not a concurrent or multi-file atomic transaction; state is trusted local metadata",
       "remediation": "Restore managed content or reconcile local changes before sync"
+    },
+    {
+      "id": "module-boundary",
+      "summary": "Native local features expose only their explicit API module",
+      "proof": "Manifest-to-module inventory and direct root/API AST visibility and re-export checks",
+      "limits": "No compiler-expanded macro, arbitrary type alias, public signature or full path-resolution proof",
+      "remediation": "Keep feature internals private and declare contracts in api.rs",
+      "fixtures": [
+        "modules::tests::feature_has_one_visible_api_and_private_implementation",
+        "modules::tests::rejects_public_reexports_and_opaque_api_items",
+        "modules::tests::declared_feature_modules_match_metadata"
+      ]
     }
   ]
 }

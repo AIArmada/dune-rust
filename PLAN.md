@@ -28,14 +28,15 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 ## Wave 1 — adoption and native agent context
 
 - [x] Define focused package, workspace and application catalog profiles; no mandatory crate per feature. Module-level enforcement remains Wave 2.
-- [x] Author install/sync --dry-run, managed-file ownership, per-file atomic writes, drift doctor and conflict rejection; exact-head verification pending.
+- [x] Author install/sync --dry-run, managed-file ownership, per-file atomic writes, drift doctor and conflict rejection; verified on 07f5de2 (CI 48377785527).
 - [x] Author AGENTS.md managed block and native dune-development skill with references; exact-head verification pending.
-- [ ] Expand initial metadata scaffold preview into role and feature source templates; no speculative source rewriting.
-- [ ] Consumer proof: focused Laravel package, canonical Laravel Rust application, development CLI host and Laravel Cargo monorepo. No default framework features forced onto consumers.
+- [x] Author role-selectable metadata and native local feature scaffold previews; exact-head verification pending.
+- [x] Author focused Laravel provider package and local-module Laravel application within the existing multi-crate fixture; expanded consumer lock and exact-head CI pending.
 
 ## Wave 2 — architecture and API proof
 
-- [ ] Check module privacy and re-exports, dependency alias and feature-gate bypasses, custom source paths, include!/macro-generated code policy and public API type leaks.
+- [x] Author local feature module declarations, private feature internals, direct API re-export and opaque item checks; exact-head CI pending.
+- [ ] Public signature type resolution, arbitrary macro expansion, re-export and path/feature-gate bypass analysis.
 - [ ] Explicit dependency classification for third-party SDKs, build scripts and proc macros; distinguish direct proof from trust boundaries.
 - [x] Author machine-readable rule registry and JSON check diagnostics with explicit proof limits; exact-head verification pending. Fixture evidence mapping remains open.
 - [x] Author custom-path/include and excluded-local-dependency checks plus targeted fixtures; exact-head verification pending.

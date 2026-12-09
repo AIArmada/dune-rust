@@ -284,6 +284,15 @@ impl Catalog {
         }
     }
 
+    pub fn local_features(&self, package: &Package) -> Option<Vec<&str>> {
+        let manifest = self.manifests.get(&package.id)?;
+        if matches!(manifest.role, Role::Application | Role::Package) {
+            Some(manifest.features.keys().map(String::as_str).collect())
+        } else {
+            None
+        }
+    }
+
     pub fn inventory(&self, resource: Option<&str>) -> Vec<&Ownership> {
         self.resources
             .values()

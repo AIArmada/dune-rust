@@ -88,7 +88,7 @@ An api crate declares the same feature identity without owns. Roles other than f
 
 ## Managed adoption
 
-Install and sync publish AGENTS.md (preserving unrelated content) and the native dune-development skill with references. Use --dry-run to preview and doctor to detect drift. Managed files with local edits or ambiguous markers are rejected; no silent overwrite. Each file is atomically replaced, with all conflicts checked before writing; the multi-file operation is not a filesystem transaction and concurrent editors are not supported. The scaffold command prints a metadata example; it does not rewrite Cargo manifests or application source.
+Install and sync publish AGENTS.md (preserving unrelated content) and the native dune-development skill with references. Use --dry-run to preview and doctor to detect drift. Managed files with local edits or ambiguous markers are rejected; no silent overwrite. Each file is atomically replaced, with all conflicts checked before writing; the multi-file operation is not a filesystem transaction and concurrent editors are not supported. The scaffold command previews role metadata and local feature source files as JSON; it does not rewrite Cargo manifests or application source. For application/package roles with declared local features, use src/lib.rs with mod features; src/features/mod.rs listing the declared modules; and src/features/<feature>/mod.rs with one visible out-of-line api module and private implementation modules. Keep Laravel-native entry points and provider wiring in their existing paths. Public API re-exports and opaque root/API item macros are rejected in this profile. This is structural enforcement, not full compiler type resolution.
 
 ## Proof boundaries
 

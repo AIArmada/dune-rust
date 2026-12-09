@@ -15,6 +15,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Regenerate expanded consumer lock evidence
+        run: |
+          cargo +stable generate-lockfile --manifest-path fixtures/billing/Cargo.toml
+          echo DUNE_CONSUMER_LOCK_BEGIN
+          cat fixtures/billing/Cargo.lock
+          echo DUNE_CONSUMER_LOCK_END
       - name: Format
         run: cargo +stable fmt --all -- --check
       - name: Minimal feature build
@@ -38,6 +44,8 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- doctor --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- check --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- inventory table:invoices --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable fmt --manifest-path fixtures/billing/Cargo.toml --all -- --check
+          cargo +stable clippy --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-targets --all-features -- -D warnings
           cargo +stable test --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-features
           cargo +stable run --locked --manifest-path fixtures/billing/Cargo.toml -p billing-app -- route:list
           cargo +stable tree --locked --manifest-path fixtures/billing/Cargo.toml --edges normal,build -p billing-app > consumer-graph.txt

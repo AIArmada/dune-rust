@@ -1,0 +1,15 @@
+[package]
+name = "reporting"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "0.3", default-features = false }
+
+[package.metadata.dune]
+schema = 1
+role = "package"
+
+[package.metadata.dune.features.reports]
+owns = ["store:reports"]

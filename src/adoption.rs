@@ -17,7 +17,33 @@ const VERIFICATION: &str = include_str!("../resources/verification.md");
 const STATE: &str = ".dune/managed.json";
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-pub const SCAFFOLD: &str = "[package.metadata.dune]\nschema = 1\nrole = \"application\"\n\n[package.metadata.dune.features.billing]\nowns = [\"table:invoices\"]\n\nFor a focused Laravel library use role = \"package\". Preserve native src/app.rs, routes, handlers, models and migrations. For multi-crate workspaces use the documented role matrix.\n";
+pub fn scaffold(role: &str) -> Result<String, String> {
+    let mut files = BTreeMap::new();
+    let metadata = match role {
+        "application" | "package" => {
+            files.insert("src/features/mod.rs", "pub(crate) mod billing;\n");
+            files.insert("src/features/billing/mod.rs", "pub(crate) mod api;\nmod actions;\n");
+            files.insert("src/features/billing/api.rs", "pub fn total(cents: u64) -> u64 {\n    super::actions::total(cents)\n}\n");
+            files.insert("src/features/billing/actions.rs", "pub(super) fn total(cents: u64) -> u64 {\n    cents\n}\n");
+            format!("[package.metadata.dune]\nschema = 1\nrole = \"{role}\"\n\n[package.metadata.dune.features.billing]\nowns = []\n")
+        }
+        "api" | "feature" => {
+            files.insert("src/lib.rs", "pub struct Invoice { pub cents: u64 }\n");
+            format!("[package.metadata.dune]\nschema = 1\nrole = \"{role}\"\nfeature = \"billing\"\n")
+        }
+        "composition" | "adapter" | "shared" | "tooling" => {
+            format!("[package.metadata.dune]\nschema = 1\nrole = \"{role}\"\n")
+        }
+        _ => return Err(format!("unknown scaffold role {role}")),
+    };
+    serde_json::to_string_pretty(&serde_json::json!({
+        "role": role,
+        "cargo_metadata": metadata,
+        "files": files,
+        "instructions": "Preview only. Merge metadata into Cargo.toml; for application/package add mod features; to src/lib.rs. Preserve Laravel's native app, handlers, model and provider wiring."
+    })).map(|json| json + "\n").map_err(|error| error.to_string())
+}
+
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -194,6 +220,16 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+
+    #[test]
+    fn scaffold_previews_role_metadata_and_native_module_files() {
+        for role in ["application", "package", "api", "feature", "composition", "adapter", "shared", "tooling"] {
+            let value: serde_json::Value = serde_json::from_str(&scaffold(role).unwrap()).unwrap();
+            assert_eq!(value["role"], role);
+            assert!(value["cargo_metadata"].as_str().unwrap().contains(role));
+        }
+        assert!(scaffold("unknown").is_err());
     }
 
     #[test]

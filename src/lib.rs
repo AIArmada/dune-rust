@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod adoption;
+mod modules;
 mod paths;
 mod policy;
 mod provider;
@@ -44,12 +45,16 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let mut resource = None;
     let mut dry_run = false;
     let mut json = false;
+    let mut scaffold_role = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if command == "check" => json = true,
             "--dry-run" if matches!(command.as_str(), "install" | "sync") => dry_run = true,
             "--manifest-path" => {
                 manifest = PathBuf::from(args.next().ok_or("missing manifest path")?);
+            }
+            _ if command == "scaffold" && scaffold_role.is_none() && !arg.starts_with('-') => {
+                scaffold_role = Some(arg);
             }
             _ if command == "inventory" && resource.is_none() && !arg.starts_with('-') => {
                 resource = Some(arg);
@@ -89,7 +94,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             return adoption::manage(&metadata.workspace_root, &command, dry_run);
         }
         "scaffold" => {
-            print!("{}", adoption::SCAFFOLD);
+            print!("{}", adoption::scaffold(scaffold_role.as_deref().unwrap_or("application"))?);
             return Ok(());
         }
         "check" | "inventory" | "ci" => {}
@@ -141,6 +146,7 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
     findings.extend(catalog.edges(&metadata));
     if scan_source {
         findings.extend(source::check(&metadata));
+        findings.extend(modules::check(&metadata, &catalog));
     }
     findings.sort();
     findings.dedup();
