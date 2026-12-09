@@ -271,7 +271,7 @@ struct SourceContext<'a> {
 fn scan(
     path: &Path,
     root: &Path,
-    visited: &mut BTreeSet<PathBuf>,
+    visited: &mut BTreeSet<(PathBuf, bool)>,
     findings: &mut Vec<String>,
     runtime_files: &mut Vec<(String, syn::File)>,
     context: &SourceContext<'_>,
@@ -308,7 +308,7 @@ fn scan(
             Err(error) => findings.push(format!("source-safety: {label}: {error}")),
         }
     } else if path.extension().is_some_and(|extension| extension == "rs")
-        && visited.insert(path.to_owned())
+        && visited.insert((path.to_owned(), context.runtime.is_some()))
     {
         match fs::read_to_string(path)
             .map_err(|error| error.to_string())

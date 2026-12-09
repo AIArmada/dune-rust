@@ -6,7 +6,7 @@ This is the initial foundation of AIArmada/dune-rust. It is a native Laravel Rus
 
 ## Install from this checkout
 
-    cargo install --path . --force
+    cargo install --locked --path . --force
 
 From a consumer workspace root:
 
@@ -105,7 +105,7 @@ Declare direct external normal/build dependency names under package.metadata.dun
 
 ## Proof boundaries
 
-The current literal native write and SQL subset does not prove arbitrary durable write call sites, general SQL semantics, complete transaction ownership, external crate purity, macro expansions, generated code, arbitrary module paths, public API leakage, test completeness, or physical resource identity. Cargo test success alone does not prove that every test executed. Dev edges are intentionally excluded from production graph rules. Unmanaged local crates on production paths, custom module path attributes and visible include! calls fail closed; registry and Git dependencies and opaque macro expansion remain external trust boundaries. Cargo metadata requires a committed current lockfile. Source checks inspect conventional directories and target roots, not compiler-expanded source. Do not claim stronger guarantees until the relevant rule has positive, negative and bypass fixtures.
+The current literal native write and SQL subset does not prove arbitrary durable write call sites, general SQL semantics, complete transaction ownership, external crate purity, macro expansions, generated code, arbitrary module paths, public API leakage, test completeness, or physical resource identity. Cargo test success alone does not prove that every test executed. Dev edges are intentionally excluded from production graph rules. Unmanaged local crates on production paths, unresolved custom module paths and dynamic include! calls fail closed; registry and Git dependencies and opaque macro expansion remain external trust boundaries. Cargo metadata requires a committed current lockfile. Source checks inspect conventional directories, target roots, contained literal references, and declared Cargo-generated Rust sources; they do not inspect arbitrary compiler-expanded source. Declare generated_sources in package metadata and classify the build script explicitly. This check invokes Cargo with the consumer's build scripts; run only on trusted source. Do not claim stronger guarantees until the relevant rule has positive, negative and bypass fixtures.
 
 The self-contained implementation plan in PLAN.md is the acceptance ledger for subsequent work.
 

@@ -79,3 +79,19 @@ jobs:
           cargo +stable run --locked --manifest-path fixtures/billing/Cargo.toml -p billing-app -- route:list
           cargo +stable tree --locked --manifest-path fixtures/billing/Cargo.toml --edges normal,build -p billing-app > consumer-graph.txt
           if grep -q aiarmada-dune consumer-graph.txt; then exit 1; fi
+
+  install-and-production:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Minimum declared Rust version
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          cargo +1.99.0 install --locked --path . --root target/dune-install
+          target/dune-install/bin/cargo-dune --help
+      - name: Production consumer build
+        run: |
+          cargo +1.99.0 build --locked --release --manifest-path fixtures/billing/Cargo.toml -p billing-app --no-default-features
+          cargo +1.99.0 tree --locked --manifest-path fixtures/billing/Cargo.toml --edges normal,build -p billing-app --no-default-features > target/consumer-minimal-graph.txt
+          cargo +1.99.0 tree --locked --manifest-path fixtures/billing/Cargo.toml --edges normal,build -p billing-app --all-features > target/consumer-all-graph.txt
+          if grep -q aiarmada-dune target/consumer-minimal-graph.txt target/consumer-all-graph.txt; then exit 1; fi
