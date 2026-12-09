@@ -20,3 +20,7 @@ References: https://github.com/laravel/rust-framework/tree/main/docs (database.m
 ## Initial native ORM proof
 
 Explicit top-level Laravel model declarations with a unique simple identifier and literal owned table are inventoried from the existing source scan. Direct model query writes and explicit create! struct expressions (including visible nested model targets) use the same writer authorization as the query builder. Named connection declarations and retargeted query chains are rejected. Instance update macros, unsupported create builders and unresolved nested creation expressions fail closed. This is bounded syntax evidence, not Rust type or connection propagation proof. Do not replace legitimate model operations with raw SQL simply to satisfy a diagnostic; extend the supported native form instead.
+
+## Native migration ownership
+
+Dune scans conventional database/migrations/*.rs and checks native migrate functions with an explicit AnyTransaction or AnyConnection reference. Supported direct schema create, alter, drop, drop_if_exists, and rename operations must name literal tables owned by the package. Both rename endpoints are checked. Connection escapes and opaque migration macros are rejected. Raw migration SQL, custom registered migration paths, physical schema/connection identity and nested blueprint relationship targets are not proven. These limits are deliberate, not a claim that all valid Laravel migrations can already pass.

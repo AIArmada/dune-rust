@@ -51,7 +51,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [x] Author exact file#function writer validation, named resource target checks and recognized connection escape rejection; verification pending.
 - [ ] Prove arbitrary supported receiver resolution and physical connection identity.
 - [x] Author direct transaction boundary and strict tokenized single-table SQL grammar; reject modifying CTEs, function calls, DDL and stacked statements in recognized runtime raw queries; verification pending.
-- [ ] Extend migration schema ownership and transaction/SQL proof to additional native forms.
+- [x] Author conventional native migration schema target ownership and connection escape rejection; CI pending.
+- [ ] Extend migration proof to custom registered paths, blueprint relationships, raw DDL and physical database identity.
 - [ ] Integration test duplicate physical relations, schemas, connection retargeting, transactions and cross-feature write attempts.
 - [ ] Keep adapters optional; no mandatory database dependency in the CLI. Document limits for opaque code and unsupported drivers.
 
@@ -70,7 +71,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [x] Implement repeatable full-check performance baseline; CI measurement pending.
 - [ ] Measure controlled cold-cache performance and workspace scaling; no speculative cache.
 - [x] Author independent seed-copy/context ablation harness and deterministic smoke oracle; CI pending. Real agent efficacy and externally sandboxed execution remain unmeasured.
-- [ ] Trial on an AIArmada Laravel Rust consumer separately after its architecture is inspected; avoid changing unrelated repositories.
+- [x] Inspect pinned AIArmada/games native source and author read-only adoption diagnostic trial in CI; verification pending.
+- [ ] Complete actual consumer adoption after generated modules, Redis and native ORM scope are supported.
 - [ ] Complete docs, MIT licensing, lockfile, release workflow, supported toolchain matrix, reproducible installation and security review.
 
 ## Definition of done

@@ -44,6 +44,17 @@ jobs:
         run: |
           cargo +stable run --locked --bin cargo-dune -- eval:run fixtures/evaluation/spec.json target/evaluation/smoke
           python3 -c 'import json; result=json.load(open("target/evaluation/smoke/result.json")); assert all(x["passed"] == 1 and x["trials"] == 1 for x in result["totals"].values())'
+      - name: Read-only AIArmada Games adoption diagnostic
+        run: |
+          git clone --no-checkout https://github.com/AIArmada/games.git target/games-adoption
+          git -C target/games-adoption checkout --detach 1f5d2b31c2fb4741358bf2971c4c6818d5bf197b
+          set +e
+          cargo +stable run --locked --bin cargo-dune -- check --json --manifest-path target/games-adoption/Cargo.toml > target/games-adoption-diagnostics.json
+          status=$?
+          set -e
+          test "$status" -ne 0
+          python3 -c 'import json; data=json.load(open("target/games-adoption-diagnostics.json")); assert any(x["rule"] == "manifest" for x in data["diagnostics"]); print(json.dumps(data, indent=2))'
+          test -z "$(git -C target/games-adoption status --porcelain --untracked-files=all)"
       - name: Consumer smoke
         run: |
           cargo +stable run --locked --bin cargo-dune -- install --dry-run --manifest-path fixtures/billing/Cargo.toml

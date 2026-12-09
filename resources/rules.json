@@ -186,6 +186,17 @@
         "orm::tests::creation_rejects_unresolved_related_models_and_opaque_spreads",
         "durable::tests::native_model_queries_and_creation_use_the_same_writer_catalog"
       ]
+    },
+    {
+      "id": "migration-owner",
+      "summary": "Native migration schema targets must belong to the package",
+      "proof": "Conventional database/migrations file scan; literal create/alter/drop/rename on visible AnyTransaction or AnyConnection argument",
+      "limits": "No full physical schema, blueprint reference, raw migration SQL, custom registered directories, or opaque macro proof; unsupported receiver forms rejected",
+      "remediation": "Use native literal schema operations in the owning package and extend proof for unsupported migrations",
+      "fixtures": [
+        "migrations::tests::native_migrations_require_owned_literal_tables",
+        "migrations::tests::rejects_raw_migration_sql_handles_and_opaque_macros"
+      ]
     }
   ]
 }

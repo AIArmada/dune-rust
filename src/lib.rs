@@ -4,6 +4,7 @@ mod adoption;
 mod api;
 mod durable;
 mod evaluation;
+mod migrations;
 mod evidence;
 mod modules;
 mod orm;
