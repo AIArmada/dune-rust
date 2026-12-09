@@ -10,6 +10,9 @@ name = "app"
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false, features = ["database-postgres"] }
 
+[dev-dependencies]
+aiarmada-dune = { path = "../.." }
+
 [package.metadata.dune]
 schema = 1
 role = "application"

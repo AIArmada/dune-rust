@@ -215,6 +215,16 @@
         "redis_lua::tests::proves_literal_atomic_key_access_and_branches",
         "redis_lua::tests::rejects_dynamic_redis_targets_and_interpreter_escapes"
       ]
+    },
+    {
+      "id": "physical-schema",
+      "summary": "Verify logical table names resolve uniquely in the active PostgreSQL schema",
+      "proof": "Read-only native Laravel development provider query of pg_catalog and to_regclass; reject duplicate relations, missing tables, views and wrong schema",
+      "limits": "Point-in-time active default connection snapshot; does not prove later search path changes, triggers, extensions, dynamic connections or physical databases on another server.",
+      "remediation": "Run dune:postgres with the intended schema in a migrated disposable development/test host; remove duplicate physical relations or correct the connection/schema configuration.",
+      "fixtures": [
+        "fixtures/postgres/tests/ownership.rs:owned_native_model_write_and_transaction_rollback"
+      ]
     }
   ]
 }

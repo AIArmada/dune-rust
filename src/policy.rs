@@ -182,7 +182,7 @@ pub struct Catalog {
     resources: BTreeMap<String, Ownership>,
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.as_bytes()[0].is_ascii_lowercase()
         && name.bytes().all(|byte| {
@@ -616,6 +616,10 @@ impl Catalog {
         } else {
             None
         }
+    }
+
+    pub fn table_names(&self) -> Vec<String> {
+        self.resources.keys().filter_map(|resource| resource.strip_prefix("table:").map(str::to_owned)).collect()
     }
 
     pub fn inventory(&self, resource: Option<&str>) -> Vec<&Ownership> {

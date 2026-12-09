@@ -82,6 +82,10 @@ fn valid_redis_name(value: &str) -> bool {
         })
 }
 
+fn database_escape(name: &str) -> bool {
+    matches!(name, "connection" | "default_connection" | "using_connection" | "raw" | "schema" | "query" | "statement" | "unprepared" | "begin_transaction" | "outside_transaction" | "add_connection" | "remove_connection")
+}
+
 fn write_method(domain: Domain, name: &str) -> bool {
     match domain {
         Domain::Db => matches!(
@@ -360,18 +364,7 @@ impl Checker<'_> {
                     "transaction requires a directly visible closure",
                 );
             }
-        } else if domain == Domain::Db
-            && matches!(
-                name,
-                "connection"
-                    | "raw"
-                    | "schema"
-                    | "query"
-                    | "statement"
-                    | "unprepared"
-                    | "begin_transaction"
-            )
-        {
+        } else if domain == Domain::Db && database_escape(name) {
             self.findings.add(
                 "schema-sql",
                 format!("unsupported native database escape {name}"),
@@ -722,6 +715,8 @@ impl Checker<'_> {
                                 | "query"
                                 | "raw"
                                 | "connection"
+                                | "default_connection"
+                                | "using_connection"
                                 | "schema"
                                 | "put"
                                 | "forget"
@@ -887,10 +882,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 (domain, name.as_str()),
                 (
                     Domain::Db,
-                    "table" | "transaction" | "connection" | "raw" | "query" | "schema"
+                    "table" | "transaction"
                 ) | (Domain::Cache, "store")
                     | (Domain::Storage, "disk")
-            ) || write_method(domain, &name)
+            ) || (domain == Domain::Db && database_escape(&name)) || write_method(domain, &name)
         }) {
             self.findings
                 .add("write-owner", "durable callable capture is unsupported");
@@ -1081,6 +1076,9 @@ mod tests {
             r#"fn issue() { let write = db::table; }"#,
             r#"fn issue() { db::table("invoices").connection("other").delete(); }"#,
             r#"fn issue() { db::table(name).delete(); }"#,
+            r#"fn issue() { db::using_connection("archive", async { db::table("invoices").delete().await }); }"#,
+            r#"fn issue() { db::default_connection()?.outside_transaction(); }"#,
+            r#"fn issue() { let connection = db::default_connection; }"#,
             r#"use laravel::db as other; fn issue() {}"#,
             r#"fn issue() { fn nested() { db::table("invoices").delete(); } }"#,
             r#"fn issue() { cache::remember("key", ttl, f); }"#,

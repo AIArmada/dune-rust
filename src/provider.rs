@@ -28,11 +28,37 @@ impl Check {
     }
 }
 
+#[derive(clap::Parser)]
+#[command(name = "dune:postgres")]
+struct Postgres {
+    #[arg(long, default_value = "Cargo.toml")]
+    manifest_path: PathBuf,
+    #[arg(long)]
+    schema: String,
+}
+
+#[laravel::console::command]
+impl Postgres {
+    async fn handle(self, console: &mut Console) -> u8 {
+        match crate::verify_postgres(&self.manifest_path, &self.schema).await {
+            Ok(()) => {
+                console.line("Dune PostgreSQL physical relation check passed.");
+                0
+            }
+            Err(message) => {
+                console.error(message);
+                1
+            }
+        }
+    }
+}
+
 struct DuneServiceProvider;
 
 impl ServiceProvider for DuneServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.commands().add::<Check>();
+        app.commands().add::<Postgres>();
     }
 }
 

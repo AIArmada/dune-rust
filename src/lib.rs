@@ -10,6 +10,7 @@ mod modules;
 mod orm;
 mod paths;
 mod policy;
+mod postgres;
 mod provider;
 mod redis_lua;
 mod source;
@@ -17,6 +18,7 @@ mod sql;
 mod test_inventory;
 mod verification;
 
+pub use postgres::verify as verify_postgres;
 pub use provider::service_provider;
 
 use policy::{Catalog, Metadata};

@@ -14,6 +14,27 @@ fn database_app() -> Application {
 
 #[laravel::test(app = database_app)]
 async fn owned_native_model_write_and_transaction_rollback(app: Application) {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    aiarmada_dune::verify_postgres(&manifest, "public")
+        .await
+        .unwrap();
+    laravel::db::query!("CREATE SCHEMA dune_shadow")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("CREATE TABLE dune_shadow.invoices (id bigint)")
+        .statement()
+        .await
+        .unwrap();
+    let duplicate = aiarmada_dune::verify_postgres(&manifest, "public")
+        .await
+        .unwrap_err();
+    assert!(duplicate.contains("exactly one physical relation named invoices"));
+    laravel::db::query!("DROP SCHEMA dune_shadow CASCADE")
+        .statement()
+        .await
+        .unwrap();
+    assert!(aiarmada_dune::verify_postgres(&manifest, "wrong_schema").await.is_err());
     let id = app::issue(500).await.unwrap();
     app.assert_database_has("invoices", json!({ "id": id, "cents": 500 }))
         .await;
