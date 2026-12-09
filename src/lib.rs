@@ -94,7 +94,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             return adoption::manage(&metadata.workspace_root, &command, dry_run);
         }
         "scaffold" => {
-            print!("{}", adoption::scaffold(scaffold_role.as_deref().unwrap_or("application"))?);
+            print!(
+                "{}",
+                adoption::scaffold(scaffold_role.as_deref().unwrap_or("application"))?
+            );
             return Ok(());
         }
         "check" | "inventory" | "ci" => {}

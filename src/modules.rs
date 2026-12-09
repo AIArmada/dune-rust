@@ -41,7 +41,9 @@ fn root_declarations(file: &syn::File, declared: &BTreeSet<String>) -> Vec<Strin
                     findings.push(format!("unexpected or duplicate feature module {name}"));
                 }
             }
-            _ => findings.push("features/mod.rs may contain only out-of-line feature module declarations".into()),
+            _ => findings.push(
+                "features/mod.rs may contain only out-of-line feature module declarations".into(),
+            ),
         }
     }
     for missing in declared.difference(&found) {
@@ -106,15 +108,20 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
         }
         let declared: BTreeSet<_> = features.into_iter().map(str::to_owned).collect();
         let mut report = |file: &str, issues: Vec<String>| {
-            findings.extend(issues.into_iter().map(|issue| {
-                format!("module-boundary: {}:{file}: {issue}", package.name)
-            }));
+            findings.extend(
+                issues
+                    .into_iter()
+                    .map(|issue| format!("module-boundary: {}:{file}: {issue}", package.name)),
+            );
         };
         match read(root, "src/lib.rs") {
             Ok(file) => {
                 let count = file.items.iter().filter(|item| matches!(item, Item::Mod(module) if module.ident == "features" && module.content.is_none())).count();
                 if count != 1 {
-                    report("src/lib.rs", vec!["expected one out-of-line features module".into()]);
+                    report(
+                        "src/lib.rs",
+                        vec!["expected one out-of-line features module".into()],
+                    );
                 }
             }
             Err(error) => report("src/lib.rs", vec![error]),
@@ -125,7 +132,10 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
         }
         for feature in &declared {
             if syn::parse_str::<syn::Ident>(feature).is_err() {
-                report("src/features/mod.rs", vec![format!("feature {feature} is not a Rust module identifier")]);
+                report(
+                    "src/features/mod.rs",
+                    vec![format!("feature {feature} is not a Rust module identifier")],
+                );
                 continue;
             }
             let module = format!("src/features/{feature}/mod.rs");
@@ -151,21 +161,36 @@ mod tests {
     fn feature_has_one_visible_api_and_private_implementation() {
         let source = syn::parse_file("pub(crate) mod api; mod actions; mod persistence;").unwrap();
         assert!(feature_declarations(&source).is_empty());
-        let source = syn::parse_file("pub mod api; pub(crate) mod actions; pub use actions::issue;").unwrap();
+        let source =
+            syn::parse_file("pub mod api; pub(crate) mod actions; pub use actions::issue;")
+                .unwrap();
         assert_eq!(feature_declarations(&source).len(), 2);
     }
 
     #[test]
     fn rejects_public_reexports_and_opaque_api_items() {
-        let source = syn::parse_file("pub use super::actions::issue; pub mod hidden; generate!();").unwrap();
+        let source =
+            syn::parse_file("pub use super::actions::issue; pub mod hidden; generate!();").unwrap();
         assert_eq!(api_declarations(&source).len(), 3);
-        assert!(api_declarations(&syn::parse_file("pub struct Invoice { pub cents: u64 }").unwrap()).is_empty());
+        assert!(
+            api_declarations(&syn::parse_file("pub struct Invoice { pub cents: u64 }").unwrap())
+                .is_empty()
+        );
     }
 
     #[test]
     fn declared_feature_modules_match_metadata() {
         let declared = BTreeSet::from(["billing".to_owned()]);
-        assert!(root_declarations(&syn::parse_file("pub(crate) mod billing;").unwrap(), &declared).is_empty());
-        assert_eq!(root_declarations(&syn::parse_file("mod other;").unwrap(), &declared).len(), 2);
+        assert!(
+            root_declarations(
+                &syn::parse_file("pub(crate) mod billing;").unwrap(),
+                &declared
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            root_declarations(&syn::parse_file("mod other;").unwrap(), &declared).len(),
+            2
+        );
     }
 }

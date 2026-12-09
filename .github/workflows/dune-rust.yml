@@ -15,12 +15,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - name: Regenerate expanded consumer lock evidence
-        run: |
-          cargo +stable generate-lockfile --manifest-path fixtures/billing/Cargo.toml
-          echo DUNE_CONSUMER_LOCK_BEGIN
-          cat fixtures/billing/Cargo.lock
-          echo DUNE_CONSUMER_LOCK_END
       - name: Format
         run: cargo +stable fmt --all -- --check
       - name: Minimal feature build
