@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "manifest",
+      "summary": "Explicit workspace roles and feature identities",
+      "proof": "Strict Serde package metadata schema and role validation",
+      "limits": "Does not establish module ownership",
+      "remediation": "Declare canonical roles and feature identities"
+    },
+    {
+      "id": "resource-owner",
+      "summary": "One logical durable resource owner",
+      "proof": "Unique catalog entries across workspace members",
+      "limits": "Not write-site or physical resource authorization",
+      "remediation": "Declare a resource only under its owning feature"
+    },
+    {
+      "id": "layer-direction",
+      "summary": "Permitted production workspace dependency edges",
+      "proof": "Resolved Cargo dependency graph including normal and build edges",
+      "limits": "Does not prove public API contents or macro expansions",
+      "remediation": "Use public API crates and a composition root"
+    },
+    {
+      "id": "development-only",
+      "summary": "No Dune or tooling in production dependency paths",
+      "proof": "Transitive traversal from non-tooling workspace members",
+      "limits": "Cargo dependency graph is not a binary symbol proof",
+      "remediation": "Move tooling to dev dependencies or separately installed commands"
+    },
+    {
+      "id": "dependency-boundary",
+      "summary": "No unmanaged local crate on production paths",
+      "proof": "Reject source-less dependencies outside workspace membership",
+      "limits": "Registry and Git dependencies are external trust boundaries",
+      "remediation": "Add the local crate to the governed workspace"
+    },
+    {
+      "id": "no-suppression",
+      "summary": "No allow, expect or ignore attributes",
+      "proof": "AST attributes and nested cfg_attr in scanned Rust files",
+      "limits": "Compiler-expanded macro bodies and doctest snippets are not inspected",
+      "remediation": "Fix the diagnostic or test"
+    },
+    {
+      "id": "source-safety",
+      "summary": "Scanned source must be readable, parseable and contained",
+      "proof": "Reject symlinks, out-of-root targets, custom path attributes and visible include! calls",
+      "limits": "Conventional source directories and declared target roots; arbitrary macro-generated code is not proven",
+      "remediation": "Use native module discovery and explicit targets"
+    },
+    {
+      "id": "managed-file",
+      "summary": "Managed agent context integrity",
+      "proof": "Exact managed content comparison and conflict detection",
+      "limits": "Not a concurrent or multi-file atomic transaction; state is trusted local metadata",
+      "remediation": "Restore managed content or reconcile local changes before sync"
+    }
+  ]
+}

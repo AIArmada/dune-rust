@@ -4,7 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use syn::{Attribute, Meta, Token, punctuated::Punctuated, visit::Visit};
+use syn::{Attribute, Macro, Meta, Token, punctuated::Punctuated, visit::Visit};
 
 #[derive(Default)]
 struct Suppressions {
@@ -15,7 +15,10 @@ impl Suppressions {
     fn inspect(&mut self, meta: &Meta) {
         let path = meta.path();
         if path.is_ident("allow") || path.is_ident("expect") || path.is_ident("ignore") {
-            self.findings.insert(path.segments[0].ident.to_string());
+            self.findings.insert(format!("no-suppression: {}", path.segments[0].ident));
+        }
+        if path.is_ident("path") {
+            self.findings.insert("source-safety: custom module path".into());
         }
         if path.is_ident("cfg_attr")
             && let Meta::List(list) = meta
@@ -27,7 +30,7 @@ impl Suppressions {
                     }
                 }
                 Err(_) => {
-                    self.findings.insert("unresolved cfg_attr".to_owned());
+                    self.findings.insert("source-safety: unresolved cfg_attr".into());
                 }
             }
         }
@@ -38,6 +41,13 @@ impl<'ast> Visit<'ast> for Suppressions {
     fn visit_attribute(&mut self, attribute: &'ast Attribute) {
         self.inspect(&attribute.meta);
         syn::visit::visit_attribute(self, attribute);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast Macro) {
+        if mac.path.segments.last().is_some_and(|segment| segment.ident == "include") {
+            self.findings.insert("source-safety: unexpanded include!".into());
+        }
+        syn::visit::visit_macro(self, mac);
     }
 }
 
@@ -82,7 +92,9 @@ fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mu
         {
             Ok(attributes) => {
                 for attribute in attributes {
-                    findings.push(format!("no-suppression: {label}: {attribute}"));
+                    if let Some((rule, message)) = attribute.split_once(": ") {
+                        findings.push(format!("{rule}: {label}: {message}"));
+                    }
                 }
             }
             Err(error) => findings.push(format!("source-safety: {label}: {error}")),
@@ -101,6 +113,17 @@ pub fn check(metadata: &Metadata) -> Vec<String> {
             ));
             continue;
         };
+        let relative = match root.strip_prefix(&metadata.workspace_root) {
+            Ok(relative) => relative,
+            Err(_) => {
+                findings.push(format!("source-safety: {}: package escapes workspace", root.display()));
+                continue;
+            }
+        };
+        if let Err(error) = crate::paths::within(&metadata.workspace_root, relative) {
+            findings.push(format!("source-safety: {error}"));
+            continue;
+        }
         for directory in ["src", "tests", "examples", "benches"] {
             let path = root.join(directory);
             match fs::symlink_metadata(&path) {
@@ -110,11 +133,15 @@ pub fn check(metadata: &Metadata) -> Vec<String> {
             }
         }
         for target in &package.targets {
-            if !target.src_path.starts_with(root) {
-                findings.push(format!(
-                    "source-safety: {}: target escapes package",
-                    target.src_path.display()
-                ));
+            let relative = match target.src_path.strip_prefix(root) {
+                Ok(relative) => relative,
+                Err(_) => {
+                    findings.push(format!("source-safety: {}: target escapes package", target.src_path.display()));
+                    continue;
+                }
+            };
+            if let Err(error) = crate::paths::within(root, relative) {
+                findings.push(format!("source-safety: {error}"));
                 continue;
             }
             scan(
@@ -139,7 +166,7 @@ mod tests {
                 .unwrap();
         assert_eq!(
             result,
-            BTreeSet::from(["allow".to_owned(), "ignore".to_owned()])
+            BTreeSet::from(["no-suppression: allow".to_owned(), "no-suppression: ignore".to_owned()])
         );
     }
 
@@ -150,6 +177,12 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn rejects_custom_paths_and_includes_without_rejecting_embedded_docs() {
+        let findings = inspect_text(r#"#[cfg_attr(unix, path = "outside.rs")] mod other; include!("generated.rs"); const DOCS: &str = include_str!("README.md");"#).unwrap();
+        assert_eq!(findings, BTreeSet::from(["source-safety: custom module path".to_owned(), "source-safety: unexpanded include!".to_owned()]));
     }
 
     #[test]

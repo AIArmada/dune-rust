@@ -18,6 +18,7 @@ pub struct Metadata {
 pub struct Package {
     id: String,
     pub name: String,
+    source: Option<String>,
     pub manifest_path: PathBuf,
     pub targets: Vec<Target>,
     metadata: Value,
@@ -69,6 +70,7 @@ impl Metadata {
                 "--format-version",
                 "1",
                 "--all-features",
+                "--locked",
                 "--manifest-path",
             ])
             .arg(manifest)
@@ -345,6 +347,11 @@ impl Catalog {
                 {
                     findings.push(format!("development-only: {} reaches {id}", package.name));
                 }
+                if !metadata.workspace_members.contains(id)
+                    && packages.get(id).is_some_and(|target| target.source.is_none())
+                {
+                    findings.push(format!("dependency-boundary: {} reaches unmanaged local crate {id}", package.name));
+                }
                 if let Some(node) = nodes.get(id) {
                     pending.extend(
                         node.deps
@@ -450,6 +457,21 @@ mod tests {
             catalog.edges(&metadata),
             ["layer-direction: orders -> billing"]
         );
+    }
+
+    #[test]
+    fn rejects_excluded_local_crate_on_production_path() {
+        let mut metadata = metadata();
+        metadata.packages.push(serde_json::from_value(json!({
+            "id":"outside","name":"outside","manifest_path":"/outside/Cargo.toml","targets":[],"metadata":null
+        })).unwrap());
+        let resolve = metadata.resolve.as_mut().unwrap();
+        resolve.nodes.push(Node { id: "outside".into(), deps: vec![] });
+        resolve.nodes[0].deps.push(Edge { pkg: "outside".into(), dep_kinds: vec![Kind { kind: None }] });
+        let (catalog, _) = Catalog::build(&metadata);
+        assert!(catalog.edges(&metadata).iter().any(|finding| finding.starts_with("dependency-boundary: orders")));
+        metadata.packages.last_mut().unwrap().source = Some("registry+https://example.invalid/index".into());
+        assert!(catalog.edges(&metadata).is_empty());
     }
 
     #[test]

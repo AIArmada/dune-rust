@@ -37,8 +37,9 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 
 - [ ] Check module privacy and re-exports, dependency alias and feature-gate bypasses, custom source paths, include!/macro-generated code policy and public API type leaks.
 - [ ] Explicit dependency classification for third-party SDKs, build scripts and proc macros; distinguish direct proof from trust boundaries.
-- [ ] Machine-readable rule registry, JSON diagnostics and coverage evidence. No false claims of whole-program semantic proof.
-- [ ] Add tests for adversarial cfg, nested workspace/excluded crates, symlink components and external path dependencies.
+- [x] Author machine-readable rule registry and JSON check diagnostics with explicit proof limits; exact-head verification pending. Fixture evidence mapping remains open.
+- [x] Author custom-path/include and excluded-local-dependency checks plus targeted fixtures; exact-head verification pending.
+- [ ] Expand adversarial cfg, nested workspace, macro/re-export, symlink component and external dependency tests.
 
 ## Wave 3 — durable ownership, transactions and schema
 

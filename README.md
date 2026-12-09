@@ -15,6 +15,8 @@ From a consumer workspace root:
     cargo dune install
     cargo dune doctor
     cargo dune rules
+    cargo dune coverage
+    cargo dune check --json
     cargo dune inventory
     cargo dune inventory table:invoices
     cargo dune check
@@ -90,7 +92,7 @@ Install and sync publish AGENTS.md (preserving unrelated content) and the native
 
 ## Proof boundaries
 
-This foundation does not yet prove durable write call sites, SQL semantics, transaction ownership, external crate purity, macro expansions, generated code, arbitrary module paths, public API leakage, test completeness, or physical resource identity. Cargo test success alone does not prove that every test executed. Dev edges are intentionally excluded from production graph rules. Source checks inspect conventional directories and target roots, not compiler-expanded source. Do not claim stronger guarantees until the relevant rule has positive, negative and bypass fixtures.
+This foundation does not yet prove durable write call sites, SQL semantics, transaction ownership, external crate purity, macro expansions, generated code, arbitrary module paths, public API leakage, test completeness, or physical resource identity. Cargo test success alone does not prove that every test executed. Dev edges are intentionally excluded from production graph rules. Unmanaged local crates on production paths, custom module path attributes and visible include! calls fail closed; registry and Git dependencies and opaque macro expansion remain external trust boundaries. Cargo metadata requires a committed current lockfile. Source checks inspect conventional directories and target roots, not compiler-expanded source. Do not claim stronger guarantees until the relevant rule has positive, negative and bypass fixtures.
 
 The self-contained implementation plan in PLAN.md is the acceptance ledger for subsequent work.
 

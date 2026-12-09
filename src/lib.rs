@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod adoption;
+mod paths;
 mod policy;
 mod provider;
 mod source;
@@ -14,7 +15,24 @@ use std::{
     process::Command,
 };
 
-const RULES: &str = "manifest: explicit workspace roles and feature identities\nresource-owner: unique declared durable resource owner\nlayer-direction: permitted workspace dependency edges\ndevelopment-only: no governance tooling on production dependency paths\nno-suppression: no allow, expect or ignore attributes in scanned source\nsource-safety: readable, parseable, non-symlinked source";
+const RULES: &str = include_str!("../resources/rules.json");
+
+fn rules() -> Result<serde_json::Value, String> {
+    serde_json::from_str(RULES).map_err(|error| error.to_string())
+}
+
+fn diagnostics_json(findings: &[String]) -> Result<String, String> {
+    let diagnostics: Vec<_> = findings
+        .iter()
+        .map(|finding| {
+            let (rule, message) = finding.split_once(": ").unwrap_or(("unknown", finding));
+            serde_json::json!({"rule": rule, "message": message})
+        })
+        .collect();
+    serde_json::to_string_pretty(&serde_json::json!({"schema": 1, "diagnostics": diagnostics}))
+        .map_err(|error| error.to_string())
+}
+
 
 /// Run the development CLI using arguments after the executable name.
 pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
@@ -26,8 +44,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let mut manifest = PathBuf::from("Cargo.toml");
     let mut resource = None;
     let mut dry_run = false;
+    let mut json = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--json" if command == "check" => json = true,
             "--dry-run" if matches!(command.as_str(), "install" | "sync") => dry_run = true,
             "--manifest-path" => {
                 manifest = PathBuf::from(args.next().ok_or("missing manifest path")?);
@@ -41,12 +61,19 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|ci|install|sync|doctor|scaffold> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|coverage|ci|install|sync|doctor|scaffold> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
         "rules" => {
-            println!("{}", RULES.trim());
+            let catalog = rules()?;
+            for rule in catalog["rules"].as_array().ok_or("invalid rule registry")? {
+                println!("{}: {}", rule["id"].as_str().ok_or("missing rule id")?, rule["summary"].as_str().ok_or("missing summary")?);
+            }
+            return Ok(());
+        }
+        "coverage" => {
+            println!("{}", serde_json::to_string_pretty(&rules()?).map_err(|error| error.to_string())?);
             return Ok(());
         }
         "install" | "sync" | "doctor" => {
@@ -62,7 +89,13 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         "check" | "inventory" | "ci" => {}
         _ => return Err(format!("unknown command: {command}")),
     }
-    let (metadata, catalog) = inspect(&manifest, command != "inventory")?;
+    let (metadata, catalog, findings) = inspect(&manifest, command != "inventory")?;
+    if json {
+        println!("{}", diagnostics_json(&findings)?);
+    }
+    if !findings.is_empty() {
+        return Err(if json { "Dune architecture checks failed.".to_owned() } else { findings.join("\n") });
+    }
     if command == "inventory" {
         let rows = catalog.inventory(resource.as_deref());
         if resource.is_some() && rows.is_empty() {
@@ -72,7 +105,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             "{}",
             serde_json::to_string_pretty(&rows).map_err(|error| error.to_string())?
         );
-    } else {
+    } else if !json {
         println!("Dune architecture checks passed.");
     }
     if command == "ci" {
@@ -83,10 +116,11 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
 
 /// Check a Laravel Rust project without booting its application.
 pub fn check(manifest: &Path) -> Result<(), String> {
-    inspect(manifest, true).map(|_| ())
+    let (_, _, findings) = inspect(manifest, true)?;
+    if findings.is_empty() { Ok(()) } else { Err(findings.join("\n")) }
 }
 
-fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog), String> {
+fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec<String>), String> {
     let manifest = fs::canonicalize(manifest).map_err(|error| format!("manifest: {error}"))?;
     let metadata = Metadata::load(&manifest)?;
     let (catalog, mut findings) = Catalog::build(&metadata);
@@ -96,10 +130,7 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog), St
     }
     findings.sort();
     findings.dedup();
-    if !findings.is_empty() {
-        return Err(findings.join("\n"));
-    }
-    Ok((metadata, catalog))
+    Ok((metadata, catalog, findings))
 }
 
 fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
@@ -121,6 +152,7 @@ fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
         root,
         &[
             "clippy",
+            "--locked",
             "--workspace",
             "--all-targets",
             "--all-features",
@@ -131,7 +163,7 @@ fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
     )?;
     cargo(
         root,
-        &["test", "--workspace", "--all-features", "--all-targets"],
+        &["test", "--locked", "--workspace", "--all-features", "--all-targets"],
     )?;
     if metadata.members().any(|package| {
         package.targets.iter().any(|target| {
@@ -141,7 +173,23 @@ fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
                 .any(|kind| matches!(kind.as_str(), "lib" | "rlib" | "proc-macro"))
         })
     }) {
-        cargo(root, &["test", "--workspace", "--all-features", "--doc"])?;
+        cargo(root, &["test", "--locked", "--workspace", "--all-features", "--doc"])?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_has_unique_ids_and_explicit_proof_boundaries() {
+        let registry = rules().unwrap();
+        let rules = registry["rules"].as_array().unwrap();
+        let ids: std::collections::BTreeSet<_> = rules.iter().map(|rule| rule["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), rules.len());
+        assert!(rules.iter().all(|rule| rule["proof"].as_str().is_some_and(|value| !value.is_empty()) && rule["limits"].as_str().is_some_and(|value| !value.is_empty())));
+        let output: serde_json::Value = serde_json::from_str(&diagnostics_json(&["manifest: invalid".into()]).unwrap()).unwrap();
+        assert_eq!(output["diagnostics"][0]["rule"], "manifest");
+    }
 }

@@ -48,22 +48,7 @@ fn templates() -> BTreeMap<String, String> {
 }
 
 fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    let mut path = root.to_owned();
-    for component in Path::new(relative).components() {
-        let std::path::Component::Normal(name) = component else {
-            return Err(format!("managed-file: invalid path {relative}"));
-        };
-        path.push(name);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(format!("managed-file: symlink {}", path.display()));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("managed-file: {}: {error}", path.display())),
-        }
-    }
-    Ok(path)
+    crate::paths::within(root, Path::new(relative)).map_err(|error| format!("managed-file: {error}"))
 }
 
 fn read(root: &Path, name: &str) -> Result<Option<String>, String> {
