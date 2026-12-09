@@ -33,7 +33,6 @@ fn diagnostics_json(findings: &[String]) -> Result<String, String> {
         .map_err(|error| error.to_string())
 }
 
-
 /// Run the development CLI using arguments after the executable name.
 pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let mut args = arguments.peekable();
@@ -68,12 +67,19 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         "rules" => {
             let catalog = rules()?;
             for rule in catalog["rules"].as_array().ok_or("invalid rule registry")? {
-                println!("{}: {}", rule["id"].as_str().ok_or("missing rule id")?, rule["summary"].as_str().ok_or("missing summary")?);
+                println!(
+                    "{}: {}",
+                    rule["id"].as_str().ok_or("missing rule id")?,
+                    rule["summary"].as_str().ok_or("missing summary")?
+                );
             }
             return Ok(());
         }
         "coverage" => {
-            println!("{}", serde_json::to_string_pretty(&rules()?).map_err(|error| error.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rules()?).map_err(|error| error.to_string())?
+            );
             return Ok(());
         }
         "install" | "sync" | "doctor" => {
@@ -94,7 +100,11 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         println!("{}", diagnostics_json(&findings)?);
     }
     if !findings.is_empty() {
-        return Err(if json { "Dune architecture checks failed.".to_owned() } else { findings.join("\n") });
+        return Err(if json {
+            "Dune architecture checks failed.".to_owned()
+        } else {
+            findings.join("\n")
+        });
     }
     if command == "inventory" {
         let rows = catalog.inventory(resource.as_deref());
@@ -117,7 +127,11 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
 /// Check a Laravel Rust project without booting its application.
 pub fn check(manifest: &Path) -> Result<(), String> {
     let (_, _, findings) = inspect(manifest, true)?;
-    if findings.is_empty() { Ok(()) } else { Err(findings.join("\n")) }
+    if findings.is_empty() {
+        Ok(())
+    } else {
+        Err(findings.join("\n"))
+    }
 }
 
 fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec<String>), String> {
@@ -163,7 +177,13 @@ fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
     )?;
     cargo(
         root,
-        &["test", "--locked", "--workspace", "--all-features", "--all-targets"],
+        &[
+            "test",
+            "--locked",
+            "--workspace",
+            "--all-features",
+            "--all-targets",
+        ],
     )?;
     if metadata.members().any(|package| {
         package.targets.iter().any(|target| {
@@ -173,7 +193,10 @@ fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
                 .any(|kind| matches!(kind.as_str(), "lib" | "rlib" | "proc-macro"))
         })
     }) {
-        cargo(root, &["test", "--locked", "--workspace", "--all-features", "--doc"])?;
+        cargo(
+            root,
+            &["test", "--locked", "--workspace", "--all-features", "--doc"],
+        )?;
     }
     Ok(())
 }
@@ -186,10 +209,22 @@ mod tests {
     fn registry_has_unique_ids_and_explicit_proof_boundaries() {
         let registry = rules().unwrap();
         let rules = registry["rules"].as_array().unwrap();
-        let ids: std::collections::BTreeSet<_> = rules.iter().map(|rule| rule["id"].as_str().unwrap()).collect();
+        let ids: std::collections::BTreeSet<_> = rules
+            .iter()
+            .map(|rule| rule["id"].as_str().unwrap())
+            .collect();
         assert_eq!(ids.len(), rules.len());
-        assert!(rules.iter().all(|rule| rule["proof"].as_str().is_some_and(|value| !value.is_empty()) && rule["limits"].as_str().is_some_and(|value| !value.is_empty())));
-        let output: serde_json::Value = serde_json::from_str(&diagnostics_json(&["manifest: invalid".into()]).unwrap()).unwrap();
+        assert!(rules.iter().all(|rule| {
+            rule["proof"]
+                .as_str()
+                .is_some_and(|value| !value.is_empty())
+                && rule["limits"]
+                    .as_str()
+                    .is_some_and(|value| !value.is_empty())
+        }));
+        let output: serde_json::Value =
+            serde_json::from_str(&diagnostics_json(&["manifest: invalid".into()]).unwrap())
+                .unwrap();
         assert_eq!(output["diagnostics"][0]["rule"], "manifest");
     }
 }

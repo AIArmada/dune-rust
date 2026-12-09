@@ -48,7 +48,8 @@ fn templates() -> BTreeMap<String, String> {
 }
 
 fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    crate::paths::within(root, Path::new(relative)).map_err(|error| format!("managed-file: {error}"))
+    crate::paths::within(root, Path::new(relative))
+        .map_err(|error| format!("managed-file: {error}"))
 }
 
 fn read(root: &Path, name: &str) -> Result<Option<String>, String> {
