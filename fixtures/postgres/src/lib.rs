@@ -31,3 +31,7 @@ pub async fn revise(id: i64, cents: i64) -> Result<(), IssueError> {
 pub async fn remove(id: i64) -> Result<(), IssueError> {
     features::billing::api::remove(id).await
 }
+
+pub async fn reserve(id: i64) -> Result<bool, IssueError> {
+    features::billing::api::reserve(id).await
+}

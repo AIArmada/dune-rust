@@ -18,3 +18,7 @@ pub async fn revise(id: i64, cents: i64) -> Result<(), IssueError> {
 pub async fn remove(id: i64) -> Result<(), IssueError> {
     super::actions::remove(id).await.map_err(|_| IssueError)
 }
+
+pub async fn reserve(id: i64) -> Result<bool, IssueError> {
+    super::actions::reserve(id).await.map_err(|_| IssueError)
+}

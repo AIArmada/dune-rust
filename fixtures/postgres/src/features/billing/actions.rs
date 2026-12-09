@@ -1,6 +1,7 @@
 use laravel::{
     db,
     model::{create, update},
+    redis,
 };
 
 use super::models::Invoice;
@@ -33,4 +34,15 @@ pub(super) async fn remove(id: i64) -> laravel::Result<()> {
     let invoice = Invoice::find_or_fail(id).await?;
     invoice.delete().await?;
     Ok(())
+}
+
+pub(super) async fn reserve(id: i64) -> laravel::Result<bool> {
+    let reserved: i64 = redis::default_connection()?
+        .eval(
+            "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end redis.call('SET', KEYS[1], ARGV[1]) return 1",
+        )
+        .key(format!("billing:{id}"))
+        .arg("reserved")
+        .await?;
+    Ok(reserved == 1)
 }

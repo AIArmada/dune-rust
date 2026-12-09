@@ -15,10 +15,12 @@ schema = 1
 role = "application"
 
 [package.metadata.dune.features.billing]
-owns = ["table:invoices"]
+owns = ["table:invoices", "redis-prefix:billing"]
 
 [package.metadata.dune.features.billing.writers]
 "table:invoices" = ["src/features/billing/actions.rs#issue", "src/features/billing/actions.rs#reject", "src/features/billing/actions.rs#revise", "src/features/billing/actions.rs#remove"]
+
+"redis-prefix:billing" = ["src/features/billing/actions.rs#reserve"]
 
 [package.metadata.dune.features.accounts]
 owns = ["table:accounts"]

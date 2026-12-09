@@ -7,6 +7,7 @@ fn database_app() -> Application {
             "DATABASE_URL",
             "postgres://postgres:password@127.0.0.1:5432/dune_fixture",
         )
+        .with_env("REDIS_URL", "redis://127.0.0.1:6379")
         .refresh_database()
         .create()
 }
@@ -18,6 +19,13 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
         .await;
     assert!(app::reject(900).await.is_err());
     app.assert_database_count("invoices", 1).await;
+    let key = format!("billing:{id}");
+    laravel::redis::del(&key).await.unwrap();
+    assert!(app::reserve(id).await.unwrap());
+    assert!(!app::reserve(id).await.unwrap());
+    let value: Option<String> = laravel::redis::get(&key).await.unwrap();
+    assert_eq!(value.as_deref(), Some("reserved"));
+    laravel::redis::del(&key).await.unwrap();
     app::revise(id, 750).await.unwrap();
     app.assert_database_has("invoices", json!({ "id": id, "cents": 750 }))
         .await;
