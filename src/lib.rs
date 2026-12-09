@@ -13,6 +13,7 @@ mod policy;
 #[cfg(feature = "postgres")]
 mod postgres;
 mod provider;
+mod redis_inputs;
 mod redis_lua;
 mod source;
 mod sql;

@@ -286,6 +286,7 @@ struct Checker<'a> {
     writer: Option<String>,
     models: &'a crate::orm::Models,
     instances: crate::orm::InstanceBindings,
+    redis_inputs: crate::redis_inputs::Inputs,
     allowed: &'a dyn Fn(&str, Option<&str>) -> bool,
     transaction_allowed: &'a dyn Fn(Option<&str>) -> bool,
     findings: Findings,
@@ -420,6 +421,10 @@ impl Checker<'_> {
         }
     }
 
+    fn redis_key(&self, expression: &Expr) -> Option<String> {
+        Self::redis_resource(expression).or_else(|| self.redis_inputs.resource(expression))
+    }
+
     fn redis_eval(&mut self, methods: &[&ExprMethodCall]) -> Result<(), String> {
         let (eval, rest) = methods.split_last().ok_or("missing native eval")?;
         if eval.args.len() != 1 {
@@ -428,8 +433,8 @@ impl Checker<'_> {
         let script = eval
             .args
             .first()
-            .and_then(literal)
-            .ok_or("unresolved Lua script; use a literal script")?;
+            .and_then(|expression| self.redis_inputs.script(expression))
+            .ok_or("unresolved Lua script; use a literal script or same-file literal constant")?;
         let access = crate::redis_lua::inspect(&script)?;
         let mut keys = Vec::new();
         let mut arguments = 0usize;
@@ -439,7 +444,7 @@ impl Checker<'_> {
             }
             match method.method.to_string().as_str() {
                 "key" => keys.push(
-                    Self::redis_resource(method.args.first().ok_or("missing key")?).ok_or(
+                    self.redis_key(method.args.first().ok_or("missing key")?).ok_or(
                         "unresolved Redis script key; use a literal key or fixed literal namespace",
                     )?,
                 ),
@@ -514,7 +519,7 @@ impl Checker<'_> {
                 );
             }
             for value in values {
-                if let Some(key) = Self::redis_resource(value) {
+                if let Some(key) = self.redis_key(value) {
                     self.authorize(&key);
                 } else {
                     self.findings
@@ -523,7 +528,7 @@ impl Checker<'_> {
             }
             return;
         }
-        let Some(key) = arguments.first().and_then(Self::redis_resource) else {
+        let Some(key) = arguments.first().and_then(|expression| self.redis_key(expression)) else {
             self.findings.add(
                 "redis-owner",
                 "Redis writes require a literal key or fixed literal namespace",
@@ -787,12 +792,14 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         let previous = self.writer.take();
+        let redis_inputs = std::mem::take(&mut self.redis_inputs);
         let instances = std::mem::replace(
             &mut self.instances,
             crate::orm::InstanceBindings::build(item, self.models),
         );
         syn::visit::visit_item_fn(self, item);
         self.instances = instances;
+        self.redis_inputs = redis_inputs;
         self.writer = previous;
     }
 
@@ -948,16 +955,23 @@ fn inspect(
         writer: None,
         models,
         instances: crate::orm::InstanceBindings::default(),
+        redis_inputs: crate::redis_inputs::Inputs::default(),
         allowed,
         transaction_allowed: transaction,
         findings: Findings::default(),
     };
+    let constants = crate::redis_inputs::Constants::build(file);
     for item in &file.items {
         if let Item::Fn(function) = item {
             checker.writer = Some(format!("{relative}#{}", function.sig.ident));
             checker.instances = crate::orm::InstanceBindings::build(function, models);
-            checker.visit_block(&function.block);
+            checker.redis_inputs = crate::redis_inputs::Inputs::build(function, &constants, Checker::redis_resource);
+            for statement in &function.block.stmts {
+                checker.visit_stmt(statement);
+                checker.redis_inputs.activate(statement);
+            }
             checker.instances = crate::orm::InstanceBindings::default();
+            checker.redis_inputs = crate::redis_inputs::Inputs::default();
             checker.writer = None;
         } else {
             checker.visit_item(item);
@@ -1022,6 +1036,7 @@ mod tests {
         };
         assert!(check(r#"async fn issue() { redis::default_connection()?.incr("counter", 1).await?; redis::default_connection()?.publish("events", message).await?; }"#).is_empty());
         assert!(check(r#"async fn issue() { redis::default_connection()?.set(format!("rooms:{id}"), 1).await?; }"#).is_empty());
+        assert!(check(r#"const SCRIPT: &str = "return redis.call('DEL', KEYS[1])"; async fn issue() { let key = format!("rooms:{id}"); redis::default_connection()?.eval(SCRIPT).key(key).await?; }"#).is_empty());
         assert!(
             check(r#"async fn issue() { redis::del(["counter", "events"]).await?; }"#).is_empty()
         );
@@ -1035,6 +1050,10 @@ mod tests {
             r#"async fn issue() { redis::default_connection()?.set("foreign", 1).await?; }"#,
             r#"async fn issue() { redis::del(["counter", "foreign"]).await?; }"#,
             r#"async fn issue() { redis::del(keys).await?; }"#,
+            r#"const SCRIPT: &str = "return redis.call('DEL', KEYS[1])"; async fn issue(SCRIPT: &str) { redis::default_connection()?.eval(SCRIPT).key("counter").await?; }"#,
+            r#"async fn issue() { let key = "counter"; let key = "foreign"; redis::del(key).await?; }"#,
+            r#"async fn issue() { redis::del(key).await?; let key = "counter"; }"#,
+            r#"async fn issue() { let mut key = "counter"; key = "foreign"; redis::del(key).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.set(key, 1).await?; }"#,
             r#"async fn issue() { redis::connection("other")?.set("counter", 1).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.eval(script).key("counter").await?; }"#,
