@@ -97,10 +97,28 @@ struct Receipt {
     executions: Vec<Execution>,
 }
 
+fn rustdoc_timing(line: &str) -> bool {
+    let Some((run, compile)) = line
+        .strip_prefix("all doctests ran in ")
+        .and_then(|value| value.split_once("; merged doctests compilation took "))
+    else {
+        return false;
+    };
+    [run, compile].iter().all(|value| {
+        value
+            .strip_suffix('s')
+            .and_then(|value| value.parse::<f64>().ok())
+            .is_some_and(|value| value.is_finite() && value >= 0.0)
+    })
+}
+
 fn list_output(output: &str) -> Result<Vec<String>, String> {
     let mut tests = BTreeSet::new();
     let mut summary = None;
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        if rustdoc_timing(line) {
+            continue;
+        }
         if let Some(name) = line.strip_suffix(": test") {
             if name.is_empty()
                 || name.starts_with('-')
@@ -346,6 +364,9 @@ fn verify_stdout(stdout: &str, expected: &[String], full_count: usize) -> Result
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
+        if rustdoc_timing(line) {
+            continue;
+        }
         if let Some(summary) = line.strip_prefix("test result: ok. ") {
             summaries += 1;
             let fields: Vec<_> = summary.split(';').map(str::trim).collect();
@@ -582,6 +603,8 @@ mod tests {
         assert!(list_output("a: test\na: test\n").is_err());
         assert!(list_output("arbitrary harness output").is_err());
         assert!(list_output("a: benchmark").is_err());
+        assert!(rustdoc_timing("all doctests ran in 0.27s; merged doctests compilation took 0.27s"));
+        assert!(!rustdoc_timing("all doctests ran in invalid; merged doctests compilation took 0.27s"));
         assert!(list_output("a: test\n2 tests, 0 benchmarks").is_err());
     }
 }

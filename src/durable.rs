@@ -116,7 +116,31 @@ fn write_method(domain: Domain, name: &str) -> bool {
                 | "append"
                 | "prepend"
         ),
-        Domain::Redis => matches!(name, "set" | "set_ex" | "set_nx" | "del" | "expire" | "persist" | "incr" | "decr" | "hset" | "hdel" | "sadd" | "srem" | "zadd" | "zrem" | "lpush" | "rpush" | "lpop" | "rpop" | "publish" | "xadd" | "xdel" | "xtrim"),
+        Domain::Redis => matches!(
+            name,
+            "set"
+                | "set_ex"
+                | "set_nx"
+                | "del"
+                | "expire"
+                | "persist"
+                | "incr"
+                | "decr"
+                | "hset"
+                | "hdel"
+                | "sadd"
+                | "srem"
+                | "zadd"
+                | "zrem"
+                | "lpush"
+                | "rpush"
+                | "lpop"
+                | "rpop"
+                | "publish"
+                | "xadd"
+                | "xdel"
+                | "xtrim"
+        ),
     }
 }
 
@@ -153,7 +177,23 @@ fn read_method(domain: Domain, name: &str) -> bool {
                 | "read_stream"
                 | "temporary_url"
         ),
-        Domain::Redis => matches!(name, "get" | "exists" | "ttl" | "pttl" | "hget" | "hgetall" | "smembers" | "scard" | "zcard" | "zscore" | "lrange" | "llen" | "xlen" | "xrange"),
+        Domain::Redis => matches!(
+            name,
+            "get"
+                | "exists"
+                | "ttl"
+                | "pttl"
+                | "hget"
+                | "hgetall"
+                | "smembers"
+                | "scard"
+                | "zcard"
+                | "zscore"
+                | "lrange"
+                | "llen"
+                | "xlen"
+                | "xrange"
+        ),
     }
 }
 
@@ -333,15 +373,24 @@ impl Checker<'_> {
         }
     }
 
-    fn redis(&mut self, name: &str, args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>, methods: &[&ExprMethodCall]) {
-        let (operation, arguments) = if name == "default_connection" && args.is_empty() && methods.len() == 1 {
-            (methods[0].method.to_string(), &methods[0].args)
-        } else if methods.is_empty() && name != "default_connection" && name != "connection" {
-            (name.to_owned(), args)
-        } else {
-            self.findings.add("redis-owner", "unresolved Redis connection or command chain");
-            return;
-        };
+    fn redis(
+        &mut self,
+        name: &str,
+        args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
+        methods: &[&ExprMethodCall],
+    ) {
+        let (operation, arguments) =
+            if name == "default_connection" && args.is_empty() && methods.len() == 1 {
+                (methods[0].method.to_string(), &methods[0].args)
+            } else if methods.is_empty() && name != "default_connection" && name != "connection" {
+                (name.to_owned(), args)
+            } else {
+                self.findings.add(
+                    "redis-owner",
+                    "unresolved Redis connection or command chain",
+                );
+                return;
+            };
         if read_method(Domain::Redis, &operation) {
             return;
         }
@@ -350,10 +399,17 @@ impl Checker<'_> {
             return;
         }
         let Some(key) = arguments.first().and_then(literal) else {
-            self.findings.add("redis-owner", "Redis writes require an exact literal resource key");
+            self.findings.add(
+                "redis-owner",
+                "Redis writes require an exact literal resource key",
+            );
             return;
         };
-        let kind = if matches!(operation.as_str(), "publish" | "xadd" | "xdel" | "xtrim") { "stream" } else { "store" };
+        let kind = if matches!(operation.as_str(), "publish" | "xadd" | "xdel" | "xtrim") {
+            "stream"
+        } else {
+            "store"
+        };
         self.authorize(&format!("{kind}:{key}"));
     }
 
@@ -626,7 +682,9 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
         if domain_path(&path.path).is_some_and(|(domain, name)| {
-            if domain == Domain::Redis { return true; }
+            if domain == Domain::Redis {
+                return true;
+            }
             matches!(
                 (domain, name.as_str()),
                 (
@@ -709,7 +767,18 @@ mod tests {
 
     #[test]
     fn native_redis_literal_keys_and_streams_require_owning_writers() {
-        let check = |code| inspect(&syn::parse_file(code).unwrap(), "src/actions.rs", &|resource, writer| matches!(resource, "store:counter" | "stream:events") && writer == Some("src/actions.rs#issue"), &|_| false, &crate::orm::Models::default());
+        let check = |code| {
+            inspect(
+                &syn::parse_file(code).unwrap(),
+                "src/actions.rs",
+                &|resource, writer| {
+                    matches!(resource, "store:counter" | "stream:events")
+                        && writer == Some("src/actions.rs#issue")
+                },
+                &|_| false,
+                &crate::orm::Models::default(),
+            )
+        };
         assert!(check(r#"async fn issue() { redis::default_connection()?.incr("counter", 1).await?; redis::default_connection()?.publish("events", message).await?; }"#).is_empty());
         for code in [
             r#"async fn handle() { redis::default_connection()?.set("counter", 1).await?; }"#,
