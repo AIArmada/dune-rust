@@ -201,7 +201,8 @@
       "fixtures": [
         "migrations::tests::native_migrations_require_owned_literal_tables",
         "migrations::tests::rejects_raw_migration_sql_handles_and_opaque_macros",
-        "migrations::tests::discovers_custom_native_migration_paths_and_rejects_opaque_registration"
+        "migrations::tests::discovers_custom_native_migration_paths_and_rejects_opaque_registration",
+        "migrations::tests::native_blueprint_relationships_require_explicit_owned_targets"
       ]
     },
     {

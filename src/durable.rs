@@ -493,6 +493,31 @@ impl Checker<'_> {
             self.findings.add("redis-owner", format!("unsupported Redis operation {operation}; raw commands, scripts, pipelines and dynamic connections need separate ownership proof"));
             return;
         }
+        if operation == "del" {
+            let Some(argument) = arguments.first() else {
+                self.findings.add("redis-owner", "missing Redis deletion keys");
+                return;
+            };
+            let values: Vec<&Expr> = match unwrap(argument) {
+                Expr::Array(array) => array.elems.iter().collect(),
+                Expr::Reference(reference) => match unwrap(&reference.expr) {
+                    Expr::Array(array) => array.elems.iter().collect(),
+                    value => vec![value],
+                },
+                value => vec![value],
+            };
+            if values.is_empty() || arguments.len() != 1 {
+                self.findings.add("redis-owner", "Redis deletion requires an explicit nonempty key inventory");
+            }
+            for value in values {
+                if let Some(key) = Self::redis_resource(value) {
+                    self.authorize(&key);
+                } else {
+                    self.findings.add("redis-owner", "unresolved Redis deletion key");
+                }
+            }
+            return;
+        }
         let Some(key) = arguments.first().and_then(Self::redis_resource) else {
             self.findings.add(
                 "redis-owner",
@@ -992,6 +1017,7 @@ mod tests {
         };
         assert!(check(r#"async fn issue() { redis::default_connection()?.incr("counter", 1).await?; redis::default_connection()?.publish("events", message).await?; }"#).is_empty());
         assert!(check(r#"async fn issue() { redis::default_connection()?.set(format!("rooms:{id}"), 1).await?; }"#).is_empty());
+        assert!(check(r#"async fn issue() { redis::del(["counter", "events"]).await?; }"#).is_empty());
         assert!(check(r#"async fn issue() { redis::default_connection()?.eval("redis.call('SET', KEYS[1], ARGV[1]) return redis.call('DEL', KEYS[2])").key(format!("rooms:{id}")).key("counter").arg(1).await?; }"#).is_empty());
         for code in [
             r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', KEYS[1])").key("foreign").await?; }"#,
@@ -1000,6 +1026,8 @@ mod tests {
             r#"async fn issue() { redis::default_connection()?.set(format!("{prefix}:rooms:{id}"), 1).await?; }"#,
             r#"async fn handle() { redis::default_connection()?.set("counter", 1).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.set("foreign", 1).await?; }"#,
+            r#"async fn issue() { redis::del(["counter", "foreign"]).await?; }"#,
+            r#"async fn issue() { redis::del(keys).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.set(key, 1).await?; }"#,
             r#"async fn issue() { redis::connection("other")?.set("counter", 1).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.eval(script).key("counter").await?; }"#,

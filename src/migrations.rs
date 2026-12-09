@@ -170,6 +170,98 @@ fn durable_import(tree: &UseTree, prefix: &mut Vec<String>) -> bool {
     }
 }
 
+struct Blueprint<'a> {
+    binding: String,
+    owns: &'a dyn Fn(&str) -> bool,
+    findings: BTreeSet<String>,
+}
+
+impl Blueprint<'_> {
+    fn chain(&mut self, call: &ExprMethodCall) -> bool {
+        let mut chain = vec![call];
+        let mut root = &*call.receiver;
+        while let Expr::MethodCall(method) = root {
+            chain.push(method);
+            root = &method.receiver;
+        }
+        if !receiver(root, &self.binding) {
+            return false;
+        }
+        chain.reverse();
+        let first = chain[0].method.to_string();
+        let root_allowed = matches!(first.as_str(),
+            "id" | "increments" | "big_increments" | "medium_increments" | "small_increments" | "tiny_increments"
+            | "integer" | "big_integer" | "medium_integer" | "small_integer" | "tiny_integer"
+            | "float" | "double" | "decimal" | "boolean" | "char" | "string" | "tiny_text" | "text" | "medium_text" | "long_text"
+            | "enumeration" | "set" | "json" | "jsonb" | "date" | "date_time" | "time" | "time_tz" | "timestamp" | "timestamps"
+            | "soft_deletes" | "year" | "binary" | "uuid" | "ulid" | "foreign_id" | "foreign_uuid" | "foreign_ulid"
+            | "ip_address" | "mac_address" | "geometry" | "geography" | "vector" | "morphs" | "nullable_morphs"
+            | "uuid_morphs" | "nullable_uuid_morphs" | "ulid_morphs" | "nullable_ulid_morphs" | "remember_token"
+            | "primary" | "unique" | "index" | "full_text" | "spatial_index" | "vector_index" | "foreign"
+            | "check" | "engine" | "charset" | "collation" | "comment" | "drop_column" | "rename_column"
+            | "drop_timestamps" | "drop_soft_deletes" | "drop_remember_token" | "drop_morphs" | "drop_primary"
+            | "drop_unique" | "drop_index" | "drop_full_text" | "drop_spatial_index" | "drop_vector_index"
+            | "drop_foreign" | "drop_constrained_foreign_id" | "drop_check" | "rename_index");
+        if !root_allowed {
+            self.findings.insert(format!("unsupported native blueprint operation {first}"));
+        }
+        for method in chain.iter().skip(1) {
+            let name = method.method.to_string();
+            match name.as_str() {
+                "references" => {
+                    match method.args.first().and_then(literal) {
+                        Some(table) if (self.owns)(&format!("table:{}", table.value())) => {}
+                        _ => { self.findings.insert("foreign key reference requires an explicit owned target table".into()); }
+                    }
+                }
+                "constrained" => {
+                    self.findings.insert("inferred foreign key targets are unsupported; use explicit references".into());
+                }
+                "cascade_on_delete" | "cascade_on_update" | "null_on_delete" | "null_on_update" | "default_on_delete" | "default_on_update" => {
+                    self.findings.insert("implicit cross-row mutation through foreign key actions is unsupported".into());
+                }
+                "nullable" | "default" | "use_current" | "use_current_on_update" | "stored_as" | "virtual_as"
+                | "unsigned" | "auto_increment" | "length" | "fixed" | "precision" | "comment" | "charset" | "collation"
+                | "after" | "first" | "primary" | "unique" | "index" | "full_text" | "spatial_index"
+                | "name" | "language" | "algorithm" | "column" | "restrict_on_delete" | "restrict_on_update"
+                | "no_action_on_delete" | "no_action_on_update" | "deferrable" | "initially_deferred"
+                | "change" | "online" | "instant" | "lock" => {}
+                _ => { self.findings.insert(format!("unsupported native blueprint modifier {name}")); }
+            }
+        }
+        if first == "foreign" && !chain.iter().any(|method| method.method == "references") {
+            self.findings.insert("composite foreign key requires explicit owned references".into());
+        }
+        for method in chain {
+            for arg in &method.args {
+                self.visit_expr(arg);
+            }
+        }
+        true
+    }
+}
+
+impl<'ast> Visit<'ast> for Blueprint<'_> {
+    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
+        if !self.chain(call) {
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        if path.path.is_ident(&self.binding) {
+            self.findings.insert("blueprint receiver must not escape a direct operation".into());
+        }
+    }
+
+    fn visit_pat_ident(&mut self, pattern: &'ast syn::PatIdent) {
+        if pattern.ident == self.binding {
+            self.findings.insert("blueprint receiver shadowing is unsupported".into());
+        }
+        syn::visit::visit_pat_ident(self, pattern);
+    }
+}
+
 struct Schema<'a> {
     receiver: String,
     owns: &'a dyn Fn(&str) -> bool,
@@ -213,11 +305,22 @@ impl Schema<'_> {
             if let Some(target) = call.args.iter().nth(1) {
                 self.authorize(target);
             }
-        } else if matches!(name.as_str(), "create" | "alter")
-            && !matches!(call.args.iter().nth(1), Some(Expr::Closure(_)))
-        {
-            self.findings
-                .insert("schema blueprint must be a directly visible closure".into());
+        } else if matches!(name.as_str(), "create" | "alter") {
+            let Some(Expr::Closure(closure)) = call.args.iter().nth(1) else {
+                self.findings.insert("schema blueprint must be a directly visible closure".into());
+                return;
+            };
+            let Some(Pat::Ident(binding)) = closure.inputs.first() else {
+                self.findings.insert("schema blueprint requires one direct receiver binding".into());
+                return;
+            };
+            if closure.inputs.len() != 1 || binding.ident == self.receiver {
+                self.findings.insert("schema blueprint requires one distinct receiver".into());
+                return;
+            }
+            let mut blueprint = Blueprint { binding: binding.ident.to_string(), owns: self.owns, findings: BTreeSet::new() };
+            blueprint.visit_expr(&closure.body);
+            self.findings.extend(blueprint.findings);
         }
     }
 }
@@ -464,6 +567,21 @@ mod tests {
                     .1
                     .is_empty()
             );
+        }
+    }
+
+    #[test]
+    fn native_blueprint_relationships_require_explicit_owned_targets() {
+        assert!(evaluate(r#"tx.schema().create("invoices", |table| { table.foreign_id("parent_id").references("invoices").restrict_on_delete(); table.string("name").nullable(); }).await"#).is_empty());
+        for code in [
+            r#"tx.schema().create("invoices", |table| { table.foreign_id("user_id").references("users"); }).await"#,
+            r#"tx.schema().create("invoices", |table| { table.foreign_id("parent_id").constrained(); }).await"#,
+            r#"tx.schema().create("invoices", |table| { table.foreign_id("parent_id").references("invoices").cascade_on_delete(); }).await"#,
+            r#"tx.schema().create("invoices", |table| { helper(table); }).await"#,
+            r#"tx.schema().create("invoices", |table| { table.unresolved("users"); }).await"#,
+            r#"tx.schema().create("invoices", |table| { let table = other; table.id(); }).await"#,
+        ] {
+            assert!(!evaluate(code).is_empty(), "{code}");
         }
     }
 

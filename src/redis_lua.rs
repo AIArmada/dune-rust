@@ -309,15 +309,19 @@ impl Parser {
             } else if self.eat("if") {
                 self.expression(0, depth + 1)?;
                 self.require("then")?;
+                let outer = self.locals.clone();
                 self.block(depth + 1)?;
+                self.locals = outer.clone();
                 while self.eat("elseif") {
                     self.expression(0, depth + 1)?;
                     self.require("then")?;
                     self.block(depth + 1)?;
+                    self.locals = outer.clone();
                 }
                 if self.eat("else") {
                     self.block(depth + 1)?;
                 }
+                self.locals = outer;
                 self.require("end")?;
             } else if self.eat("return") {
                 self.expression(0, depth + 1)?;
@@ -384,6 +388,7 @@ mod tests {
             "return redis.call('DEL', KEYS[0])",
             "return redis.call('DEL', KEYS[1], ARGV[1])",
             "return loadstring(ARGV[1])()",
+            "if true then local value = 1 end return value",
             "return redis.call('GET', KEYS[1]) end",
         ] {
             assert!(inspect(source).is_err(), "{source}");
