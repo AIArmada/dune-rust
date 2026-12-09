@@ -10,6 +10,10 @@ source = Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory(prefix="dune-postgres-negative-") as directory:
     root = Path(directory) / "app"
     shutil.copytree(source, root, ignore=shutil.ignore_patterns("target", ".git"))
+    manifest = root / "Cargo.toml"
+    # Preserve the original development-only path dependency when relocating the fixture.
+    manifest.write_text(manifest.read_text().replace('path = "../.."', f"path = {json.dumps(str(source.parent.parent))}"))
+    subprocess.run([str(binary), "check"], cwd=root, check=True)
     actions = root / "src/features/billing/actions.rs"
     original = actions.read_text()
     for replacement, rule in (
@@ -21,7 +25,8 @@ with tempfile.TemporaryDirectory(prefix="dune-postgres-negative-") as directory:
         else:
             actions.write_text(original.replace("let invoice = create!", f"let _other = {replacement};\n        let invoice = create!"))
         result = subprocess.run([str(binary), "check", "--json"], cwd=root, capture_output=True, text=True)
-        assert result.returncode != 0
+        assert result.returncode != 0, result.stdout
+        assert result.stdout.strip(), result.stderr
         findings = json.loads(result.stdout)["diagnostics"]
         assert any(f["rule"] == rule for f in findings), findings
     actions.write_text(original)
@@ -36,5 +41,6 @@ with tempfile.TemporaryDirectory(prefix="dune-postgres-negative-") as directory:
     migration = next(custom.glob("*create_accounts.rs"))
     migration.write_text(migration.read_text().replace('"accounts"', '"foreign_table"'))
     result = subprocess.run([str(binary), "check", "--json"], cwd=root, capture_output=True, text=True)
-    assert result.returncode != 0
+    assert result.returncode != 0, result.stdout
+    assert result.stdout.strip(), result.stderr
     assert any(f["rule"] == "migration-owner" for f in json.loads(result.stdout)["diagnostics"])
