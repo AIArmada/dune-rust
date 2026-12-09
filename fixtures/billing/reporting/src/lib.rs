@@ -21,3 +21,9 @@ pub async fn reports() -> String {
 pub fn service_provider() -> impl ServiceProvider {
     ReportingProvider
 }
+
+include!(concat!(env!("OUT_DIR"), "/generated.rs"));
+
+pub fn generated_value() -> u32 {
+    generated_source::value()
+}

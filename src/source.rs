@@ -1,10 +1,10 @@
 use crate::policy::{Catalog, Metadata, Package};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
-use syn::{Attribute, Macro, Meta, Token, punctuated::Punctuated, visit::Visit};
+use syn::{Attribute, Expr, Item, Lit, LitStr, Macro, Meta, Token, punctuated::Punctuated, visit::Visit};
 
 #[derive(Default)]
 struct Suppressions {
@@ -60,17 +60,129 @@ impl<'ast> Visit<'ast> for Suppressions {
     }
 }
 
-fn inspect_file(file: &syn::File) -> BTreeSet<String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Reference {
+    Source(String),
+    Generated(String),
+}
+
+fn include_reference(mac: &Macro) -> Option<Reference> {
+    if let Ok(path) = mac.parse_body::<LitStr>() {
+        return Some(Reference::Source(path.value()));
+    }
+    let Expr::Macro(expression) = mac.parse_body::<Expr>().ok()? else { return None };
+    if !expression.mac.path.is_ident("concat") { return None; }
+    let parts = expression.mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated).ok()?;
+    if parts.len() != 2 { return None; }
+    let Expr::Macro(environment) = parts.first()? else { return None };
+    if !environment.mac.path.is_ident("env") || environment.mac.parse_body::<LitStr>().ok()?.value() != "OUT_DIR" { return None; }
+    let Expr::Lit(value) = parts.last()? else { return None };
+    let Lit::Str(value) = &value.lit else { return None };
+    Some(Reference::Generated(value.value().strip_prefix('/')?.to_owned()))
+}
+
+fn inspect_file(file: &syn::File) -> (BTreeSet<String>, Vec<Reference>) {
     let mut visitor = Suppressions::default();
-    visitor.visit_file(file);
-    visitor.findings
+    let mut references = Vec::new();
+    for attribute in &file.attrs {
+        visitor.visit_attribute(attribute);
+    }
+    for item in &file.items {
+        match item {
+            Item::Mod(module) if module.content.is_none() => {
+                let mut module = module.clone();
+                let paths: Vec<_> = module.attrs.iter().filter(|attribute| attribute.path().is_ident("path")).collect();
+                if paths.len() == 1
+                    && let Meta::NameValue(value) = &paths[0].meta
+                    && let Expr::Lit(value) = &value.value
+                    && let Lit::Str(value) = &value.lit
+                {
+                    references.push(Reference::Source(value.value()));
+                    module.attrs.retain(|attribute| !attribute.path().is_ident("path"));
+                }
+                visitor.visit_item_mod(&module);
+            }
+            Item::Macro(item) if item.mac.path.is_ident("include") => {
+                if let Some(reference) = include_reference(&item.mac) {
+                    references.push(reference);
+                    for attribute in &item.attrs { visitor.visit_attribute(attribute); }
+                } else {
+                    visitor.visit_item_macro(item);
+                }
+            }
+            _ => visitor.visit_item(item),
+        }
+    }
+    (visitor.findings, references)
 }
 
 #[cfg(test)]
 fn inspect_text(source: &str) -> Result<BTreeSet<String>, String> {
-    syn::parse_file(source)
-        .map(|file| inspect_file(&file))
-        .map_err(|error| error.to_string())
+    syn::parse_file(source).map(|file| inspect_file(&file).0).map_err(|error| error.to_string())
+}
+
+fn generated_directories(metadata: &Metadata, catalog: &Catalog) -> Result<BTreeMap<String, PathBuf>, String> {
+    let packages: BTreeSet<_> = metadata.members().filter(|package| !catalog.generated_sources(package).is_empty()).map(|package| package.id.as_str()).collect();
+    if packages.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let output = crate::evidence::capture(std::process::Command::new("cargo")
+        .args(["check", "--locked", "--workspace", "--all-features", "--all-targets", "--message-format=json"])
+        .current_dir(&metadata.workspace_root))?;
+    let mut directories = BTreeMap::new();
+    for line in output.lines() {
+        let value: serde_json::Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
+        if value["reason"] != "build-script-executed" { continue; }
+        let package = value["package_id"].as_str().ok_or("missing generated package identity")?;
+        if !packages.contains(package) { continue; }
+        let out = PathBuf::from(value["out_dir"].as_str().ok_or("missing Cargo out_dir")?);
+        let relative = out.strip_prefix(&metadata.target_directory).map_err(|_| "Cargo out_dir escapes target directory")?;
+        let out = crate::paths::within(&metadata.target_directory, relative)?;
+        if directories.insert(package.to_owned(), out.clone()).is_some_and(|previous| previous != out) {
+            return Err(format!("ambiguous generated output directory for {package}"));
+        }
+    }
+    for package in packages {
+        if !directories.contains_key(package) {
+            return Err(format!("Cargo did not report build output for {package}"));
+        }
+    }
+    Ok(directories)
+}
+
+fn resolve_reference(package_root: &Path, current: &Path, reference: &Reference, generated: Option<&Path>, declared: &[String]) -> Result<PathBuf, String> {
+    let path = match reference {
+        Reference::Generated(name) => {
+            if !declared.contains(name) {
+                return Err(format!("undeclared generated Rust output {name}"));
+            }
+            crate::paths::within(generated.ok_or("missing Cargo build output")?, Path::new(name))?
+        }
+        Reference::Source(name) => {
+            let name = Path::new(name);
+            let generated_file = generated.is_some_and(|directory| current.starts_with(directory));
+            let candidate = if name.is_absolute() && generated_file {
+                name.to_owned()
+            } else if !name.is_absolute() {
+                current.parent().ok_or("missing source parent")?.join(name)
+            } else {
+                return Err("absolute source path is only supported in inventoried generated code".into());
+            };
+            let relative = candidate.strip_prefix(package_root).map_err(|_| "source reference escapes package")?;
+            crate::paths::within(package_root, relative)?
+        }
+    };
+    if path.extension().is_none_or(|extension| extension != "rs") || !fs::metadata(&path).map_err(|error| error.to_string())?.is_file() {
+        return Err(format!("source reference is not a regular .rs file: {}", path.display()));
+    }
+    Ok(path)
+}
+
+struct SourceContext<'a> {
+    runtime: Option<(&'a Package, &'a Catalog, &'a Path)>,
+    package_root: &'a Path,
+    generated: Option<&'a Path>,
+    declared: &'a [String],
 }
 
 fn scan(
@@ -78,8 +190,8 @@ fn scan(
     root: &Path,
     visited: &mut BTreeSet<PathBuf>,
     findings: &mut Vec<String>,
-    runtime: Option<(&Package, &Catalog, &Path)>,
     runtime_files: &mut Vec<(String, syn::File)>,
+    context: &SourceContext<'_>,
 ) {
     let label = path.strip_prefix(root).unwrap_or(path).display();
     let metadata = match fs::symlink_metadata(path) {
@@ -103,8 +215,8 @@ fn scan(
                             root,
                             visited,
                             findings,
-                            runtime,
                             runtime_files,
+                            context,
                         ),
                         Err(error) => findings.push(format!("source-safety: {label}: {error}")),
                     }
@@ -120,8 +232,8 @@ fn scan(
             .and_then(|source| syn::parse_file(&source).map_err(|error| error.to_string()))
         {
             Ok(file) => {
-                let mut attributes = inspect_file(&file);
-                if let Some((package, catalog, package_root)) = runtime {
+                let (mut attributes, references) = inspect_file(&file);
+                if let Some((package, catalog, package_root)) = context.runtime {
                     let relative = path
                         .strip_prefix(package_root)
                         .unwrap_or(path)
@@ -130,6 +242,12 @@ fn scan(
                     runtime_files.push((relative, file.clone()));
                     if catalog.is_api(package) {
                         attributes.extend(crate::api::signatures(&file));
+                    }
+                }
+                for reference in references {
+                    match resolve_reference(context.package_root, path, &reference, context.generated, context.declared) {
+                        Ok(source) => scan(&source, root, visited, findings, runtime_files, context),
+                        Err(error) => findings.push(format!("source-safety: {label}: {error}")),
                     }
                 }
                 for attribute in attributes {
@@ -145,8 +263,12 @@ fn scan(
 
 pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
     let mut findings = Vec::new();
-    let mut visited = BTreeSet::new();
+    let generated = match generated_directories(metadata, catalog) {
+        Ok(directories) => directories,
+        Err(error) => return vec![format!("source-safety: generated Cargo output: {error}")],
+    };
     for package in metadata.members() {
+        let mut visited = BTreeSet::new();
         let Some(root) = package.manifest_path.parent() else {
             findings.push(format!(
                 "source-safety: {}: missing package root",
@@ -169,6 +291,8 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             continue;
         }
         let mut runtime_files = Vec::new();
+        let out = generated.get(&package.id).map(PathBuf::as_path);
+        let declared = catalog.generated_sources(package);
         for directory in ["src", "tests", "examples", "benches"] {
             let path = root.join(directory);
             match fs::symlink_metadata(&path) {
@@ -180,8 +304,8 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                         &metadata.workspace_root,
                         &mut visited,
                         &mut findings,
-                        runtime,
                         &mut runtime_files,
+                        &SourceContext { runtime, package_root: root, generated: out, declared },
                     );
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -208,14 +332,22 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                 &metadata.workspace_root,
                 &mut visited,
                 &mut findings,
-                (catalog.runtime_governed(package)
-                    && !target
-                        .kind
-                        .iter()
-                        .any(|kind| matches!(kind.as_str(), "test" | "example" | "bench")))
-                .then_some((package, catalog, root)),
                 &mut runtime_files,
+                &SourceContext {
+                    runtime: (catalog.runtime_governed(package) && !target.kind.iter().any(|kind| matches!(kind.as_str(), "test" | "example" | "bench"))).then_some((package, catalog, root)),
+                    package_root: root,
+                    generated: out,
+                    declared,
+                },
             );
+        }
+        for name in declared {
+            if let Some(directory) = out {
+                match resolve_reference(root, &root.join("src/lib.rs"), &Reference::Generated(name.clone()), Some(directory), declared) {
+                    Ok(path) => scan(&path, &metadata.workspace_root, &mut visited, &mut findings, &mut runtime_files, &SourceContext { runtime: catalog.runtime_governed(package).then_some((package, catalog, root)), package_root: root, generated: out, declared }),
+                    Err(error) => findings.push(format!("source-safety: {}: {error}", package.name)),
+                }
+            }
         }
         if catalog.runtime_governed(package) {
             findings.extend(crate::migrations::check(root, package, catalog));
@@ -268,7 +400,7 @@ mod tests {
 
     #[test]
     fn rejects_custom_paths_and_includes_without_rejecting_embedded_docs() {
-        let findings = inspect_text(r#"#[cfg_attr(unix, path = "outside.rs")] mod other; include!("generated.rs"); const DOCS: &str = include_str!("README.md");"#).unwrap();
+        let findings = inspect_text(r#"#[cfg_attr(unix, path = "outside.rs")] mod other; include!(dynamic_path()); const DOCS: &str = include_str!("README.md");"#).unwrap();
         assert_eq!(
             findings,
             BTreeSet::from([
@@ -276,6 +408,16 @@ mod tests {
                 "source-safety: unexpanded include!".to_owned()
             ])
         );
+    }
+
+    #[test]
+    fn direct_source_references_and_declared_out_dir_are_discovered() {
+        let file = syn::parse_file(r#"#[path = "other.rs"] mod other; include!(concat!(env!("OUT_DIR"), "/generated.rs"));"#).unwrap();
+        let (findings, references) = inspect_file(&file);
+        assert!(findings.is_empty());
+        assert_eq!(references, vec![Reference::Source("other.rs".into()), Reference::Generated("generated.rs".into())]);
+        assert!(resolve_reference(Path::new("/package"), Path::new("/package/src/lib.rs"), &Reference::Source("../../outside.rs".into()), None, &[]).is_err());
+        assert!(resolve_reference(Path::new("/package"), Path::new("/package/src/lib.rs"), &Reference::Generated("undeclared.rs".into()), Some(Path::new("/out")), &[]).is_err());
     }
 
     #[test]

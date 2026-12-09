@@ -40,7 +40,7 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [ ] Extend full type/path resolution, arbitrary macro expansion and indirect re-export/feature-gate proof.
 - [x] Author explicit direct external dependency/build-script classification, native framework alias, proc-macro and role checks; CI pending. Transitive external code remains a documented trust boundary.
 - [x] Author machine-readable rule registry and JSON check diagnostics with explicit proof limits; exact-head verification pending. Fixture evidence mapping remains open.
-- [x] Author custom-path/include and excluded-local-dependency checks plus targeted fixtures; exact-head verification pending.
+- [x] Author direct contained custom paths, declared Cargo generated-source inventory and referenced AST checks, plus excluded-local-dependency checks; real build-script consumer CI pending.
 - [ ] Expand adversarial cfg, nested workspace, macro/re-export, symlink component and external dependency tests.
 
 ## Wave 3 — durable ownership, transactions and schema

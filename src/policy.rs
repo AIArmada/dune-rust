@@ -11,6 +11,8 @@ pub struct Metadata {
     pub packages: Vec<Package>,
     pub workspace_members: BTreeSet<String>,
     pub workspace_root: PathBuf,
+    #[serde(default)]
+    pub target_directory: PathBuf,
     resolve: Option<Resolve>,
 }
 
@@ -132,6 +134,8 @@ struct Manifest {
     dependencies: BTreeMap<String, DependencyClass>,
     #[serde(default)]
     build_script: bool,
+    #[serde(default)]
+    generated_sources: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -276,6 +280,17 @@ impl Catalog {
                 .any(|target| target.kind.iter().any(|kind| kind == "custom-build"));
             if actual_build != manifest.build_script {
                 findings.push(format!("dependency-class: {}: declare build_script = true exactly when Cargo has a build script", package.name));
+            }
+            let generated: BTreeSet<_> = manifest.generated_sources.iter().collect();
+            if generated.len() != manifest.generated_sources.len()
+                || !generated.is_empty() && !manifest.build_script
+                || generated.iter().any(|name| {
+                    let path = Path::new(name);
+                    path.extension().is_none_or(|extension| extension != "rs")
+                        || path.components().any(|component| !matches!(component, std::path::Component::Normal(_)))
+                })
+            {
+                findings.push(format!("source-safety: {}: generated_sources require unique contained .rs paths and a declared build script", package.name));
             }
             if manifest.schema != 1 {
                 findings.push(format!("manifest: {}: unsupported schema", package.name));
@@ -448,6 +463,10 @@ impl Catalog {
                         && owner.writers.iter().any(|allowed| allowed == writer)
                 })
         })
+    }
+
+    pub fn generated_sources(&self, package: &Package) -> &[String] {
+        self.manifests.get(&package.id).map_or(&[], |manifest| manifest.generated_sources.as_slice())
     }
 
     pub fn is_api(&self, package: &Package) -> bool {

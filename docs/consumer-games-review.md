@@ -12,3 +12,5 @@ Observed adoption gaps:
 - The existing native Laravel, game and product agent skills should remain intact when Dune publishes its managed block.
 
 This is a source-level consumer review only. A pinned runtime/checker trial and full adoption remain open; no game tests or production build were executed as part of this review.
+
+Generated-source support is being added using the explicit generated_sources metadata field and actual Cargo build-script-executed output directories. Direct literal module/include paths inside the package are recursively scanned with the same rules. Generated Rust may reference an absolute source path only when contained in that package. Dynamic include expressions, nested/conditional path attributes, and ambiguous build outputs fail closed. The fixture uses a real build script and generated absolute module reference. This does not itself establish full Games adoption.
