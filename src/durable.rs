@@ -500,6 +500,9 @@ impl Checker<'_> {
                     }
                     Err(error) => self.findings.add("model-owner", error),
                 }
+                if let Ok(expression) = mac.parse_body::<Expr>() {
+                    self.visit_expr(&expression);
+                }
             }
             return true;
         }
@@ -546,8 +549,10 @@ impl Checker<'_> {
                     .any(|name| matches!(name.as_str(), "db" | "cache" | "storage" | "redis"))
                     || matches!(
                         rename.ident.to_string().as_str(),
-                        "laravel" | "db" | "cache" | "storage" | "redis"
+                        "laravel" | "db" | "cache" | "storage" | "redis" | "model"
                     )
+                    || prefix.iter().any(|part| part == "model")
+                    || self.models.table(&rename.ident.to_string()).is_some()
                 {
                     self.findings.add(
                         "write-owner",
@@ -567,7 +572,10 @@ impl Checker<'_> {
                 }
             }
             UseTree::Name(name) => {
-                if prefix
+                if (prefix.iter().any(|part| part == "redis")
+                    && (name.ident == "default_connection"
+                        || write_method(Domain::Redis, &name.ident.to_string())))
+                    || prefix
                     .iter()
                     .any(|part| matches!(part.as_str(), "db" | "cache" | "storage" | "redis"))
                     && matches!(
@@ -656,6 +664,11 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             }
             Expr::Macro(expression) => {
                 if self.model_macro(&expression.mac) {
+                    for method in methods {
+                        for arg in &method.args {
+                            self.visit_expr(arg);
+                        }
+                    }
                     return;
                 }
                 if let Some((Domain::Db, name)) = domain_path(&expression.mac.path) {
@@ -678,6 +691,32 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             _ => {}
         }
         syn::visit::visit_expr(self, expr);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if self.model_macro(mac) {
+            return;
+        }
+        if mac.path.is_ident("values")
+            || domain_path(&mac.path).is_some_and(|(domain, name)| {
+                domain == Domain::Db && name == "values"
+            })
+        {
+            match syn::parse_str::<Expr>(&format!("DuneValues {{ {} }}", mac.tokens)) {
+                Ok(expression) => self.visit_expr(&expression),
+                Err(_) => self.findings.add(
+                    "write-owner",
+                    "opaque native values expression",
+                ),
+            }
+            return;
+        }
+        if domain_path(&mac.path).is_some_and(|(domain, name)| {
+            domain == Domain::Db && matches!(name.as_str(), "query" | "raw")
+        }) {
+            self.findings.add("schema-sql", "native SQL requires a visible terminal");
+        }
+        syn::visit::visit_macro(self, mac);
     }
 
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
@@ -821,6 +860,13 @@ mod tests {
                 .is_empty()
         );
         assert!(!check("async fn issue() { update!(invoice { id: 1 }).await; }").is_empty());
+        assert!(
+            check(r#"async fn issue() { create!(Invoice { id: db::table("users").delete().await? }).await; }"#)
+                .iter()
+                .any(|finding| finding.contains("table:users"))
+        );
+        assert!(!check("use crate::models::Invoice as I; fn issue() {}").is_empty());
+        assert!(!check("use laravel::model::create as insert_model; fn issue() {}").is_empty());
     }
 
     #[test]
@@ -850,6 +896,8 @@ mod tests {
     fn rejects_opaque_handles_retargeting_aliases_and_nested_function_bypass() {
         for code in [
             r#"fn issue() { let query = db::table("invoices"); }"#,
+            r#"use laravel::redis::set; fn issue() {}"#,
+            r#"async fn issue() { db::table("invoices").update(db::values! { paid: db::table("users").delete().await? }).await; }"#,
             r#"fn issue() { let write = db::table; }"#,
             r#"fn issue() { db::table("invoices").connection("other").delete(); }"#,
             r#"fn issue() { db::table(name).delete(); }"#,
