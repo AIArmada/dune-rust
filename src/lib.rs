@@ -146,7 +146,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         "check" | "inventory" | "dependencies" | "ci" => {}
         _ => return Err(format!("unknown command: {command}")),
     }
-    let (metadata, catalog, findings) = inspect(&manifest, !matches!(command.as_str(), "inventory" | "dependencies"))?;
+    let (metadata, catalog, findings) = inspect(
+        &manifest,
+        !matches!(command.as_str(), "inventory" | "dependencies"),
+    )?;
     if json {
         println!("{}", diagnostics_json(&findings)?);
     }
@@ -159,7 +162,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     }
     if command == "dependencies" {
         let (rows, _) = catalog.dependency_boundaries(&metadata);
-        println!("{}", serde_json::to_string_pretty(&rows).map_err(|error| error.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).map_err(|error| error.to_string())?
+        );
     } else if command == "inventory" {
         let rows = catalog.inventory(resource.as_deref());
         if resource.is_some() && rows.is_empty() {
