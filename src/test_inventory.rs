@@ -24,10 +24,33 @@ struct Inventory {
     suites: Vec<Suite>,
 }
 
+enum Runner {
+    Libtest(PathBuf),
+    Doctest(String),
+}
+
 struct Executable {
-    path: PathBuf,
+    runner: Runner,
     cwd: PathBuf,
     suite: Suite,
+}
+
+impl Executable {
+    fn invoke(&self, args: &[&str]) -> Result<String, String> {
+        match &self.runner {
+            Runner::Libtest(path) => libtest(path, &self.cwd, args),
+            Runner::Doctest(package) => evidence::capture(Command::new("cargo").current_dir(&self.cwd).env_remove("RUST_TEST_NOCAPTURE").args(["test", "--locked", "--all-features", "--doc", "-p", package, "--"]).args(args)),
+        }
+    }
+
+    fn discover(&mut self) -> Result<(), String> {
+        self.suite.tests = list_output(&self.invoke(&["--list", "--format", "terse", "--color", "never"])?)?;
+        let ignored = list_output(&self.invoke(&["--ignored", "--list", "--format", "terse", "--color", "never"])?)?;
+        if !ignored.is_empty() {
+            return Err(format!("{}: ignored tests: {}", self.suite.key, ignored.join(", ")));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -50,6 +73,7 @@ struct Receipt {
 
 fn list_output(output: &str) -> Result<Vec<String>, String> {
     let mut tests = BTreeSet::new();
+    let mut summary = None;
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
         if let Some(name) = line.strip_suffix(": test") {
             if name.is_empty()
@@ -64,10 +88,16 @@ fn list_output(output: &str) -> Result<Vec<String>, String> {
                 "custom benchmark targets are not supported by strict libtest reconciliation"
                     .into(),
             );
-        } else if !line.ends_with(" tests, 0 benchmarks") && !line.ends_with(" test, 0 benchmarks")
-        {
+        } else if let Some(count) = line.strip_suffix(" tests, 0 benchmarks").or_else(|| line.strip_suffix(" test, 0 benchmarks")) {
+            if summary.replace(count.parse::<usize>().map_err(|_| "invalid test listing count")?).is_some() {
+                return Err("duplicate test listing summary".into());
+            }
+        } else {
             return Err(format!("unexpected libtest listing output: {line}"));
         }
+    }
+    if summary.is_some_and(|count| count != tests.len()) {
+        return Err("test listing summary does not match discovered identities".into());
     }
     Ok(tests.into_iter().collect())
 }
@@ -137,36 +167,37 @@ fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> 
             .collect::<Result<Vec<_>, _>>()?
             .join(",");
         let key = format!("{manifest}:{kind}:{name}");
-        let path = PathBuf::from(path);
-        let tests = list_output(&libtest(
-            &path,
-            &cwd,
-            &["--list", "--format", "terse", "--color", "never"],
-        )?)?;
-        let ignored = list_output(&libtest(
-            &path,
-            &cwd,
-            &[
-                "--ignored",
-                "--list",
-                "--format",
-                "terse",
-                "--color",
-                "never",
-            ],
-        )?)?;
-        if !ignored.is_empty() {
-            return Err(format!("{key}: ignored tests: {}", ignored.join(", ")));
-        }
-        let suite = Suite {
-            key: key.clone(),
-            tests,
+        let mut executable = Executable {
+            runner: Runner::Libtest(PathBuf::from(path)),
+            cwd,
+            suite: Suite { key: key.clone(), tests: Vec::new() },
         };
-        if suites
-            .insert(key, Executable { path, cwd, suite })
-            .is_some()
-        {
+        executable.discover()?;
+        if suites.insert(key, executable).is_some() {
             return Err("duplicate test artifact identity".into());
+        }
+    }
+    for package in metadata.members() {
+        let manifest = package.manifest_path.strip_prefix(&metadata.workspace_root).map_err(|error| error.to_string())?.to_string_lossy().replace('\\', "/");
+        for target in &package.targets {
+            if target.test && !target.kind.iter().any(|kind| kind == "custom-build") {
+                let key = format!("{manifest}:{}:{}", target.kind.join(","), target.name);
+                if !suites.contains_key(&key) {
+                    return Err(format!("missing standard libtest artifact for declared test target {key}; custom harnesses are unsupported"));
+                }
+            }
+            if target.doctest && target.kind.iter().any(|kind| kind == "lib" || kind == "rlib") {
+                let key = format!("{manifest}:doctest:{}", target.name);
+                let mut executable = Executable {
+                    runner: Runner::Doctest(package.id.clone()),
+                    cwd: metadata.workspace_root.clone(),
+                    suite: Suite { key: key.clone(), tests: Vec::new() },
+                };
+                executable.discover()?;
+                if suites.insert(key, executable).is_some() {
+                    return Err("duplicate doctest identity".into());
+                }
+            }
         }
     }
     let suites: Vec<_> = suites.into_values().collect();
@@ -328,7 +359,7 @@ fn execute(
         for batch in chunks(tests) {
             let mut args = vec!["--format", "pretty", "--color", "never", "--exact"];
             args.extend(batch.iter().map(String::as_str));
-            let stdout = libtest(&executable.path, &executable.cwd, &args)?;
+            let stdout = executable.invoke(&args)?;
             verify_stdout(&stdout, batch, executable.suite.tests.len())?;
             executions.push(Execution {
                 suite: executable.suite.key.clone(),
@@ -385,7 +416,7 @@ pub fn run(metadata: &Metadata) -> Result<(), String> {
     let selected = assignments(&suites, 1, 1)?;
     let executions = execute(&executables, &selected)?;
     println!(
-        "Reconciled {} tests across {} libtest batches.",
+        "Reconciled {} tests across {} native test batches.",
         selected.values().map(Vec::len).sum::<usize>(),
         executions.len()
     );
@@ -497,5 +528,6 @@ mod tests {
         assert!(list_output("a: test\na: test\n").is_err());
         assert!(list_output("arbitrary harness output").is_err());
         assert!(list_output("a: benchmark").is_err());
+        assert!(list_output("a: test\n2 tests, 0 benchmarks").is_err());
     }
 }

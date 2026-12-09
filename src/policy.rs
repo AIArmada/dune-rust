@@ -26,6 +26,12 @@ pub struct Package {
 
 #[derive(Debug, Deserialize)]
 pub struct Target {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub test: bool,
+    #[serde(default)]
+    pub doctest: bool,
     pub kind: Vec<String>,
     pub src_path: PathBuf,
 }

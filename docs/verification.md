@@ -8,7 +8,7 @@ For route identity, run cargo dune routes:snapshot target/routes-before.json --m
 
 ## Strict standard libtest verification
 
-Dune uses native Cargo compilation and the standard libtest harness. cargo dune tests builds all workspace test targets and features, lists each compiled test executable, rejects ignored tests and unsupported listing formats, runs exact identities, and reconciles every successful execution and summary count. cargo dune ci adds rustfmt, Clippy and native rustdoc tests; doctest identities are not yet reconciled. No arbitrary thread or shard-worker limit is imposed.
+Dune uses native Cargo compilation and the standard libtest harness. cargo dune tests builds all workspace test targets and features, lists each compiled test executable, rejects ignored tests and unsupported listing formats, runs exact identities, and reconciles every successful execution and summary count. Declared Cargo test targets must produce a standard libtest artifact. Native rustdoc suites are discovered per package and reconciled alongside libtest tests. cargo dune ci adds rustfmt and Clippy. No arbitrary thread or shard-worker limit is imposed.
 
 Distributed evidence commands (run at a clean Git workspace root; put evidence in an ignored target directory):
 
@@ -17,7 +17,7 @@ Distributed evidence commands (run at a clean Git workspace root; put evidence i
     cargo dune tests:shard target/dune/inventory.json 2/2 target/dune/shard-2.json
     cargo dune tests:reconcile target/dune/inventory.json target/dune/shard-1.json target/dune/shard-2.json
 
-Each shard rebuilds and rediscovers the same source, lockfile, toolchain and test identities. Test identities are partitioned deterministically across shards, including individual tests within a binary. Receipts include exact standard libtest stdout and SHA-256 bindings; reconciliation independently parses the receipts, checks assignment, rejects duplicates and omissions and requires zero ignored/failed/measured tests. CI is responsible for trusted checkouts, toolchains, environment and artifact transport. A receipt is not a cryptographic signature or proof against malicious test code. Custom harnesses, benchmark runners, runtime-generated tests and doctest identity reconciliation are outside this proof.
+Each shard rebuilds and rediscovers the same source, lockfile, toolchain and test identities. Test identities are partitioned deterministically across shards, including individual tests within a binary. Receipts include exact standard libtest stdout and SHA-256 bindings; reconciliation independently parses the receipts, checks assignment, rejects duplicates and omissions and requires zero ignored/failed/measured tests. CI is responsible for trusted checkouts, toolchains, environment and artifact transport. A receipt is not a cryptographic signature or proof against malicious test code. Custom harnesses and benchmark runners are unsupported; arbitrary test code that impersonates the native output format remains a trust boundary.
 
 ## Performance baseline
 

@@ -277,19 +277,6 @@ fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
         ],
     )?;
     test_inventory::run(metadata)?;
-    if metadata.members().any(|package| {
-        package.targets.iter().any(|target| {
-            target
-                .kind
-                .iter()
-                .any(|kind| matches!(kind.as_str(), "lib" | "rlib" | "proc-macro"))
-        })
-    }) {
-        cargo(
-            root,
-            &["test", "--locked", "--workspace", "--all-features", "--doc"],
-        )?;
-    }
     Ok(())
 }
 

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![doc = include_str!("../README.md")]
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Invoice {
