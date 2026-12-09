@@ -1,0 +1,22 @@
+use laravel::testing::prelude::*;
+
+fn database_app() -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env(
+            "DATABASE_URL",
+            "postgres://postgres:password@127.0.0.1:5432/dune_fixture",
+        )
+        .refresh_database()
+        .create()
+}
+
+#[laravel::test(app = database_app)]
+async fn owned_native_model_write_and_transaction_rollback(app: Application) {
+    let id = app::issue(500).await.unwrap();
+    app.assert_database_has("invoices", json!({ "id": id, "cents": 500 }))
+        .await;
+    assert!(app::reject(900).await.is_err());
+    app.assert_database_count("invoices", 1).await;
+    app.assert_database_empty("accounts").await;
+}

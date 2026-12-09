@@ -1,0 +1,27 @@
+[package]
+name = "dune-postgres-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "app"
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false, features = ["database-postgres"] }
+
+[package.metadata.dune]
+schema = 1
+role = "application"
+
+[package.metadata.dune.features.billing]
+owns = ["table:invoices"]
+
+[package.metadata.dune.features.billing.writers]
+"table:invoices" = ["src/features/billing/actions.rs#issue", "src/features/billing/actions.rs#reject"]
+
+[package.metadata.dune.features.accounts]
+owns = ["table:accounts"]
+
+[package.metadata.dune.dependencies]
+laravel-rust = "framework"

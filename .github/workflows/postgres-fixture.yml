@@ -1,0 +1,45 @@
+name: Native PostgreSQL ownership
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: dune_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Generate initial fixture lock evidence
+        run: |
+          cargo +stable generate-lockfile --manifest-path fixtures/postgres/Cargo.toml
+          echo DUNE_POSTGRES_LOCK_BEGIN
+          cat fixtures/postgres/Cargo.lock
+          echo DUNE_POSTGRES_LOCK_END
+      - name: Native integration
+        run: |
+          cargo +stable fmt --manifest-path fixtures/postgres/Cargo.toml --all -- --check
+          cargo +stable build --locked --bin cargo-dune
+          target/debug/cargo-dune check --manifest-path fixtures/postgres/Cargo.toml
+          python3 fixtures/postgres/negative.py target/debug/cargo-dune
+          cargo +stable clippy --locked --manifest-path fixtures/postgres/Cargo.toml --all-targets --all-features -- -D warnings
+          cargo +stable test --locked --manifest-path fixtures/postgres/Cargo.toml --all-features

@@ -1,0 +1,5 @@
+# Native PostgreSQL integration fixture
+
+The independent fixtures/postgres consumer uses the official Laravel Rust 0.3.0 native model macro, transaction and migration APIs with only its PostgreSQL database feature enabled. The governance CLI itself does not require a database adapter or connection. The isolated CI PostgreSQL service is disposable; never point the fixture at shared or production data. The test exercises a native ORM insert, transaction rollback of a second insert, and a separate owned accounts table. Negative source copies change the writer target to the other feature's table or use a named connection escape, and must be rejected by the canonical checker. These tests do not establish physical schema/search-path identity or full relationship/instance mutation proof.
+
+The first CI run produces the native Cargo-generated lockfile evidence. Commit that exact lockfile and remove the temporary lock-generation step before acceptance. Version-matched reference: https://github.com/laravel/rust-framework/tree/v0.3.0/docs (testing, migrations, schema, models, queries and database).
