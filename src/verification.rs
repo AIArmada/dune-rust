@@ -298,17 +298,24 @@ fn normalize_commands(output: &str) -> Result<String, String> {
     if output.contains('\u{1b}') || !output.lines().any(|line| line.trim() == "Commands:") {
         return Err("native console list must contain an uncolored Commands section".into());
     }
-    Ok(output.lines().map(str::trim_end).collect::<Vec<_>>().join("\n") + "\n")
+    Ok(output
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n")
 }
 
 pub fn command_snapshot(root: &Path, manifest: &Path, output: &str) -> Result<(), String> {
-    let help = evidence::capture(Command::new("cargo")
-        .args(["run", "--locked", "--manifest-path"])
-        .arg(manifest)
-        .args(["--", "list"])
-        .env("NO_COLOR", "1")
-        .env("COLUMNS", "160")
-        .current_dir(manifest.parent().ok_or("missing manifest parent")?))?;
+    let help = evidence::capture(
+        Command::new("cargo")
+            .args(["run", "--locked", "--manifest-path"])
+            .arg(manifest)
+            .args(["--", "list"])
+            .env("NO_COLOR", "1")
+            .env("COLUMNS", "160")
+            .current_dir(manifest.parent().ok_or("missing manifest parent")?),
+    )?;
     evidence::write(root, output, normalize_commands(&help)?.as_bytes())
 }
 
@@ -345,7 +352,10 @@ mod tests {
     fn native_command_snapshot_retains_command_help() {
         let first = "Usage: app\n\nCommands:\n  migrate   Run migrations\n";
         assert_eq!(normalize_commands(first).unwrap(), first);
-        assert_ne!(normalize_commands(first).unwrap(), normalize_commands(&first.replace("migrate", "deploy")).unwrap());
+        assert_ne!(
+            normalize_commands(first).unwrap(),
+            normalize_commands(&first.replace("migrate", "deploy")).unwrap()
+        );
         assert!(normalize_commands("unexpected output").is_err());
     }
 

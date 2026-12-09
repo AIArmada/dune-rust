@@ -603,8 +603,12 @@ mod tests {
         assert!(list_output("a: test\na: test\n").is_err());
         assert!(list_output("arbitrary harness output").is_err());
         assert!(list_output("a: benchmark").is_err());
-        assert!(rustdoc_timing("all doctests ran in 0.27s; merged doctests compilation took 0.27s"));
-        assert!(!rustdoc_timing("all doctests ran in invalid; merged doctests compilation took 0.27s"));
+        assert!(rustdoc_timing(
+            "all doctests ran in 0.27s; merged doctests compilation took 0.27s"
+        ));
+        assert!(!rustdoc_timing(
+            "all doctests ran in invalid; merged doctests compilation took 0.27s"
+        ));
         assert!(list_output("a: test\n2 tests, 0 benchmarks").is_err());
     }
 }

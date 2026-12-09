@@ -128,8 +128,9 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             );
             return Ok(());
         }
-        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare" | "commands:snapshot" | "commands:compare" | "tests"
-        | "tests:discover" | "tests:shard" | "tests:reconcile" => {
+        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare"
+        | "commands:snapshot" | "commands:compare" | "tests" | "tests:discover" | "tests:shard"
+        | "tests:reconcile" => {
             let manifest =
                 fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
             let metadata = Metadata::load(&manifest)?;
@@ -139,8 +140,12 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 ("verify:run", [name]) => verification::journey(root, name, dry_run),
                 ("routes:snapshot", [output]) => verification::snapshot(root, &manifest, output),
                 ("routes:compare", [before, after]) => verification::compare(root, before, after),
-                ("commands:snapshot", [output]) => verification::command_snapshot(root, &manifest, output),
-                ("commands:compare", [before, after]) => verification::command_compare(root, before, after),
+                ("commands:snapshot", [output]) => {
+                    verification::command_snapshot(root, &manifest, output)
+                }
+                ("commands:compare", [before, after]) => {
+                    verification::command_compare(root, before, after)
+                }
                 ("tests", []) => test_inventory::run(&metadata),
                 ("tests:discover", [output]) => test_inventory::discover(&metadata, output),
                 ("tests:shard", [inventory, selector, output]) => {
