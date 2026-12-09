@@ -52,12 +52,20 @@ fn list_output(output: &str) -> Result<Vec<String>, String> {
     let mut tests = BTreeSet::new();
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
         if let Some(name) = line.strip_suffix(": test") {
-            if name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control) || !tests.insert(name.to_owned()) {
+            if name.is_empty()
+                || name.starts_with('-')
+                || name.chars().any(char::is_control)
+                || !tests.insert(name.to_owned())
+            {
                 return Err(format!("invalid or duplicate test identity {name}"));
             }
         } else if line.ends_with(": benchmark") {
-            return Err("custom benchmark targets are not supported by strict libtest reconciliation".into());
-        } else if !line.ends_with(" tests, 0 benchmarks") && !line.ends_with(" test, 0 benchmarks") {
+            return Err(
+                "custom benchmark targets are not supported by strict libtest reconciliation"
+                    .into(),
+            );
+        } else if !line.ends_with(" tests, 0 benchmarks") && !line.ends_with(" test, 0 benchmarks")
+        {
             return Err(format!("unexpected libtest listing output: {line}"));
         }
     }
@@ -65,39 +73,107 @@ fn list_output(output: &str) -> Result<Vec<String>, String> {
 }
 
 fn libtest(executable: &Path, cwd: &Path, args: &[&str]) -> Result<String, String> {
-    evidence::capture(Command::new(executable).current_dir(cwd).env_remove("RUST_TEST_NOCAPTURE").args(args))
+    evidence::capture(
+        Command::new(executable)
+            .current_dir(cwd)
+            .env_remove("RUST_TEST_NOCAPTURE")
+            .args(args),
+    )
 }
 
 fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> {
-    let output = evidence::capture(Command::new("cargo").args(["test", "--locked", "--workspace", "--all-features", "--all-targets", "--no-run", "--message-format=json"]).current_dir(&metadata.workspace_root))?;
-    let packages: BTreeMap<_, _> = metadata.members().map(|package| (package.id.as_str(), package)).collect();
+    let output = evidence::capture(
+        Command::new("cargo")
+            .args([
+                "test",
+                "--locked",
+                "--workspace",
+                "--all-features",
+                "--all-targets",
+                "--no-run",
+                "--message-format=json",
+            ])
+            .current_dir(&metadata.workspace_root),
+    )?;
+    let packages: BTreeMap<_, _> = metadata
+        .members()
+        .map(|package| (package.id.as_str(), package))
+        .collect();
     let mut suites = BTreeMap::new();
     for line in output.lines() {
-        let item: Value = serde_json::from_str(line).map_err(|error| format!("Cargo artifact stream: {error}"))?;
+        let item: Value = serde_json::from_str(line)
+            .map_err(|error| format!("Cargo artifact stream: {error}"))?;
         if item["reason"] != "compiler-artifact" || item["profile"]["test"] != true {
             continue;
         }
-        let Some(path) = item["executable"].as_str() else { continue };
-        let package_id = item["package_id"].as_str().ok_or("missing artifact package identity")?;
-        let package = packages.get(package_id).ok_or("test artifact is not a governed workspace member")?;
-        let cwd = package.manifest_path.parent().ok_or("missing package root")?.to_owned();
-        let manifest = package.manifest_path.strip_prefix(&metadata.workspace_root).map_err(|error| error.to_string())?.to_string_lossy().replace('\\', "/");
-        let name = item["target"]["name"].as_str().ok_or("missing target name")?;
-        let kind = item["target"]["kind"].as_array().ok_or("missing target kind")?.iter().map(|value| value.as_str().ok_or("invalid target kind")).collect::<Result<Vec<_>, _>>()?.join(",");
+        let Some(path) = item["executable"].as_str() else {
+            continue;
+        };
+        let package_id = item["package_id"]
+            .as_str()
+            .ok_or("missing artifact package identity")?;
+        let package = packages
+            .get(package_id)
+            .ok_or("test artifact is not a governed workspace member")?;
+        let cwd = package
+            .manifest_path
+            .parent()
+            .ok_or("missing package root")?
+            .to_owned();
+        let manifest = package
+            .manifest_path
+            .strip_prefix(&metadata.workspace_root)
+            .map_err(|error| error.to_string())?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let name = item["target"]["name"]
+            .as_str()
+            .ok_or("missing target name")?;
+        let kind = item["target"]["kind"]
+            .as_array()
+            .ok_or("missing target kind")?
+            .iter()
+            .map(|value| value.as_str().ok_or("invalid target kind"))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(",");
         let key = format!("{manifest}:{kind}:{name}");
         let path = PathBuf::from(path);
-        let tests = list_output(&libtest(&path, &cwd, &["--list", "--format", "terse", "--color", "never"])?)?;
-        let ignored = list_output(&libtest(&path, &cwd, &["--ignored", "--list", "--format", "terse", "--color", "never"])?)?;
+        let tests = list_output(&libtest(
+            &path,
+            &cwd,
+            &["--list", "--format", "terse", "--color", "never"],
+        )?)?;
+        let ignored = list_output(&libtest(
+            &path,
+            &cwd,
+            &[
+                "--ignored",
+                "--list",
+                "--format",
+                "terse",
+                "--color",
+                "never",
+            ],
+        )?)?;
         if !ignored.is_empty() {
             return Err(format!("{key}: ignored tests: {}", ignored.join(", ")));
         }
-        let suite = Suite { key: key.clone(), tests };
-        if suites.insert(key, Executable { path, cwd, suite }).is_some() {
+        let suite = Suite {
+            key: key.clone(),
+            tests,
+        };
+        if suites
+            .insert(key, Executable { path, cwd, suite })
+            .is_some()
+        {
             return Err("duplicate test artifact identity".into());
         }
     }
     let suites: Vec<_> = suites.into_values().collect();
-    if suites.iter().all(|executable| executable.suite.tests.is_empty()) {
+    if suites
+        .iter()
+        .all(|executable| executable.suite.tests.is_empty())
+    {
         return Err("no libtest tests discovered".into());
     }
     Ok(suites)
@@ -108,12 +184,23 @@ fn inventory(metadata: &Metadata, executables: &[Executable]) -> Result<Inventor
         schema: 1,
         revision: evidence::revision(&metadata.workspace_root)?,
         lock_sha256: evidence::digest(&evidence::read(&metadata.workspace_root, "Cargo.lock")?),
-        toolchain: evidence::capture(Command::new("rustc").arg("-Vv").current_dir(&metadata.workspace_root))?,
-        suites: executables.iter().map(|entry| entry.suite.clone()).collect(),
+        toolchain: evidence::capture(
+            Command::new("rustc")
+                .arg("-Vv")
+                .current_dir(&metadata.workspace_root),
+        )?,
+        suites: executables
+            .iter()
+            .map(|entry| entry.suite.clone())
+            .collect(),
     })
 }
 
-fn assignments(suites: &[Suite], shard: usize, total: usize) -> Result<BTreeMap<String, Vec<String>>, String> {
+fn assignments(
+    suites: &[Suite],
+    shard: usize,
+    total: usize,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
     let count = suites.iter().map(|suite| suite.tests.len()).sum::<usize>();
     if shard == 0 || total == 0 || shard > total || total > count {
         return Err(format!("invalid shard {shard}/{total} for {count} tests"));
@@ -123,7 +210,10 @@ fn assignments(suites: &[Suite], shard: usize, total: usize) -> Result<BTreeMap<
     for suite in suites {
         for name in &suite.tests {
             if index % total == shard - 1 {
-                selected.entry(suite.key.clone()).or_insert_with(Vec::new).push(name.clone());
+                selected
+                    .entry(suite.key.clone())
+                    .or_insert_with(Vec::new)
+                    .push(name.clone());
             }
             index += 1;
         }
@@ -132,14 +222,27 @@ fn assignments(suites: &[Suite], shard: usize, total: usize) -> Result<BTreeMap<
 }
 
 fn validate_inventory(inventory: &Inventory) -> Result<(), String> {
-    if inventory.schema != 1 || inventory.revision.is_empty() || inventory.lock_sha256.len() != 64 || inventory.toolchain.is_empty() {
+    if inventory.schema != 1
+        || inventory.revision.is_empty()
+        || inventory.lock_sha256.len() != 64
+        || inventory.toolchain.is_empty()
+    {
         return Err("invalid inventory header".into());
     }
-    if inventory.suites.windows(2).any(|pair| pair[0].key >= pair[1].key) {
+    if inventory
+        .suites
+        .windows(2)
+        .any(|pair| pair[0].key >= pair[1].key)
+    {
         return Err("inventory suites must be unique and sorted".into());
     }
     for suite in &inventory.suites {
-        if suite.key.is_empty() || suite.tests.windows(2).any(|pair| pair[0] >= pair[1]) || suite.tests.iter().any(|name| name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control)) {
+        if suite.key.is_empty()
+            || suite.tests.windows(2).any(|pair| pair[0] >= pair[1])
+            || suite.tests.iter().any(|name| {
+                name.is_empty() || name.starts_with('-') || name.chars().any(char::is_control)
+            })
+        {
             return Err("invalid test inventory identity ordering".into());
         }
     }
@@ -153,7 +256,11 @@ fn verify_stdout(stdout: &str, expected: &[String], full_count: usize) -> Result
     let expected: BTreeSet<_> = expected.iter().map(String::as_str).collect();
     let mut actual = BTreeSet::new();
     let mut summaries = 0;
-    for line in stdout.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         if let Some(summary) = line.strip_prefix("test result: ok. ") {
             summaries += 1;
             let fields: Vec<_> = summary.split(';').map(str::trim).collect();
@@ -164,10 +271,20 @@ fn verify_stdout(stdout: &str, expected: &[String], full_count: usize) -> Result
                 "0 measured".into(),
                 format!("{} filtered out", full_count - expected.len()),
             ];
-            if fields.len() < required.len() || !fields.iter().zip(&required).all(|(actual, expected)| *actual == expected.as_str()) {
-                return Err(format!("libtest summary does not match expected execution: {line}"));
+            if fields.len() < required.len()
+                || !fields
+                    .iter()
+                    .zip(&required)
+                    .all(|(actual, expected)| *actual == expected.as_str())
+            {
+                return Err(format!(
+                    "libtest summary does not match expected execution: {line}"
+                ));
             }
-        } else if let Some(name) = line.strip_prefix("test ").and_then(|line| line.strip_suffix(" ... ok")) {
+        } else if let Some(name) = line
+            .strip_prefix("test ")
+            .and_then(|line| line.strip_suffix(" ... ok"))
+        {
             if !expected.contains(name) || !actual.insert(name) {
                 return Err(format!("unexpected or duplicate test execution {name}"));
             }
@@ -199,10 +316,15 @@ fn chunks(tests: &[String]) -> Vec<&[String]> {
     result
 }
 
-fn execute(executables: &[Executable], selected: &BTreeMap<String, Vec<String>>) -> Result<Vec<Execution>, String> {
+fn execute(
+    executables: &[Executable],
+    selected: &BTreeMap<String, Vec<String>>,
+) -> Result<Vec<Execution>, String> {
     let mut executions = Vec::new();
     for executable in executables {
-        let Some(tests) = selected.get(&executable.suite.key) else { continue };
+        let Some(tests) = selected.get(&executable.suite.key) else {
+            continue;
+        };
         for batch in chunks(tests) {
             let mut args = vec!["--format", "pretty", "--color", "never", "--exact"];
             args.extend(batch.iter().map(String::as_str));
@@ -233,7 +355,9 @@ fn reconcile_receipt(inventory: &Inventory, hash: &str, receipt: &Receipt) -> Re
         return Err("receipt contains missing or extra test batches".into());
     }
     for ((suite, tests), execution) in expected_batches.into_iter().zip(&receipt.executions) {
-        if suite.key != execution.suite || evidence::digest(execution.stdout.as_bytes()) != execution.sha256 {
+        if suite.key != execution.suite
+            || evidence::digest(execution.stdout.as_bytes()) != execution.sha256
+        {
             return Err("receipt batch identity or output digest mismatch".into());
         }
         verify_stdout(&execution.stdout, tests, suite.tests.len())?;
@@ -254,10 +378,17 @@ fn load_inventory(root: &Path, path: &str) -> Result<(Inventory, String), String
 
 pub fn run(metadata: &Metadata) -> Result<(), String> {
     let executables = discover_executables(metadata)?;
-    let suites: Vec<_> = executables.iter().map(|entry| entry.suite.clone()).collect();
+    let suites: Vec<_> = executables
+        .iter()
+        .map(|entry| entry.suite.clone())
+        .collect();
     let selected = assignments(&suites, 1, 1)?;
     let executions = execute(&executables, &selected)?;
-    println!("Reconciled {} tests across {} libtest batches.", selected.values().map(Vec::len).sum::<usize>(), executions.len());
+    println!(
+        "Reconciled {} tests across {} libtest batches.",
+        selected.values().map(Vec::len).sum::<usize>(),
+        executions.len()
+    );
     Ok(())
 }
 
@@ -275,7 +406,9 @@ pub fn discover(metadata: &Metadata, path: &str) -> Result<(), String> {
 pub fn shard(metadata: &Metadata, path: &str, selector: &str, output: &str) -> Result<(), String> {
     let root = &metadata.workspace_root;
     let (expected, hash) = load_inventory(root, path)?;
-    let (shard, total) = selector.split_once('/').ok_or("expected shard index/total")?;
+    let (shard, total) = selector
+        .split_once('/')
+        .ok_or("expected shard index/total")?;
     let shard = shard.parse::<usize>().map_err(|error| error.to_string())?;
     let total = total.parse::<usize>().map_err(|error| error.to_string())?;
     let selected = assignments(&expected.suites, shard, total)?;
@@ -290,7 +423,13 @@ pub fn shard(metadata: &Metadata, path: &str, selector: &str, output: &str) -> R
     if evidence::revision(root)? != expected.revision {
         return Err("source revision changed during test shard".into());
     }
-    let receipt = Receipt { schema: 1, inventory_sha256: hash.clone(), shard, total, executions };
+    let receipt = Receipt {
+        schema: 1,
+        inventory_sha256: hash.clone(),
+        shard,
+        total,
+        executions,
+    };
     reconcile_receipt(&expected, &hash, &receipt)?;
     evidence::write(root, output, &json(&receipt)?)
 }
@@ -303,7 +442,8 @@ pub fn reconcile(metadata: &Metadata, path: &str, receipts: &[String]) -> Result
     }
     let mut seen = BTreeSet::new();
     for path in receipts {
-        let receipt: Receipt = serde_json::from_slice(&evidence::read(root, path)?).map_err(|error| error.to_string())?;
+        let receipt: Receipt = serde_json::from_slice(&evidence::read(root, path)?)
+            .map_err(|error| error.to_string())?;
         if receipt.total != receipts.len() || !seen.insert(receipt.shard) {
             return Err("duplicate, missing or inconsistent shard receipt".into());
         }
@@ -326,12 +466,23 @@ mod tests {
         assert!(verify_stdout(valid, &names, 3).is_ok());
         assert!(verify_stdout(&valid.replace("test b ... ok\n", ""), &names, 3).is_err());
         assert!(verify_stdout(&valid.replace("0 ignored", "1 ignored"), &names, 3).is_err());
-        assert!(verify_stdout(&valid.replace("test b ... ok", "test a ... ok"), &names, 3).is_err());
+        assert!(
+            verify_stdout(&valid.replace("test b ... ok", "test a ... ok"), &names, 3).is_err()
+        );
     }
 
     #[test]
     fn partitions_individual_tests_deterministically() {
-        let suites = vec![Suite { key: "a".into(), tests: vec!["a".into(), "b".into(), "c".into()] }, Suite { key: "b".into(), tests: vec!["d".into()] }];
+        let suites = vec![
+            Suite {
+                key: "a".into(),
+                tests: vec!["a".into(), "b".into(), "c".into()],
+            },
+            Suite {
+                key: "b".into(),
+                tests: vec!["d".into()],
+            },
+        ];
         let first = assignments(&suites, 1, 2).unwrap();
         let second = assignments(&suites, 2, 2).unwrap();
         assert_eq!(first["a"], ["a", "c"]);

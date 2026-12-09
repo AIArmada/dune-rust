@@ -55,11 +55,22 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if command == "check" => json = true,
-            "--dry-run" if matches!(command.as_str(), "install" | "sync" | "verify:run") => dry_run = true,
+            "--dry-run" if matches!(command.as_str(), "install" | "sync" | "verify:run") => {
+                dry_run = true
+            }
             "--manifest-path" => {
                 manifest = PathBuf::from(args.next().ok_or("missing manifest path")?);
             }
-            _ if matches!(command.as_str(), "verify:run" | "routes:snapshot" | "routes:compare" | "tests:discover" | "tests:shard" | "tests:reconcile") && !arg.starts_with('-') => {
+            _ if matches!(
+                command.as_str(),
+                "verify:run"
+                    | "routes:snapshot"
+                    | "routes:compare"
+                    | "tests:discover"
+                    | "tests:shard"
+                    | "tests:reconcile"
+            ) && !arg.starts_with('-') =>
+            {
                 positional.push(arg);
             }
             _ if command == "scaffold" && scaffold_role.is_none() && !arg.starts_with('-') => {
@@ -109,8 +120,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             );
             return Ok(());
         }
-        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare" | "tests" | "tests:discover" | "tests:shard" | "tests:reconcile" => {
-            let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
+        "verify:map" | "verify:run" | "routes:snapshot" | "routes:compare" | "tests"
+        | "tests:discover" | "tests:shard" | "tests:reconcile" => {
+            let manifest =
+                fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
             let metadata = Metadata::load(&manifest)?;
             let root = &metadata.workspace_root;
             return match (command.as_str(), positional.as_slice()) {
@@ -120,8 +133,12 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 ("routes:compare", [before, after]) => verification::compare(root, before, after),
                 ("tests", []) => test_inventory::run(&metadata),
                 ("tests:discover", [output]) => test_inventory::discover(&metadata, output),
-                ("tests:shard", [inventory, selector, output]) => test_inventory::shard(&metadata, inventory, selector, output),
-                ("tests:reconcile", [inventory, receipts @ ..]) if !receipts.is_empty() => test_inventory::reconcile(&metadata, inventory, receipts),
+                ("tests:shard", [inventory, selector, output]) => {
+                    test_inventory::shard(&metadata, inventory, selector, output)
+                }
+                ("tests:reconcile", [inventory, receipts @ ..]) if !receipts.is_empty() => {
+                    test_inventory::reconcile(&metadata, inventory, receipts)
+                }
                 _ => Err(format!("invalid arguments for {command}")),
             };
         }

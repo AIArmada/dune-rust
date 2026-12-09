@@ -49,7 +49,9 @@ fn map_sections(source: &str) -> Result<(), String> {
     let mut comment = false;
     for original in source.lines() {
         if let Some((marker, length)) = fence {
-            if fence_marker(original).is_some_and(|(candidate, count, rest)| candidate == marker && count >= length && rest.trim().is_empty()) {
+            if fence_marker(original).is_some_and(|(candidate, count, rest)| {
+                candidate == marker && count >= length && rest.trim().is_empty()
+            }) {
                 fence = None;
             } else if let Some((_, lines)) = sections.last_mut()
                 && !original.trim().is_empty()
@@ -78,7 +80,10 @@ fn map_sections(source: &str) -> Result<(), String> {
     if sections.len() != 4
         || sections[0].0 != "Sub-features"
         || sections[1].0 != "How to get to it (user POV)"
-        || !sections[2].0.strip_prefix("Driving it with ").is_some_and(|harness| !harness.trim().is_empty())
+        || !sections[2]
+            .0
+            .strip_prefix("Driving it with ")
+            .is_some_and(|harness| !harness.trim().is_empty())
         || sections[3].0 != "Gotchas"
     {
         return Err("expected the four canonical H2 sections in order".into());
@@ -86,8 +91,12 @@ fn map_sections(source: &str) -> Result<(), String> {
     if sections.iter().any(|(_, lines)| lines.is_empty()) {
         return Err("feature-map sections must contain visible content".into());
     }
-    if sections[2].1.first().map(String::as_str) != Some("Preconditions:") || sections[2].1.len() < 2 {
-        return Err("driving section must start with Preconditions: followed by instructions".into());
+    if sections[2].1.first().map(String::as_str) != Some("Preconditions:")
+        || sections[2].1.len() < 2
+    {
+        return Err(
+            "driving section must start with Preconditions: followed by instructions".into(),
+        );
     }
     Ok(())
 }
@@ -97,8 +106,11 @@ pub fn maps(root: &Path, required: bool) -> Result<(), String> {
     if !directory.exists() && !required {
         return Ok(());
     }
-    let mut paths = fs::read_dir(directory).map_err(|error| format!("feature-map: {error}"))?
-        .map(|entry| entry.map(|entry| entry.path())).collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
+    let mut paths = fs::read_dir(directory)
+        .map_err(|error| format!("feature-map: {error}"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
     paths.sort();
     let mut count = 0;
     for path in paths {
@@ -107,10 +119,14 @@ pub fn maps(root: &Path, required: bool) -> Result<(), String> {
         }
         let meta = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
         if !meta.is_file() || meta.file_type().is_symlink() {
-            return Err(format!("feature-map: not a regular file: {}", path.display()));
+            return Err(format!(
+                "feature-map: not a regular file: {}",
+                path.display()
+            ));
         }
         let source = fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        map_sections(&source).map_err(|error| format!("feature-map: {}: {error}", path.display()))?;
+        map_sections(&source)
+            .map_err(|error| format!("feature-map: {}: {error}", path.display()))?;
         count += 1;
     }
     if count == 0 {
@@ -149,11 +165,17 @@ impl Journey {
     }
 
     fn validate(&self, root: &Path, name: &str, dry_run: bool) -> Result<(), String> {
-        if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_') {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
             return Err("verification journey has an invalid name".into());
         }
         for (stage, argv) in self.stages() {
-            if argv.first().is_none_or(|program| program.trim().is_empty()) || argv.iter().any(|argument| argument.contains('\0')) {
+            if argv.first().is_none_or(|program| program.trim().is_empty())
+                || argv.iter().any(|argument| argument.contains('\0'))
+            {
                 return Err(format!("verification: invalid argv for {stage}"));
             }
         }
@@ -164,11 +186,15 @@ impl Journey {
         let mut paths = BTreeSet::new();
         for relative in &self.artifacts {
             if !relative.starts_with(&prefix) || relative == &prefix || !paths.insert(relative) {
-                return Err(format!("verification: invalid or duplicate artifact path {relative}"));
+                return Err(format!(
+                    "verification: invalid or duplicate artifact path {relative}"
+                ));
             }
             let path = crate::paths::within(root, Path::new(relative))?;
             if !dry_run && path.exists() {
-                return Err(format!("verification: pre-existing artifact {relative}; use a fresh evidence directory"));
+                return Err(format!(
+                    "verification: pre-existing artifact {relative}; use a fresh evidence directory"
+                ));
             }
         }
         Ok(())
@@ -176,7 +202,11 @@ impl Journey {
 }
 
 fn stage(root: &Path, name: &str, argv: &[String]) -> Result<(), String> {
-    let status = Command::new(&argv[0]).args(&argv[1..]).current_dir(root).status().map_err(|error| format!("verification: {name}: {error}"))?;
+    let status = Command::new(&argv[0])
+        .args(&argv[1..])
+        .current_dir(root)
+        .status()
+        .map_err(|error| format!("verification: {name}: {error}"))?;
     if !status.success() {
         return Err(format!("verification: {name}: {status}"));
     }
@@ -184,14 +214,21 @@ fn stage(root: &Path, name: &str, argv: &[String]) -> Result<(), String> {
 }
 
 pub fn journey(root: &Path, name: &str, dry_run: bool) -> Result<(), String> {
-    let harness: Harness = serde_json::from_slice(&evidence::read(root, "verify/harness.json")?).map_err(|error| format!("verification: {error}"))?;
+    let harness: Harness = serde_json::from_slice(&evidence::read(root, "verify/harness.json")?)
+        .map_err(|error| format!("verification: {error}"))?;
     if harness.schema != 1 {
         return Err("verification: unsupported harness schema".into());
     }
-    let journey = harness.journeys.get(name).ok_or("verification: unknown journey")?;
+    let journey = harness
+        .journeys
+        .get(name)
+        .ok_or("verification: unknown journey")?;
     journey.validate(root, name, dry_run)?;
     if dry_run {
-        println!("{}", serde_json::to_string_pretty(journey).map_err(|error| error.to_string())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(journey).map_err(|error| error.to_string())?
+        );
         return Ok(());
     }
     let mut result = Ok(());
@@ -227,14 +264,29 @@ fn normalize_routes(value: Value) -> Result<Vec<Value>, String> {
 }
 
 pub fn snapshot(root: &Path, manifest: &Path, output: &str) -> Result<(), String> {
-    let json = evidence::capture(Command::new("cargo").args(["run", "--locked", "--manifest-path"]).arg(manifest).args(["--", "route:list", "--json", "-v"]).current_dir(manifest.parent().ok_or("missing manifest parent")?))?;
-    let routes = normalize_routes(serde_json::from_str(&json).map_err(|error| format!("route:list: {error}"))?)?;
-    evidence::write(root, output, &serde_json::to_vec_pretty(&routes).map_err(|error| error.to_string())?)
+    let json = evidence::capture(
+        Command::new("cargo")
+            .args(["run", "--locked", "--manifest-path"])
+            .arg(manifest)
+            .args(["--", "route:list", "--json", "-v"])
+            .current_dir(manifest.parent().ok_or("missing manifest parent")?),
+    )?;
+    let routes = normalize_routes(
+        serde_json::from_str(&json).map_err(|error| format!("route:list: {error}"))?,
+    )?;
+    evidence::write(
+        root,
+        output,
+        &serde_json::to_vec_pretty(&routes).map_err(|error| error.to_string())?,
+    )
 }
 
 pub fn compare(root: &Path, before: &str, after: &str) -> Result<(), String> {
     let read = |name: &str| -> Result<Vec<Value>, String> {
-        normalize_routes(serde_json::from_slice(&evidence::read(root, name)?).map_err(|error| error.to_string())?)
+        normalize_routes(
+            serde_json::from_slice(&evidence::read(root, name)?)
+                .map_err(|error| error.to_string())?,
+        )
     };
     if read(before)? != read(after)? {
         return Err("route identities or metadata changed".into());
@@ -265,7 +317,11 @@ mod tests {
         let first = normalize_routes(serde_json::json!([{"uri":"/a"},{"uri":"/b"}])).unwrap();
         let second = normalize_routes(serde_json::json!([{"uri":"/b"},{"uri":"/a"}])).unwrap();
         assert_eq!(first, second);
-        assert_ne!(first, normalize_routes(serde_json::json!([{"uri":"/a","method":"POST"},{"uri":"/b"}])).unwrap());
+        assert_ne!(
+            first,
+            normalize_routes(serde_json::json!([{"uri":"/a","method":"POST"},{"uri":"/b"}]))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -280,7 +336,9 @@ mod tests {
         };
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         assert!(journey.validate(root, "billing", true).is_ok());
-        journey.artifacts.push("verify/evidence/billing/../outside".into());
+        journey
+            .artifacts
+            .push("verify/evidence/billing/../outside".into());
         assert!(journey.validate(root, "billing", true).is_err());
         journey.artifacts.pop();
         journey.artifacts.push(journey.artifacts[0].clone());
