@@ -98,7 +98,14 @@ fn scan(
             Ok(entries) => {
                 for entry in entries {
                     match entry {
-                        Ok(entry) => scan(&entry.path(), root, visited, findings, runtime, runtime_files),
+                        Ok(entry) => scan(
+                            &entry.path(),
+                            root,
+                            visited,
+                            findings,
+                            runtime,
+                            runtime_files,
+                        ),
                         Err(error) => findings.push(format!("source-safety: {label}: {error}")),
                     }
                 }
@@ -210,8 +217,14 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                 &mut runtime_files,
             );
         }
-        let (models, model_findings) = crate::orm::Models::build(&runtime_files, |resource| catalog.owns_resource(package, resource));
-        findings.extend(model_findings.into_iter().map(|finding| format!("model-owner: {}: {finding}", package.name)));
+        let (models, model_findings) = crate::orm::Models::build(&runtime_files, |resource| {
+            catalog.owns_resource(package, resource)
+        });
+        findings.extend(
+            model_findings
+                .into_iter()
+                .map(|finding| format!("model-owner: {}: {finding}", package.name)),
+        );
         for (relative, file) in runtime_files {
             for finding in crate::durable::check(&file, &relative, package, catalog, &models) {
                 if let Some((rule, message)) = finding.split_once(": ") {

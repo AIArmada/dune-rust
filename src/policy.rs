@@ -419,7 +419,9 @@ impl Catalog {
     }
 
     pub fn owns_resource(&self, package: &Package, resource: &str) -> bool {
-        self.resources.get(resource).is_some_and(|owner| owner.package_id == package.id)
+        self.resources
+            .get(resource)
+            .is_some_and(|owner| owner.package_id == package.id)
     }
 
     pub fn writer_allowed(&self, package: &Package, resource: &str, writer: Option<&str>) -> bool {

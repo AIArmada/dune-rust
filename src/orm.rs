@@ -17,13 +17,19 @@ impl Models {
             for item in &file.items {
                 let Item::Struct(item) = item else { continue };
                 for attr in &item.attrs {
-                    if !attr.path().segments.last().is_some_and(|segment| segment.ident == "model") {
+                    if !attr
+                        .path()
+                        .segments
+                        .last()
+                        .is_some_and(|segment| segment.ident == "model")
+                    {
                         continue;
                     }
                     let name = item.ident.to_string();
                     let mut table = None;
                     let mut valid = true;
-                    let parsed = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+                    let parsed =
+                        attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
                     match parsed {
                         Ok(args) => {
                             for arg in args {
@@ -51,7 +57,9 @@ impl Models {
                         valid = false;
                     }
                     if models.tables.contains_key(&name) {
-                        findings.push(format!("{relative}::{name}: ambiguous model identifier in package"));
+                        findings.push(format!(
+                            "{relative}::{name}: ambiguous model identifier in package"
+                        ));
                         valid = false;
                     }
                     models.tables.insert(name, if valid { table } else { None });
@@ -73,9 +81,15 @@ impl Models {
         }
         impl<'ast> syn::visit::Visit<'ast> for Targets<'_> {
             fn visit_expr_struct(&mut self, expression: &'ast syn::ExprStruct) {
-                let name = expression.path.segments.last().map(|segment| segment.ident.to_string());
+                let name = expression
+                    .path
+                    .segments
+                    .last()
+                    .map(|segment| segment.ident.to_string());
                 match name.as_deref().and_then(|name| self.models.table(name)) {
-                    Some(Some(table)) => { self.resources.insert(table.to_owned()); }
+                    Some(Some(table)) => {
+                        self.resources.insert(table.to_owned());
+                    }
                     _ => self.unresolved = true,
                 }
                 if expression.rest.is_some() {
@@ -88,11 +102,17 @@ impl Models {
                 self.unresolved = true;
             }
         }
-        let expression = mac.parse_body::<Expr>().map_err(|_| "unsupported model creation syntax")?;
+        let expression = mac
+            .parse_body::<Expr>()
+            .map_err(|_| "unsupported model creation syntax")?;
         if !matches!(expression, Expr::Struct(_) | Expr::Array(_)) {
             return Err("expected explicit native model struct creation".into());
         }
-        let mut targets = Targets { models: self, resources: BTreeSet::new(), unresolved: false };
+        let mut targets = Targets {
+            models: self,
+            resources: BTreeSet::new(),
+            unresolved: false,
+        };
         syn::visit::Visit::visit_expr(&mut targets, &expression);
         if targets.unresolved || targets.resources.is_empty() {
             return Err("unresolved model creation target or opaque nested expression".into());
@@ -106,12 +126,16 @@ mod tests {
     use super::*;
 
     fn models(source: &str) -> (Models, Vec<String>) {
-        Models::build(&[("src/models.rs".into(), syn::parse_file(source).unwrap())], |resource| resource == "table:invoices")
+        Models::build(
+            &[("src/models.rs".into(), syn::parse_file(source).unwrap())],
+            |resource| resource == "table:invoices",
+        )
     }
 
     #[test]
     fn native_models_require_owned_explicit_table_and_default_connection() {
-        let (models, findings) = models(r#"#[model(table = "invoices")] struct Invoice { id: i64 }"#);
+        let (models, findings) =
+            models(r#"#[model(table = "invoices")] struct Invoice { id: i64 }"#);
         assert!(findings.is_empty());
         assert_eq!(models.table("Invoice"), Some(Some("table:invoices")));
         for source in [
@@ -120,7 +144,14 @@ mod tests {
             r#"#[model(table = "invoices", connection = "other")] struct Invoice { id: i64 }"#,
             r#"#[model(table = "invoices")] struct Invoice { id: i64 } #[model(table = "invoices")] struct Invoice { id: i64 }"#,
         ] {
-            assert!(!Models::build(&[("src/models.rs".into(), syn::parse_file(source).unwrap())], |resource| resource == "table:invoices").1.is_empty());
+            assert!(
+                !Models::build(
+                    &[("src/models.rs".into(), syn::parse_file(source).unwrap())],
+                    |resource| resource == "table:invoices"
+                )
+                .1
+                .is_empty()
+            );
         }
     }
 
@@ -128,8 +159,21 @@ mod tests {
     fn creation_rejects_unresolved_related_models_and_opaque_spreads() {
         let (models, _) = models(r#"#[model(table = "invoices")] struct Invoice { id: i64 }"#);
         let parse = |value: &str| syn::parse_str::<syn::Macro>(value).unwrap();
-        assert_eq!(models.create_targets(&parse("create!(Invoice { id: 1 })")).unwrap(), BTreeSet::from(["table:invoices".into()]));
-        assert!(models.create_targets(&parse("create!(Invoice { customer: Customer { id: 1 } })")).is_err());
-        assert!(models.create_targets(&parse("create!(Invoice { ..input })")).is_err());
+        assert_eq!(
+            models
+                .create_targets(&parse("create!(Invoice { id: 1 })"))
+                .unwrap(),
+            BTreeSet::from(["table:invoices".into()])
+        );
+        assert!(
+            models
+                .create_targets(&parse("create!(Invoice { customer: Customer { id: 1 } })"))
+                .is_err()
+        );
+        assert!(
+            models
+                .create_targets(&parse("create!(Invoice { ..input })"))
+                .is_err()
+        );
     }
 }
