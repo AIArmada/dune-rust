@@ -260,6 +260,7 @@ impl Findings {
 struct Checker<'a> {
     writer: Option<String>,
     models: &'a crate::orm::Models,
+    instances: crate::orm::InstanceBindings,
     allowed: &'a dyn Fn(&str, Option<&str>) -> bool,
     transaction_allowed: &'a dyn Fn(Option<&str>) -> bool,
     findings: Findings,
@@ -476,6 +477,26 @@ impl Checker<'_> {
         true
     }
 
+    fn model_instance(&mut self, path: &Path, methods: &[&ExprMethodCall]) -> bool {
+        let Some(name) = path.get_ident() else { return false };
+        let Some(table) = self.instances.table(&name.to_string()) else { return false };
+        if methods.is_empty() {
+            return false;
+        }
+        let table = table.map(str::to_owned);
+        let operation = methods[0].method.to_string();
+        if methods.len() == 1 && matches!(operation.as_str(), "delete" | "increment" | "decrement") {
+            if let Some(table) = table {
+                self.authorize(&table);
+            } else {
+                self.findings.add("model-owner", "unresolved native instance origin or connection");
+            }
+        } else if methods.len() != 1 || !matches!(operation.as_str(), "refresh" | "is" | "is_not") {
+            self.findings.add("model-owner", format!("unsupported model instance or relationship operation {operation}"));
+        }
+        true
+    }
+
     fn model_macro(&mut self, mac: &syn::Macro) -> bool {
         let names: Vec<_> = mac
             .path
@@ -487,10 +508,20 @@ impl Checker<'_> {
             && (names.len() == 1 || names.iter().any(|part| part == "model"))
         {
             if names.last().is_some_and(|name| name == "update") {
-                self.findings.add(
-                    "model-owner",
-                    "native instance update target requires receiver type and connection proof",
-                );
+                match mac.parse_body::<Expr>() {
+                    Ok(Expr::Struct(expression)) if expression.rest.is_none() => {
+                        let table = expression.path.get_ident().and_then(|name| self.instances.table(&name.to_string())).flatten().map(str::to_owned);
+                        if let Some(table) = table {
+                            self.authorize(&table);
+                        } else {
+                            self.findings.add("model-owner", "native instance update requires a proven local model origin");
+                        }
+                        for field in &expression.fields {
+                            self.visit_expr(&field.expr);
+                        }
+                    }
+                    _ => self.findings.add("model-owner", "opaque instance update requires explicit receiver and field expressions"),
+                }
             } else {
                 match self.models.create_targets(mac) {
                     Ok(resources) => {
@@ -613,7 +644,9 @@ impl<'ast> Visit<'ast> for Checker<'_> {
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         let previous = self.writer.take();
+        let instances = std::mem::replace(&mut self.instances, crate::orm::InstanceBindings::build(item, self.models));
         syn::visit::visit_item_fn(self, item);
+        self.instances = instances;
         self.writer = previous;
     }
 
@@ -633,6 +666,14 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         let mut methods = Vec::new();
         let root = chain(expr, &mut methods);
         match root {
+            Expr::Path(path) if self.model_instance(&path.path, &methods) => {
+                for method in methods {
+                    for arg in &method.args {
+                        self.visit_expr(arg);
+                    }
+                }
+                return;
+            }
             Expr::Call(call) => {
                 if let Expr::Path(path) = unwrap(&call.func)
                     && self.model_call(&path.path, &methods)
@@ -749,6 +790,7 @@ fn inspect(
     let mut checker = Checker {
         writer: None,
         models,
+        instances: crate::orm::InstanceBindings::default(),
         allowed,
         transaction_allowed: transaction,
         findings: Findings::default(),
@@ -756,7 +798,9 @@ fn inspect(
     for item in &file.items {
         if let Item::Fn(function) = item {
             checker.writer = Some(format!("{relative}#{}", function.sig.ident));
+            checker.instances = crate::orm::InstanceBindings::build(function, models);
             checker.visit_block(&function.block);
+            checker.instances = crate::orm::InstanceBindings::default();
             checker.writer = None;
         } else {
             checker.visit_item(item);
@@ -859,6 +903,16 @@ mod tests {
                 .is_empty()
         );
         assert!(!check("async fn issue() { update!(invoice { id: 1 }).await; }").is_empty());
+        assert!(check("async fn issue() { let mut invoice = create!(Invoice { id: 1 }).await?; update!(invoice { id: 2 }).await?; invoice.delete().await?; }").is_empty());
+        assert!(check("async fn issue() { let invoice = Invoice::find_or_fail(1).await?; invoice.delete().await?; }").is_empty());
+        for source in [
+            "async fn issue(invoice: Invoice) { invoice.delete().await?; }",
+            "async fn handle() { let invoice = Invoice::find_or_fail(1).await?; invoice.delete().await?; }",
+            "async fn issue() { let mut invoice = Invoice::find_or_fail(1).await?; invoice = helper(); update!(invoice { id: 2 }).await?; }",
+            "async fn issue() { let invoice = Invoice::find_or_fail(1).await?; invoice.tags().attach(ids).await?; }",
+        ] {
+            assert!(!check(source).is_empty(), "{source}");
+        }
         assert!(
             check(r#"async fn issue() { create!(Invoice { id: db::table("users").delete().await? }).await; }"#)
                 .iter()
