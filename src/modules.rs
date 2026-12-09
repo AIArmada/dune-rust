@@ -111,7 +111,13 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             findings.extend(
                 issues
                     .into_iter()
-                    .map(|issue| format!("module-boundary: {}:{file}: {issue}", package.name)),
+                    .map(|issue| {
+                        if let Some(message) = issue.strip_prefix("api-leak: ") {
+                            format!("api-leak: {}:{file}: {message}", package.name)
+                        } else {
+                            format!("module-boundary: {}:{file}: {issue}", package.name)
+                        }
+                    }),
             );
         };
         match read(root, "src/lib.rs") {

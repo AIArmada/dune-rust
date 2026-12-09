@@ -18,4 +18,9 @@ mod tests {
     fn issues_invoice() {
         assert_eq!(Billing.issue(500).cents, 500);
     }
+
+    #[test]
+    fn preserves_zero_value() {
+        assert_eq!(Billing.issue(0).cents, 0);
+    }
 }

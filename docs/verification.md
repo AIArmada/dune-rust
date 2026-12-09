@@ -18,3 +18,7 @@ Distributed evidence commands (run at a clean Git workspace root; put evidence i
     cargo dune tests:reconcile target/dune/inventory.json target/dune/shard-1.json target/dune/shard-2.json
 
 Each shard rebuilds and rediscovers the same source, lockfile, toolchain and test identities. Test identities are partitioned deterministically across shards, including individual tests within a binary. Receipts include exact standard libtest stdout and SHA-256 bindings; reconciliation independently parses the receipts, checks assignment, rejects duplicates and omissions and requires zero ignored/failed/measured tests. CI is responsible for trusted checkouts, toolchains, environment and artifact transport. A receipt is not a cryptographic signature or proof against malicious test code. Custom harnesses, benchmark runners, runtime-generated tests and doctest identity reconciliation are outside this proof.
+
+## Performance baseline
+
+Run cargo dune benchmark 5 --manifest-path Cargo.toml. It reports full architecture-check elapsed microseconds for the first and repeated runs, includes Cargo metadata time, verifies diagnostic stability and fails if architecture findings exist. It does not manipulate OS caches or claim a controlled cold-cache measurement. Use the same toolchain and revision for comparisons; no speculative cache is introduced.

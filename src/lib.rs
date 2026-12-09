@@ -70,6 +70,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                     | "tests:discover"
                     | "tests:shard"
                     | "tests:reconcile"
+                    | "benchmark"
             ) && !arg.starts_with('-') =>
             {
                 positional.push(arg);
@@ -86,7 +87,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|tests|tests:discover|tests:shard|tests:reconcile> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
@@ -142,6 +143,38 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 }
                 _ => Err(format!("invalid arguments for {command}")),
             };
+        }
+        "benchmark" => {
+            let runs = match positional.as_slice() {
+                [] => 5,
+                [runs] => runs.parse::<usize>().map_err(|error| error.to_string())?,
+                _ => return Err("benchmark accepts one run count".into()),
+            };
+            if !(1..=100).contains(&runs) {
+                return Err("benchmark run count must be between 1 and 100".into());
+            }
+            let mut samples = Vec::with_capacity(runs);
+            let mut reference = None;
+            for _ in 0..runs {
+                let start = std::time::Instant::now();
+                let (metadata, _, findings) = inspect(&manifest, true)?;
+                let elapsed = start.elapsed().as_micros();
+                if reference.as_ref().is_some_and(|previous| previous != &findings) {
+                    return Err("architecture diagnostics changed during benchmark".into());
+                }
+                let packages = metadata.members().count();
+                samples.push(serde_json::json!({"elapsed_us": elapsed, "packages": packages, "findings": findings.len()}));
+                reference = Some(findings);
+            }
+            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                "schema": 1,
+                "scope": "full architecture check including Cargo metadata; first and repeated runs, not controlled cold-cache timings",
+                "samples": samples
+            })).map_err(|error| error.to_string())?);
+            if reference.is_some_and(|findings| !findings.is_empty()) {
+                return Err("benchmark measured a failing architecture check".into());
+            }
+            return Ok(());
         }
         "check" | "inventory" | "dependencies" | "ci" => {}
         _ => return Err(format!("unknown command: {command}")),
@@ -269,6 +302,7 @@ mod tests {
             .map(|rule| rule["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids.len(), rules.len());
+        assert!(rules.iter().all(|rule| rule["fixtures"].as_array().is_some_and(|fixtures| !fixtures.is_empty())));
         assert!(rules.iter().all(|rule| {
             rule["proof"]
                 .as_str()

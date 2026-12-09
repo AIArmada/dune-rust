@@ -35,8 +35,11 @@ jobs:
         run: |
           cargo +stable run --locked --bin cargo-dune -- tests --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- tests:discover target/dune/inventory.json --manifest-path fixtures/billing/Cargo.toml
-          cargo +stable run --locked --bin cargo-dune -- tests:shard target/dune/inventory.json 1/1 target/dune/shard.json --manifest-path fixtures/billing/Cargo.toml
-          cargo +stable run --locked --bin cargo-dune -- tests:reconcile target/dune/inventory.json target/dune/shard.json --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- tests:shard target/dune/inventory.json 1/2 target/dune/shard-1.json --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- tests:shard target/dune/inventory.json 2/2 target/dune/shard-2.json --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- tests:reconcile target/dune/inventory.json target/dune/shard-1.json target/dune/shard-2.json --manifest-path fixtures/billing/Cargo.toml
+      - name: Architecture benchmark
+        run: cargo +stable run --locked --bin cargo-dune -- benchmark 5 --manifest-path fixtures/billing/Cargo.toml
       - name: Consumer smoke
         run: |
           cargo +stable run --locked --bin cargo-dune -- install --dry-run --manifest-path fixtures/billing/Cargo.toml

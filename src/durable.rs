@@ -48,7 +48,13 @@ fn unwrap(expr: &Expr) -> &Expr {
 }
 
 fn chain<'a>(expr: &'a Expr, methods: &mut Vec<&'a ExprMethodCall>) -> &'a Expr {
-    let expr = unwrap(expr);
+    let expr = match expr {
+        Expr::Await(value) if methods.is_empty() => return chain(&value.base, methods),
+        Expr::Try(value) => return chain(&value.expr, methods),
+        Expr::Paren(value) => return chain(&value.expr, methods),
+        Expr::Group(value) => return chain(&value.expr, methods),
+        other => other,
+    };
     if let Expr::MethodCall(method) = expr {
         methods.push(method);
         chain(&method.receiver, methods)
@@ -353,8 +359,8 @@ impl Checker<'_> {
                 }
             }
             UseTree::Rename(rename) => {
-                if prefix.first().is_some_and(|name| {
-                    matches!(name.as_str(), "laravel" | "db" | "cache" | "storage")
+                if prefix.iter().any(|name| {
+                    matches!(name.as_str(), "db" | "cache" | "storage")
                 }) || matches!(
                     rename.ident.to_string().as_str(),
                     "laravel" | "db" | "cache" | "storage"
@@ -549,6 +555,12 @@ mod tests {
     #[test]
     fn permits_literal_native_table_and_named_store_owned_writes() {
         assert!(evaluate(r#"async fn issue() { db::table("invoices").filter(col("id").eq(1)).update(db::values! { paid: true }).await; cache::store("billing")?.put("key", "value", ttl).await; storage::disk("billing")?.put("key", "value").await; db::query!("UPDATE invoices SET paid = {paid} WHERE id = {id}").update().await; db::transaction(async |_| {}).await; }"#).is_empty());
+    }
+
+    #[test]
+    fn native_results_can_be_processed_after_await() {
+        assert!(evaluate(r#"async fn issue() { let value = db::table("invoices").first().await?.unwrap_or_default(); use laravel::http::Request as Input; }"#).is_empty());
+        assert!(!evaluate(r#"async fn issue() { db::table("users").delete().await?.to_string(); }"#).is_empty());
     }
 
     #[test]

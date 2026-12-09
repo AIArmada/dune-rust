@@ -6,56 +6,85 @@
       "summary": "Explicit workspace roles and feature identities",
       "proof": "Strict Serde package metadata schema and role validation",
       "limits": "Does not establish module ownership",
-      "remediation": "Declare canonical roles and feature identities"
+      "remediation": "Declare canonical roles and feature identities",
+      "fixtures": [
+        "policy::tests::accepts_public_contract_and_resolves_owner",
+        "policy::tests::native_application_and_package_own_resources_without_feature_crates"
+      ]
     },
     {
       "id": "resource-owner",
       "summary": "One logical durable resource owner",
       "proof": "Unique catalog entries across workspace members",
       "limits": "Not write-site or physical resource authorization",
-      "remediation": "Declare a resource only under its owning feature"
+      "remediation": "Declare a resource only under its owning feature",
+      "fixtures": [
+        "policy::tests::rejects_duplicate_resource"
+      ]
     },
     {
       "id": "layer-direction",
       "summary": "Permitted production workspace dependency edges",
       "proof": "Resolved Cargo dependency graph including normal and build edges",
       "limits": "Does not prove public API contents or macro expansions",
-      "remediation": "Use public API crates and a composition root"
+      "remediation": "Use public API crates and a composition root",
+      "fixtures": [
+        "policy::tests::rejects_private_feature_edge_even_through_dependency_alias"
+      ]
     },
     {
       "id": "development-only",
       "summary": "No Dune or tooling in production dependency paths",
       "proof": "Transitive traversal from non-tooling workspace members",
       "limits": "Cargo dependency graph is not a binary symbol proof",
-      "remediation": "Move tooling to dev dependencies or separately installed commands"
+      "remediation": "Move tooling to dev dependencies or separately installed commands",
+      "fixtures": [
+        "policy::tests::rejects_transitive_tooling_but_allows_dev_edge"
+      ]
     },
     {
       "id": "dependency-boundary",
       "summary": "No unmanaged local crate on production paths",
       "proof": "Reject source-less dependencies outside workspace membership",
       "limits": "Registry and Git dependencies are external trust boundaries",
-      "remediation": "Add the local crate to the governed workspace"
+      "remediation": "Add the local crate to the governed workspace",
+      "fixtures": [
+        "policy::tests::rejects_excluded_local_crate_on_production_path"
+      ]
     },
     {
       "id": "no-suppression",
       "summary": "No allow, expect or ignore attributes",
       "proof": "AST attributes and nested cfg_attr in scanned Rust files",
       "limits": "Compiler-expanded macro bodies and doctest snippets are not inspected",
-      "remediation": "Fix the diagnostic or test"
+      "remediation": "Fix the diagnostic or test",
+      "fixtures": [
+        "source::tests::rejects_nested_conditional_suppression_and_ignored_tests",
+        "source::tests::accepts_forbid_and_attributes_in_strings"
+      ]
     },
     {
       "id": "source-safety",
       "summary": "Scanned source must be readable, parseable and contained",
       "proof": "Reject symlinks, out-of-root targets, custom path attributes and visible include! calls",
       "limits": "Conventional source directories and declared target roots; arbitrary macro-generated code is not proven",
-      "remediation": "Use native module discovery and explicit targets"
+      "remediation": "Use native module discovery and explicit targets",
+      "fixtures": [
+        "source::tests::rejects_custom_paths_and_includes_without_rejecting_embedded_docs",
+        "source::tests::fails_on_unparseable_source"
+      ]
     },
     {
       "id": "managed-file",
       "summary": "Managed agent context integrity",
       "proof": "Exact managed content comparison and conflict detection",
       "limits": "Not a concurrent or multi-file atomic transaction; state is trusted local metadata",
-      "remediation": "Restore managed content or reconcile local changes before sync"
+      "remediation": "Restore managed content or reconcile local changes before sync",
+      "fixtures": [
+        "adoption::tests::dry_run_install_sync_doctor_and_preserve_user_text",
+        "adoption::tests::rejects_ambiguous_agents_markers_without_writing",
+        "adoption::tests::rejects_symlinked_agent_directory"
+      ]
     },
     {
       "id": "module-boundary",
@@ -86,7 +115,11 @@
       "summary": "Recognized native transactions belong in declared owning actions",
       "proof": "Direct db::transaction call with visible closure and action writer identity",
       "limits": "Does not prove transaction propagation through opaque calls or physical connection identity",
-      "remediation": "Put the native transaction in the owning action"
+      "remediation": "Put the native transaction in the owning action",
+      "fixtures": [
+        "durable::tests::permits_literal_native_table_and_named_store_owned_writes",
+        "durable::tests::rejects_opaque_handles_retargeting_aliases_and_nested_function_bypass"
+      ]
     },
     {
       "id": "schema-sql",
@@ -126,7 +159,10 @@
       "summary": "Explicit external production dependency and build-script trust classification",
       "proof": "Resolved direct Cargo graph, package source/target kinds, native framework alias and role checks",
       "limits": "Classification is a declared audit boundary, not proof of external code purity or transitive macro behavior",
-      "remediation": "Declare direct dependency classes and build-script presence; isolate external SDKs in adapter/host boundaries"
+      "remediation": "Declare direct dependency classes and build-script presence; isolate external SDKs in adapter/host boundaries",
+      "fixtures": [
+        "policy::tests::rejects_excluded_local_crate_on_production_path"
+      ]
     },
     {
       "id": "api-leak",

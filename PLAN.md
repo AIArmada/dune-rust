@@ -25,7 +25,7 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [x] Generate and commit Cargo.lock for the package and Laravel consumer.
 - [x] Validate local Cargo package archive and metadata. CI 48375808225; registry publication remains disabled.
 
-## Wave 1 — adoption and native agent context
+## Wave 1 — adoption and native agent context (verified cfc4396, CI 48379654089)
 
 - [x] Define focused package, workspace and application catalog profiles; no mandatory crate per feature. Module-level enforcement remains Wave 2.
 - [x] Author install/sync --dry-run, managed-file ownership, per-file atomic writes, drift doctor and conflict rejection; verified on 07f5de2 (CI 48377785527).
@@ -66,7 +66,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 
 ## Wave 5 — performance and adoption
 
-- [ ] Measure cold and incremental analysis, workspace scaling and false positives; implement cache only with correct invalidation.
+- [x] Implement repeatable full-check performance baseline; CI measurement pending.
+- [ ] Measure controlled cold-cache performance and workspace scaling; no speculative cache.
 - [ ] Agent evaluation harness with reproducible isolated trials and objective evidence; do not claim agent improvements without measurement.
 - [ ] Trial on an AIArmada Laravel Rust consumer separately after its architecture is inspected; avoid changing unrelated repositories.
 - [ ] Complete docs, MIT licensing, lockfile, release workflow, supported toolchain matrix, reproducible installation and security review.
