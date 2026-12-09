@@ -73,8 +73,13 @@ fn scan(path: &Path, root: &Path, visited: &mut BTreeSet<PathBuf>, findings: &mu
             }
             Err(error) => findings.push(format!("source-safety: {label}: {error}")),
         }
-    } else if path.extension().is_some_and(|extension| extension == "rs") && visited.insert(path.to_owned()) {
-        match fs::read_to_string(path).map_err(|error| error.to_string()).and_then(|source| inspect_text(&source)) {
+    } else if path.extension().is_some_and(|extension| extension == "rs")
+        && visited.insert(path.to_owned())
+    {
+        match fs::read_to_string(path)
+            .map_err(|error| error.to_string())
+            .and_then(|source| inspect_text(&source))
+        {
             Ok(attributes) => {
                 for attribute in attributes {
                     findings.push(format!("no-suppression: {label}: {attribute}"));
@@ -90,7 +95,10 @@ pub fn check(metadata: &Metadata) -> Vec<String> {
     let mut visited = BTreeSet::new();
     for package in metadata.members() {
         let Some(root) = package.manifest_path.parent() else {
-            findings.push(format!("source-safety: {}: missing package root", package.name));
+            findings.push(format!(
+                "source-safety: {}: missing package root",
+                package.name
+            ));
             continue;
         };
         for directory in ["src", "tests", "examples", "benches"] {
@@ -103,10 +111,18 @@ pub fn check(metadata: &Metadata) -> Vec<String> {
         }
         for target in &package.targets {
             if !target.src_path.starts_with(root) {
-                findings.push(format!("source-safety: {}: target escapes package", target.src_path.display()));
+                findings.push(format!(
+                    "source-safety: {}: target escapes package",
+                    target.src_path.display()
+                ));
                 continue;
             }
-            scan(&target.src_path, &metadata.workspace_root, &mut visited, &mut findings);
+            scan(
+                &target.src_path,
+                &metadata.workspace_root,
+                &mut visited,
+                &mut findings,
+            );
         }
     }
     findings
@@ -118,13 +134,22 @@ mod tests {
 
     #[test]
     fn rejects_nested_conditional_suppression_and_ignored_tests() {
-        let result = inspect_text("#![cfg_attr(unix, allow(dead_code))]\n#[ignore] #[test] fn example() {}").unwrap();
-        assert_eq!(result, BTreeSet::from(["allow".to_owned(), "ignore".to_owned()]));
+        let result =
+            inspect_text("#![cfg_attr(unix, allow(dead_code))]\n#[ignore] #[test] fn example() {}")
+                .unwrap();
+        assert_eq!(
+            result,
+            BTreeSet::from(["allow".to_owned(), "ignore".to_owned()])
+        );
     }
 
     #[test]
     fn accepts_forbid_and_attributes_in_strings() {
-        assert!(inspect_text("#![forbid(unsafe_code)]\nconst TEXT: &str = \"#[ignore]\";").unwrap().is_empty());
+        assert!(
+            inspect_text("#![forbid(unsafe_code)]\nconst TEXT: &str = \"#[ignore]\";")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

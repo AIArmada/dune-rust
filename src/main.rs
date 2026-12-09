@@ -43,7 +43,9 @@ fn run() -> Result<(), String> {
     }
     match command.as_str() {
         "help" | "--help" | "-h" => {
-            println!("cargo dune <check|inventory [resource]|rules|ci> [--manifest-path Cargo.toml]");
+            println!(
+                "cargo dune <check|inventory [resource]|rules|ci> [--manifest-path Cargo.toml]"
+            );
             return Ok(());
         }
         "rules" => {
@@ -110,12 +112,16 @@ fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
             "warnings",
         ],
     )?;
-    cargo(root, &["test", "--workspace", "--all-features", "--all-targets"])?;
+    cargo(
+        root,
+        &["test", "--workspace", "--all-features", "--all-targets"],
+    )?;
     if metadata.members().any(|package| {
         package.targets.iter().any(|target| {
-            target.kind.iter().any(|kind| {
-                matches!(kind.as_str(), "lib" | "rlib" | "proc-macro")
-            })
+            target
+                .kind
+                .iter()
+                .any(|kind| matches!(kind.as_str(), "lib" | "rlib" | "proc-macro"))
         })
     }) {
         cargo(root, &["test", "--workspace", "--all-features", "--doc"])?;
