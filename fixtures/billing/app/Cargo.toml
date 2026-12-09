@@ -10,7 +10,11 @@ name = "app"
 laravel = { package = "laravel-rust", version = "0.3", default-features = false }
 billing = { path = "../billing" }
 billing-api = { path = "../billing-api" }
-reporting = { path = "../reporting" }
+reporting = { path = "../reporting", optional = true }
+
+[features]
+default = ["reports"]
+reports = ["dep:reporting"]
 
 [package.metadata.dune]
 schema = 1

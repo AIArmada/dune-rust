@@ -65,7 +65,7 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [x] Author feature-map validation and verification journeys with safe paths, literal argv, cleanup and nonempty evidence; CI pending.
 - [x] Author native Laravel route:list JSON snapshot and compare; CI pending.
 - [x] Author native console list snapshot/compare and executable Laravel route journey success/failure cleanup smoke; CI pending.
-- [ ] Verify production builds have no Dune runtime dependency and compare relevant feature configurations.
+- [x] Author default/minimal/all-feature production release-build and dependency/route matrix with a real optional Laravel provider; exact-head CI pending.
 
 ## Wave 5 — performance and adoption
 
@@ -74,7 +74,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [x] Author independent seed-copy/context ablation harness and deterministic smoke oracle; CI pending. Real agent efficacy and externally sandboxed execution remain unmeasured.
 - [x] Inspect pinned AIArmada/games native source and author read-only adoption diagnostic trial in CI; verification pending.
 - [ ] Complete actual consumer adoption after generated modules, Redis and native ORM scope are supported.
-- [ ] Complete docs, MIT licensing, lockfile, release workflow, supported toolchain matrix, reproducible installation and security review.
+- [x] Author non-publishing release readiness, minimum/stable Linux toolchain and packaged CLI installation checks; exact-head CI pending.
+- [ ] Complete security review, broader platform proof and approved release; publication remains disabled.
 
 ## Definition of done
 

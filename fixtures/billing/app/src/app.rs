@@ -3,15 +3,16 @@ use billing_api::IssueInvoice;
 use laravel::{Application, foundation::ApplicationBuilder};
 
 pub fn configure() -> ApplicationBuilder {
-    Application::configure()
-        .with_providers(|providers| {
-            providers.add(reporting::service_provider());
-        })
-        .with_routing(|routing, _| {
-            routing.api(|route| {
-                route.get("/invoice", invoice);
-            });
-        })
+    let builder = Application::configure();
+    #[cfg(feature = "reports")]
+    let builder = builder.with_providers(|providers| {
+        providers.add(reporting::service_provider());
+    });
+    builder.with_routing(|routing, _| {
+        routing.api(|route| {
+            route.get("/invoice", invoice);
+        });
+    })
 }
 
 async fn invoice() -> String {
