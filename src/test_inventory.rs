@@ -11,6 +11,7 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Suite {
     key: String,
+    doctest: bool,
     tests: Vec<String>,
 }
 
@@ -59,7 +60,7 @@ impl Executable {
 
     fn discover(&mut self) -> Result<(), String> {
         self.suite.tests =
-            list_output(&self.invoke(&["--list", "--format", "terse", "--color", "never"])?)?;
+            list_output(&self.invoke(&["--list", "--format", "terse", "--color", "never"])?, self.suite.doctest)?;
         let ignored = list_output(&self.invoke(&[
             "--ignored",
             "--list",
@@ -67,7 +68,7 @@ impl Executable {
             "terse",
             "--color",
             "never",
-        ])?)?;
+        ])?, self.suite.doctest)?;
         if !ignored.is_empty() {
             return Err(format!(
                 "{}: ignored tests: {}",
@@ -112,9 +113,10 @@ fn rustdoc_timing(line: &str) -> bool {
     })
 }
 
-fn list_output(output: &str) -> Result<Vec<String>, String> {
+fn list_output(output: &str, doctest: bool) -> Result<Vec<String>, String> {
     let mut tests = BTreeSet::new();
-    let mut summary = None;
+    let mut summaries = 0;
+    let mut total = 0usize;
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
         if rustdoc_timing(line) {
             continue;
@@ -136,21 +138,17 @@ fn list_output(output: &str) -> Result<Vec<String>, String> {
             .strip_suffix(" tests, 0 benchmarks")
             .or_else(|| line.strip_suffix(" test, 0 benchmarks"))
         {
-            if summary
-                .replace(
-                    count
-                        .parse::<usize>()
-                        .map_err(|_| "invalid test listing count")?,
-                )
-                .is_some()
-            {
+            summaries += 1;
+            if !doctest && summaries > 1 {
                 return Err("duplicate test listing summary".into());
             }
+            let count = count.parse::<usize>().map_err(|_| "invalid test listing count")?;
+            total = total.checked_add(count).ok_or("test listing count overflow")?;
         } else {
             return Err(format!("unexpected libtest listing output: {line}"));
         }
     }
-    if summary.is_some_and(|count| count != tests.len()) {
+    if summaries > 0 && total != tests.len() {
         return Err("test listing summary does not match discovered identities".into());
     }
     Ok(tests.into_iter().collect())
@@ -226,6 +224,7 @@ fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> 
             cwd,
             suite: Suite {
                 key: key.clone(),
+                doctest: false,
                 tests: Vec::new(),
             },
         };
@@ -262,6 +261,7 @@ fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> 
                     cwd: metadata.workspace_root.clone(),
                     suite: Suite {
                         key: key.clone(),
+                        doctest: true,
                         tests: Vec::new(),
                     },
                 };
@@ -304,13 +304,22 @@ fn assignments(
     shard: usize,
     total: usize,
 ) -> Result<BTreeMap<String, Vec<String>>, String> {
-    let count = suites.iter().map(|suite| suite.tests.len()).sum::<usize>();
+    let count = suites.iter().map(|suite| if suite.doctest { usize::from(!suite.tests.is_empty()) } else { suite.tests.len() }).sum::<usize>();
     if shard == 0 || total == 0 || shard > total || total > count {
-        return Err(format!("invalid shard {shard}/{total} for {count} tests"));
+        return Err(format!("invalid shard {shard}/{total} for {count} independently executable groups"));
     }
     let mut selected = BTreeMap::new();
     let mut index = 0;
     for suite in suites {
+        if suite.doctest {
+            if !suite.tests.is_empty() {
+                if index % total == shard - 1 {
+                    selected.insert(suite.key.clone(), suite.tests.clone());
+                }
+                index += 1;
+            }
+            continue;
+        }
         for name in &suite.tests {
             if index % total == shard - 1 {
                 selected
@@ -355,56 +364,63 @@ fn validate_inventory(inventory: &Inventory) -> Result<(), String> {
     Ok(())
 }
 
-fn verify_stdout(stdout: &str, expected: &[String], full_count: usize) -> Result<(), String> {
+fn verify_stdout(stdout: &str, expected: &[String], full_count: usize, doctest: bool) -> Result<(), String> {
     let expected: BTreeSet<_> = expected.iter().map(String::as_str).collect();
+    if expected.len() > full_count || (doctest && expected.len() != full_count) {
+        return Err("invalid test assignment".into());
+    }
     let mut actual = BTreeSet::new();
     let mut summaries = 0;
-    for line in stdout
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-    {
-        if rustdoc_timing(line) {
+    let mut passed = 0usize;
+    let mut filtered = 0usize;
+    let mut group_count = 0usize;
+    let mut running = None;
+    for line in stdout.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if doctest && rustdoc_timing(line) {
             continue;
         }
         if let Some(summary) = line.strip_prefix("test result: ok. ") {
             summaries += 1;
             let fields: Vec<_> = summary.split(';').map(str::trim).collect();
-            let required = [
-                format!("{} passed", expected.len()),
-                "0 failed".into(),
-                "0 ignored".into(),
-                "0 measured".into(),
-                format!("{} filtered out", full_count - expected.len()),
-            ];
-            if fields.len() < required.len()
-                || !fields
-                    .iter()
-                    .zip(&required)
-                    .all(|(actual, expected)| *actual == expected.as_str())
+            let parse = |index: usize, suffix: &str| -> Result<usize, String> {
+                fields.get(index).and_then(|value| value.strip_suffix(suffix)).and_then(|value| value.parse::<usize>().ok()).ok_or_else(|| format!("invalid libtest summary: {line}"))
+            };
+            let group_passed = parse(0, " passed")?;
+            let group_filtered = parse(4, " filtered out")?;
+            if fields.get(1..4) != Some(&["0 failed", "0 ignored", "0 measured"][..])
+                || group_passed != group_count
+                || running.take() != Some(group_passed)
+                || (!doctest && summaries != 1)
+                || (doctest && group_filtered != 0)
             {
-                return Err(format!(
-                    "libtest summary does not match expected execution: {line}"
-                ));
+                return Err(format!("libtest summary does not match expected execution: {line}"));
             }
-        } else if let Some(name) = line
-            .strip_prefix("test ")
-            .and_then(|line| line.strip_suffix(" ... ok"))
-        {
-            if !expected.contains(name) || !actual.insert(name) {
+            passed = passed.checked_add(group_passed).ok_or("test count overflow")?;
+            filtered = filtered.checked_add(group_filtered).ok_or("test count overflow")?;
+            group_count = 0;
+        } else if let Some(count) = line.strip_prefix("running ").and_then(|line| line.strip_suffix(" tests").or_else(|| line.strip_suffix(" test"))) {
+            if running.replace(count.parse::<usize>().map_err(|_| "invalid running test count")?).is_some() {
+                return Err("test group began before its predecessor finished".into());
+            }
+        } else if let Some(name) = line.strip_prefix("test ").and_then(|line| line.strip_suffix(" ... ok")) {
+            if running.is_none() || !expected.contains(name) || !actual.insert(name) {
                 return Err(format!("unexpected or duplicate test execution {name}"));
             }
-        } else if !line.starts_with("running ") {
+            group_count += 1;
+        } else {
             return Err(format!("unexpected libtest output: {line}"));
         }
     }
-    if summaries != 1 || actual != expected {
+    if summaries == 0 || running.is_some() || group_count != 0 || actual != expected || passed != expected.len() || filtered != full_count - expected.len() {
         return Err("missing or mismatched libtest executions".into());
     }
     Ok(())
 }
 
-fn chunks(tests: &[String]) -> Vec<&[String]> {
+fn chunks(tests: &[String], doctest: bool) -> Vec<&[String]> {
+    if doctest {
+        return vec![tests];
+    }
     let mut result = Vec::new();
     let mut start = 0;
     let mut bytes = 0;
@@ -431,11 +447,15 @@ fn execute(
         let Some(tests) = selected.get(&executable.suite.key) else {
             continue;
         };
-        for batch in chunks(tests) {
-            let mut args = vec!["--format", "pretty", "--color", "never", "--exact"];
-            args.extend(batch.iter().map(String::as_str));
+        for batch in chunks(tests, executable.suite.doctest) {
+            let mut args = vec!["--format", "pretty", "--color", "never"];
+            if !executable.suite.doctest {
+                args.push("--exact");
+                args.extend(batch.iter().map(String::as_str));
+            }
             let stdout = executable.invoke(&args)?;
-            verify_stdout(&stdout, batch, executable.suite.tests.len())?;
+            verify_stdout(&stdout, batch, executable.suite.tests.len(), executable.suite.doctest)
+                .map_err(|error| format!("{}: {error}\n{stdout}", executable.suite.key))?;
             executions.push(Execution {
                 suite: executable.suite.key.clone(),
                 sha256: evidence::digest(stdout.as_bytes()),
@@ -454,7 +474,7 @@ fn reconcile_receipt(inventory: &Inventory, hash: &str, receipt: &Receipt) -> Re
     let mut expected_batches = Vec::new();
     for suite in &inventory.suites {
         if let Some(tests) = selected.get(&suite.key) {
-            expected_batches.extend(chunks(tests).into_iter().map(|batch| (suite, batch)));
+            expected_batches.extend(chunks(tests, suite.doctest).into_iter().map(|batch| (suite, batch)));
         }
     }
     if expected_batches.len() != receipt.executions.len() {
@@ -466,7 +486,7 @@ fn reconcile_receipt(inventory: &Inventory, hash: &str, receipt: &Receipt) -> Re
         {
             return Err("receipt batch identity or output digest mismatch".into());
         }
-        verify_stdout(&execution.stdout, tests, suite.tests.len())?;
+        verify_stdout(&execution.stdout, tests, suite.tests.len(), suite.doctest)?;
     }
     Ok(())
 }
@@ -569,11 +589,11 @@ mod tests {
     fn detects_omissions_ignored_tests_and_forged_summary() {
         let names = vec!["a".into(), "b".into()];
         let valid = "running 2 tests\ntest a ... ok\ntest b ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s\n";
-        assert!(verify_stdout(valid, &names, 3).is_ok());
-        assert!(verify_stdout(&valid.replace("test b ... ok\n", ""), &names, 3).is_err());
-        assert!(verify_stdout(&valid.replace("0 ignored", "1 ignored"), &names, 3).is_err());
+        assert!(verify_stdout(valid, &names, 3, false).is_ok());
+        assert!(verify_stdout(&valid.replace("test b ... ok\n", ""), &names, 3, false).is_err());
+        assert!(verify_stdout(&valid.replace("0 ignored", "1 ignored"), &names, 3, false).is_err());
         assert!(
-            verify_stdout(&valid.replace("test b ... ok", "test a ... ok"), &names, 3).is_err()
+            verify_stdout(&valid.replace("test b ... ok", "test a ... ok"), &names, 3, false).is_err()
         );
     }
 
@@ -582,10 +602,12 @@ mod tests {
         let suites = vec![
             Suite {
                 key: "a".into(),
+                doctest: false,
                 tests: vec!["a".into(), "b".into(), "c".into()],
             },
             Suite {
                 key: "b".into(),
+                doctest: false,
                 tests: vec!["d".into()],
             },
         ];
@@ -598,17 +620,41 @@ mod tests {
     }
 
     #[test]
+    fn rustdoc_runs_as_an_atomic_suite_and_reconciles_multiple_groups() {
+        let suite = Suite {
+            key: "doc".into(),
+            doctest: true,
+            tests: vec!["a".into(), "b".into()],
+        };
+        let ordinary = Suite {
+            key: "unit".into(),
+            doctest: false,
+            tests: vec!["c".into()],
+        };
+        let suites = [suite, ordinary];
+        assert_eq!(assignments(&suites, 1, 2).unwrap()["doc"], ["a", "b"]);
+        assert_eq!(assignments(&suites, 2, 2).unwrap()["unit"], ["c"]);
+        let list = "a: test\n1 test, 0 benchmarks\nb: test\n1 test, 0 benchmarks\n";
+        assert_eq!(list_output(list, true).unwrap(), ["a", "b"]);
+        assert!(list_output(list, false).is_err());
+        let output = "running 1 test\ntest a ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\nrunning 1 test\ntest b ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+        assert!(verify_stdout(output, &suites[0].tests, 2, true).is_ok());
+        assert!(verify_stdout(&output.replace("test b ... ok\n", ""), &suites[0].tests, 2, true).is_err());
+        assert!(verify_stdout(&output.replace("0 filtered out", "1 filtered out"), &suites[0].tests, 2, true).is_err());
+    }
+
+    #[test]
     fn parses_libtest_listing_and_rejects_custom_outputs() {
-        assert_eq!(list_output("b: test\na: test\n").unwrap(), ["a", "b"]);
-        assert!(list_output("a: test\na: test\n").is_err());
-        assert!(list_output("arbitrary harness output").is_err());
-        assert!(list_output("a: benchmark").is_err());
+        assert_eq!(list_output("b: test\na: test\n", false).unwrap(), ["a", "b"]);
+        assert!(list_output("a: test\na: test\n", false).is_err());
+        assert!(list_output("arbitrary harness output", false).is_err());
+        assert!(list_output("a: benchmark", false).is_err());
         assert!(rustdoc_timing(
             "all doctests ran in 0.27s; merged doctests compilation took 0.27s"
         ));
         assert!(!rustdoc_timing(
             "all doctests ran in invalid; merged doctests compilation took 0.27s"
         ));
-        assert!(list_output("a: test\n2 tests, 0 benchmarks").is_err());
+        assert!(list_output("a: test\n2 tests, 0 benchmarks", false).is_err());
     }
 }

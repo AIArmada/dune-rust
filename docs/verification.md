@@ -26,3 +26,5 @@ Run cargo dune benchmark 5 --manifest-path Cargo.toml. It reports full architect
 ## Console contract snapshots
 
 Laravel 0.3's native list command renders Clap help rather than a JSON list. cargo dune commands:snapshot target/commands-before.txt --manifest-path <app/Cargo.toml> captures the uncolored native help, and commands:compare compares the full text with only trailing whitespace and line endings normalized. The comparison includes command identities and descriptions. It is intentionally not a fabricated JSON command registry.
+
+Native rustdoc suites are indivisible execution groups. Rustdoc's internal merged/unmerged harnesses may not honor a libtest exact-name filter consistently; run the package's full doctest suite and reconcile every discovered name, aggregate counts, zero filtered/ignored/failed tests, and all group summaries. Ordinary libtest binaries remain shardable by individual test identity.

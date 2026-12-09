@@ -43,25 +43,28 @@ jobs:
       matrix:
         include:
           - profile: default
+            toolchain: stable
             flags: ""
             reports: "true"
           - profile: minimal
+            toolchain: "1.99.0"
             flags: "--no-default-features"
             reports: "false"
           - profile: all
+            toolchain: stable
             flags: "--all-features"
             reports: "true"
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
       - name: Production graph and release build
         env:
           PROFILE_FLAGS: ${{ matrix.flags }}
           EXPECT_REPORTS: ${{ matrix.reports }}
         run: |
-          cargo +stable tree --locked --manifest-path fixtures/billing/Cargo.toml -p billing-app --edges normal,build $PROFILE_FLAGS > production-graph.txt
+          cargo +${{ matrix.toolchain }} tree --locked --manifest-path fixtures/billing/Cargo.toml -p billing-app --edges normal,build $PROFILE_FLAGS > production-graph.txt
           if grep -q aiarmada-dune production-graph.txt; then exit 1; fi
           if [ "$EXPECT_REPORTS" = true ]; then grep -q 'reporting v' production-graph.txt; else ! grep -q 'reporting v' production-graph.txt; fi
-          cargo +stable run --locked --release --manifest-path fixtures/billing/Cargo.toml -p billing-app $PROFILE_FLAGS -- route:list --json -v > production-routes.json
+          cargo +${{ matrix.toolchain }} run --locked --release --manifest-path fixtures/billing/Cargo.toml -p billing-app $PROFILE_FLAGS -- route:list --json -v > production-routes.json
           python3 -c 'import json,os; rows=json.load(open("production-routes.json")); assert any("/invoice" in str(row) for row in rows); assert any("/reports" in str(row) for row in rows) == (os.environ["EXPECT_REPORTS"] == "true")'
