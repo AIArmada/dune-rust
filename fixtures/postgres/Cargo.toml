@@ -25,8 +25,8 @@ owns = ["table:invoices", "table:invoice_lines", "table:invoice_links", "redis-p
 
 "table:invoice_lines" = ["src/features/billing/actions.rs#clear_lines"]
 "table:invoice_links" = ["src/features/billing/actions.rs#link", "src/features/billing/actions.rs#unlink"]
-"redis-prefix:billing" = ["src/features/billing/actions.rs#reserve"]
-"redis-prefix:billing-local" = ["src/features/billing/actions.rs#reserve"]
+"redis-prefix:billing" = ["src/features/billing/actions.rs#reserve_key"]
+"redis-prefix:billing-local" = ["src/features/billing/actions.rs#reserve_key"]
 
 [package.metadata.dune.features.accounts]
 owns = ["table:accounts"]

@@ -40,6 +40,13 @@ with tempfile.TemporaryDirectory(prefix="dune-postgres-negative-") as directory:
     actions.write_text(original)
     subprocess.run([str(binary), "check"], cwd=root, check=True)
 
+    actions.write_text(original.replace("reserve_key(&key).await", 'reserve_key("foreign:1").await'))
+    result = subprocess.run([str(binary), "check", "--json"], cwd=root, capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout
+    assert any(f["rule"] == "write-owner" for f in json.loads(result.stdout)["diagnostics"])
+    actions.write_text(original)
+    subprocess.run([str(binary), "check"], cwd=root, check=True)
+
     original_manifest = manifest.read_text()
     revoked = original_manifest.replace(', "src/features/billing/actions.rs#remove"', '')
     assert revoked != original_manifest

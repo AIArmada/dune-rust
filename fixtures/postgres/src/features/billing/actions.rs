@@ -62,6 +62,10 @@ const RESERVE: &str = "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end r
 
 pub(super) async fn reserve(id: i64) -> laravel::Result<bool> {
     let key = reservation_key(id);
+    reserve_key(&key).await
+}
+
+async fn reserve_key(key: &str) -> laravel::Result<bool> {
     let reserved: i64 = redis::default_connection()?
         .eval(RESERVE)
         .key(key)

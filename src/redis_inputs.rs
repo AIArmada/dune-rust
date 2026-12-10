@@ -384,7 +384,6 @@ impl Calls<'_> {
             if self.candidates.contains_key(&resolved) {
                 return vec![resolved];
             }
-            return Vec::new();
         }
         let Some(name) = path.segments.last().map(|part| part.ident.to_string()) else {
             return Vec::new();
@@ -406,6 +405,19 @@ impl Calls<'_> {
             for path in self.possible(&path) {
                 self.observed.entry(path).or_default().escaped = true;
             }
+        }
+    }
+
+    fn escape_renames(&mut self, tree: &UseTree) {
+        match tree {
+            UseTree::Path(path) => self.escape_renames(&path.tree),
+            UseTree::Rename(rename) => self.escape_name(&rename.ident.to_string()),
+            UseTree::Group(group) => {
+                for item in &group.items {
+                    self.escape_renames(item);
+                }
+            }
+            UseTree::Name(_) | UseTree::Glob(_) => {}
         }
     }
 
@@ -491,6 +503,8 @@ impl<'ast> Visit<'ast> for Calls<'_> {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         if !matches!(item.vis, syn::Visibility::Inherited) {
             self.escape_use(&item.tree);
+        } else {
+            self.escape_renames(&item.tree);
         }
     }
 
@@ -503,7 +517,13 @@ impl<'ast> Visit<'ast> for Calls<'_> {
         }) {
             return;
         }
-        syn::visit::visit_item_mod(self, item);
+        if item.content.is_some() {
+            let previous = std::mem::replace(&mut self.scope, Scope::unresolved());
+            let inputs = std::mem::take(&mut self.inputs);
+            syn::visit::visit_item_mod(self, item);
+            self.scope = previous;
+            self.inputs = inputs;
+        }
     }
 
     fn visit_block(&mut self, block: &'ast syn::Block) {

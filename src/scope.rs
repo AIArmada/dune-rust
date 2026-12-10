@@ -20,6 +20,13 @@ pub fn module_path(relative: &str) -> Option<Vec<String>> {
 }
 
 impl Scope {
+    pub fn unresolved() -> Self {
+        Self {
+            opaque: true,
+            ..Self::default()
+        }
+    }
+
     pub fn build(file: &syn::File, relative: &str) -> Self {
         let Some(module) = module_path(relative) else {
             return Self {
