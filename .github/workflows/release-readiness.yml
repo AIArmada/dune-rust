@@ -1,0 +1,98 @@
+name: Release readiness
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install packaged CLI (${{ matrix.toolchain }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ["1.99.0", stable]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install toolchain
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+      - name: Build archive and install from archive
+        run: |
+          rustup override set ${{ matrix.toolchain }}
+          cargo package --locked --no-verify
+          mkdir -p target/release-preflight/extracted
+          archive="$(find target/package -maxdepth 1 -type f -name 'aiarmada-dune-*.crate')"
+          test -n "$archive"
+          sha256sum "$archive"
+          tar -xzf "$archive" -C target/release-preflight/extracted
+          package="$(find target/release-preflight/extracted -mindepth 1 -maxdepth 1 -type d)"
+          test -f "$package/LICENSE"
+          test -f "$package/Cargo.lock"
+          cargo install --locked --path "$package" --root target/release-preflight/install
+          target/release-preflight/install/bin/cargo-dune --help
+          target/release-preflight/install/bin/cargo-dune rules
+      - name: Synthetic workspace scaling and duplicate ownership regression
+        if: matrix.toolchain == 'stable'
+        run: python3 fixtures/scaling/measure.py target/release-preflight/install/bin/cargo-dune
+  production:
+    name: Production dependency isolation (${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+            toolchain: stable
+            flags: ""
+            reports: "true"
+          - profile: minimal
+            toolchain: "1.99.0"
+            flags: "--no-default-features"
+            reports: "false"
+          - profile: all
+            toolchain: stable
+            flags: "--all-features"
+            reports: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Toolchain
+        run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+      - name: Production graph and release build
+        env:
+          PROFILE_FLAGS: ${{ matrix.flags }}
+          EXPECT_REPORTS: ${{ matrix.reports }}
+        run: |
+          cargo +${{ matrix.toolchain }} tree --locked --manifest-path fixtures/billing/Cargo.toml -p billing-app --edges normal,build $PROFILE_FLAGS > production-graph.txt
+          if grep -q aiarmada-dune production-graph.txt; then exit 1; fi
+          if [ "$EXPECT_REPORTS" = true ]; then grep -q 'reporting v' production-graph.txt; else ! grep -q 'reporting v' production-graph.txt; fi
+          cargo +${{ matrix.toolchain }} run --locked --release --manifest-path fixtures/billing/Cargo.toml -p billing-app $PROFILE_FLAGS -- route:list --json -v > production-routes.json
+          python3 -c 'import json,os; rows=json.load(open("production-routes.json")); assert any("/invoice" in str(row) for row in rows); assert any("/reports" in str(row) for row in rows) == (os.environ["EXPECT_REPORTS"] == "true")'
+
+  host:
+    name: Native host proof (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Native CLI and consumer verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+          cargo +stable test --locked --all-features
+          cargo +stable run --locked --bin cargo-dune -- check --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable test --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-features
+          cargo +stable install --locked --path . --root target/platform-install
+          $binary = if ($IsWindows) { "target/platform-install/bin/cargo-dune.exe" } else { "target/platform-install/bin/cargo-dune" }
+          & $binary rules

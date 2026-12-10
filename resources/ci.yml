@@ -1,0 +1,20 @@
+name: Dune
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+@SERVICES@    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install native Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+@SERVICE_CHECK@      - name: Install pinned Dune
+        run: cargo install --locked --git https://github.com/AIArmada/dune-rust --rev @REVISION@ aiarmada-dune
+      - name: Verify canonical Dune gate
+        run: cargo dune ci

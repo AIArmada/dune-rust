@@ -1,0 +1,287 @@
+use std::collections::{BTreeMap, BTreeSet};
+use syn::{Item, visit::Visit};
+
+#[derive(Clone, Default)]
+pub struct Scope {
+    module: Vec<String>,
+    imports: BTreeMap<String, Option<Vec<String>>>,
+    modules: BTreeSet<String>,
+    shadowed: BTreeSet<String>,
+    opaque: bool,
+}
+
+pub fn module_path(relative: &str) -> Option<Vec<String>> {
+    let mut parts: Vec<_> = relative.strip_prefix("src/")?.split('/').collect();
+    let file = parts.pop()?;
+    let stem = file.strip_suffix(".rs")?;
+    if !matches!(stem, "lib" | "main" | "mod") {
+        parts.push(stem);
+    }
+    Some(parts.into_iter().map(str::to_owned).collect())
+}
+
+impl Scope {
+    pub fn unresolved() -> Self {
+        Self {
+            opaque: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn build(file: &syn::File, relative: &str) -> Self {
+        let Some(module) = module_path(relative) else {
+            return Self {
+                opaque: true,
+                ..Self::default()
+            };
+        };
+        let mut scope = Self {
+            module,
+            ..Self::default()
+        };
+        for item in &file.items {
+            match item {
+                Item::Use(item) => {
+                    if item.attrs.is_empty() {
+                        scope.import(&item.tree, &mut Vec::new());
+                    } else {
+                        scope.opaque = true;
+                    }
+                }
+                Item::Mod(item) => {
+                    scope.modules.insert(item.ident.to_string());
+                }
+                _ => {}
+            }
+        }
+        scope
+    }
+
+    fn record(&mut self, name: String, path: Vec<String>) {
+        self.imports
+            .entry(name)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(path));
+    }
+
+    fn import(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.import(&path.tree, prefix);
+                prefix.pop();
+            }
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    self.import(item, prefix);
+                }
+            }
+            syn::UseTree::Name(name) => {
+                let mut path = prefix.clone();
+                let name = name.ident.to_string();
+                if name == "self" {
+                    if let Some(alias) = path.last().cloned() {
+                        self.record(alias, path);
+                    }
+                } else {
+                    path.push(name.clone());
+                    self.record(name, path);
+                }
+            }
+            syn::UseTree::Rename(rename) => {
+                let mut path = prefix.clone();
+                if rename.ident != "self" {
+                    path.push(rename.ident.to_string());
+                }
+                self.record(rename.rename.to_string(), path);
+            }
+            syn::UseTree::Glob(_) if prefix.as_slice() == ["laravel", "prelude"] => {}
+            syn::UseTree::Glob(_) => self.opaque = true,
+        }
+    }
+
+    fn qualified(&self, parts: &[String]) -> Option<Vec<String>> {
+        let (first, rest) = parts.split_first()?;
+        match first.as_str() {
+            "crate" => Some(rest.to_vec()),
+            "self" => Some(
+                self.module
+                    .iter()
+                    .cloned()
+                    .chain(rest.iter().cloned())
+                    .collect(),
+            ),
+            "super" => {
+                let up = parts
+                    .iter()
+                    .take_while(|part| part.as_str() == "super")
+                    .count();
+                let parent = self.module.len().checked_sub(up)?;
+                Some(
+                    self.module[..parent]
+                        .iter()
+                        .cloned()
+                        .chain(parts[up..].iter().cloned())
+                        .collect(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    pub fn resolve(&self, path: &syn::Path) -> Option<Vec<String>> {
+        if self.opaque || path.leading_colon.is_some() {
+            return None;
+        }
+        let parts: Vec<_> = path
+            .segments
+            .iter()
+            .map(|part| part.ident.to_string())
+            .collect();
+        if self.shadowed.contains(parts.first()?) {
+            return None;
+        }
+        if let Some(qualified) = self.qualified(&parts) {
+            return Some(qualified);
+        }
+        let (first, rest) = parts.split_first()?;
+        if let Some(import) = self.imports.get(first) {
+            let import = import.as_ref()?;
+            let mut resolved = self.qualified(import).or_else(|| {
+                self.modules.contains(import.first()?).then(|| {
+                    self.module
+                        .iter()
+                        .cloned()
+                        .chain(import.iter().cloned())
+                        .collect()
+                })
+            })?;
+            resolved.extend(rest.iter().cloned());
+            return Some(resolved);
+        }
+        if parts.len() > 1 && !self.modules.contains(first) {
+            return None;
+        }
+        Some(self.module.iter().cloned().chain(parts).collect())
+    }
+
+    pub fn native_model_member(&self, path: &syn::Path, name: &str) -> bool {
+        if self.opaque {
+            return false;
+        }
+        let parts: Vec<_> = path
+            .segments
+            .iter()
+            .map(|part| part.ident.to_string())
+            .collect();
+        let Some((first, rest)) = parts.split_first() else {
+            return false;
+        };
+        if self.shadowed.contains(first) {
+            return false;
+        }
+        if parts == ["laravel", "model", name] {
+            return !self.imports.contains_key(first) && !self.modules.contains(first);
+        }
+        let Some(Some(imported)) = self.imports.get(first) else {
+            return false;
+        };
+        imported
+            .iter()
+            .chain(rest)
+            .map(String::as_str)
+            .eq(["laravel", "model", name])
+    }
+
+    pub fn direct_imports(&self) -> Vec<(Vec<String>, Vec<String>)> {
+        self.imports
+            .keys()
+            .filter_map(|name| {
+                let target = self.resolve(&syn::parse_str(name).ok()?)?;
+                let mut alias = self.module.clone();
+                alias.push(name.clone());
+                (alias != target).then_some((alias, target))
+            })
+            .collect()
+    }
+
+    pub fn for_function(&self, function: &syn::ItemFn) -> Self {
+        #[derive(Default)]
+        struct LocalTypes {
+            opaque: bool,
+            generics: BTreeSet<String>,
+        }
+        impl<'ast> Visit<'ast> for LocalTypes {
+            fn visit_item(&mut self, _: &'ast Item) {
+                self.opaque = true;
+            }
+
+            fn visit_generic_param(&mut self, parameter: &'ast syn::GenericParam) {
+                if let syn::GenericParam::Type(ty) = parameter {
+                    self.generics.insert(ty.ident.to_string());
+                }
+            }
+        }
+        let mut local = LocalTypes::default();
+        local.visit_item_fn(function);
+        let mut scope = self.clone();
+        scope.opaque |= local.opaque;
+        scope.shadowed.extend(local.generics);
+        scope
+    }
+}
+
+pub fn canonical_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>, String> {
+    let by_path: BTreeMap<_, _> = files
+        .iter()
+        .map(|(path, file)| (path.as_str(), file))
+        .collect();
+    let mut modules = BTreeMap::new();
+    let root = if by_path.contains_key("src/lib.rs") {
+        "src/lib.rs"
+    } else if by_path.contains_key("src/main.rs") {
+        "src/main.rs"
+    } else {
+        return modules;
+    };
+    let mut pending = vec![(Vec::<String>::new(), root.to_owned())];
+    while let Some((module, path)) = pending.pop() {
+        let Some(file) = by_path.get(path.as_str()) else {
+            continue;
+        };
+        modules.insert(module.clone(), path);
+        let mut children = BTreeMap::<String, Option<&syn::ItemMod>>::new();
+        for item in &file.items {
+            let Item::Mod(item) = item else { continue };
+            children
+                .entry(item.ident.to_string())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(item));
+        }
+        for (name, item) in children {
+            let Some(item) = item else { continue };
+            if item.content.is_some()
+                || item.attrs.iter().any(|attr| {
+                    attr.path().is_ident("path")
+                        || attr.path().is_ident("cfg")
+                        || attr.path().is_ident("cfg_attr")
+                })
+            {
+                continue;
+            }
+            let mut child = module.clone();
+            child.push(name);
+            let stem = format!("src/{}", child.join("/"));
+            let candidates = [format!("{stem}.rs"), format!("{stem}/mod.rs")];
+            let mut found = candidates
+                .into_iter()
+                .filter(|candidate| by_path.contains_key(candidate.as_str()));
+            if let Some(path) = found.next()
+                && found.next().is_none()
+            {
+                pending.push((child, path));
+            }
+        }
+    }
+    modules
+}

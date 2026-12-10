@@ -1,0 +1,50 @@
+[package]
+name = "aiarmada-dune"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Agent-first development governance for Laravel Rust"
+repository = "https://github.com/AIArmada/dune-rust"
+readme = "README.md"
+keywords = ["laravel", "architecture", "agents", "governance"]
+categories = ["development-tools"]
+publish = false
+include = ["/src/", "/resources/", "/tests/", "/docs/", "/README.md", "/LICENSE", "/AGENTS.md", "/PLAN.md", "/Cargo.lock"]
+
+[lib]
+name = "aiarmada_dune"
+
+[[bin]]
+name = "cargo-dune"
+path = "src/main.rs"
+
+[features]
+default = []
+postgres = ["laravel/database-postgres"]
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "0.3", default-features = false }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+syn = { version = "2", features = ["full", "visit", "parsing"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[package.metadata.dune]
+schema = 1
+role = "tooling"
+
+[package.metadata.dune.dependencies]
+laravel-rust = "framework"
+clap = "pure"
+serde = "pure"
+serde_json = "pure"
+sha2 = "pure"
+syn = "pure"

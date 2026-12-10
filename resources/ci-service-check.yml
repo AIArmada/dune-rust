@@ -1,0 +1,5 @@
+      - name: Verify PostgreSQL 19
+        run: |
+          version="$(psql "$DATABASE_URL" -Atc 'SHOW server_version_num')"
+          test "$version" -ge 190000
+          test "$version" -lt 200000

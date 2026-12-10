@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "seed": "fixtures/evaluation/seed",
+  "prompt": "Write the uppercase contents of input.txt to result.txt.",
+  "adapter": [
+    "python3",
+    "{root}/fixtures/evaluation/smoke.py",
+    "adapter"
+  ],
+  "oracle": [
+    "python3",
+    "{root}/fixtures/evaluation/smoke.py",
+    "oracle"
+  ],
+  "repetitions": 1
+}

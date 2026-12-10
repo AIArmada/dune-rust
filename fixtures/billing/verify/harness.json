@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "journeys": {
+    "invoice": {
+      "launch": [
+        "python3",
+        "verify/journey.py",
+        "launch",
+        "invoice"
+      ],
+      "doctor": [
+        "python3",
+        "verify/journey.py",
+        "doctor",
+        "invoice"
+      ],
+      "drive": [
+        "python3",
+        "verify/journey.py",
+        "drive",
+        "invoice"
+      ],
+      "evidence": [
+        "python3",
+        "verify/journey.py",
+        "evidence",
+        "invoice"
+      ],
+      "cleanup": [
+        "python3",
+        "verify/journey.py",
+        "cleanup",
+        "invoice"
+      ],
+      "artifacts": [
+        "verify/evidence/invoice/result.json"
+      ]
+    },
+    "failure": {
+      "launch": [
+        "python3",
+        "verify/journey.py",
+        "launch",
+        "failure"
+      ],
+      "doctor": [
+        "python3",
+        "verify/journey.py",
+        "doctor",
+        "failure"
+      ],
+      "drive": [
+        "python3",
+        "verify/journey.py",
+        "fail",
+        "failure"
+      ],
+      "evidence": [
+        "python3",
+        "verify/journey.py",
+        "evidence",
+        "failure"
+      ],
+      "cleanup": [
+        "python3",
+        "verify/journey.py",
+        "cleanup",
+        "failure"
+      ],
+      "artifacts": [
+        "verify/evidence/failure/result.json"
+      ]
+    }
+  }
+}
