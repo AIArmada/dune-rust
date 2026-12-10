@@ -582,7 +582,8 @@ impl Checker<'_> {
                     let receiver = input.call(Expr::parse_without_eager_brace)?;
                     let content;
                     syn::braced!(content in input);
-                    let _ = content.parse_terminated(|input| input.parse::<Expr>(), syn::Token![,])?;
+                    let _ =
+                        content.parse_terminated(|input| input.parse::<Expr>(), syn::Token![,])?;
                     Ok(receiver)
                 });
                 let table = target.ok().and_then(|receiver| {
