@@ -527,6 +527,31 @@ impl<'ast> Visit<'ast> for Schema<'_> {
 
 fn inspect(file: &syn::File, owns: &dyn Fn(&str) -> bool) -> BTreeSet<String> {
     let mut findings = BTreeSet::new();
+    if let [Item::Macro(item)] = file.items.as_slice()
+        && item.attrs.is_empty()
+        && item.ident.is_none()
+        && item.mac.tokens.is_empty()
+        && file.attrs.is_empty()
+    {
+        let parts: Vec<_> = item.mac.path.segments.iter().map(|part| part.ident.to_string()).collect();
+        let names: Vec<_> = parts.iter().map(String::as_str).collect();
+        let tables: &[&str] = match names.as_slice() {
+            ["laravel", "cache", "tables"] => &["cache", "cache_locks"],
+            ["laravel", "feature", "table"] => &["features"],
+            ["laravel", "queue", "tables"] => &["jobs", "failed_jobs", "job_batches", "job_batch_jobs"],
+            ["laravel", "session", "table"] => &["sessions"],
+            ["laravel", "workflow", "tables"] => &["workflow_runs", "workflow_steps", "workflow_waits", "workflow_resumes", "workflow_attributes"],
+            _ => &[],
+        };
+        if !tables.is_empty() {
+            for table in tables {
+                if !owns(&format!("table:{table}")) {
+                    findings.insert(format!("migration targets unowned table {table}"));
+                }
+            }
+            return findings;
+        }
+    }
     let mut entry = None;
     for item in &file.items {
         match item {
@@ -663,6 +688,30 @@ mod tests {
         inspect(&syn::parse_file(&source).unwrap(), &|resource| {
             resource == "table:invoices"
         })
+    }
+
+    #[test]
+    fn native_framework_table_macros_require_every_expanded_table_owner() {
+        for (source, tables) in [
+            ("laravel::cache::tables!();", vec!["cache", "cache_locks"]),
+            ("laravel::queue::tables!();", vec!["jobs", "failed_jobs", "job_batches", "job_batch_jobs"]),
+            ("laravel::feature::table!();", vec!["features"]),
+            ("laravel::session::table!();", vec!["sessions"]),
+            ("laravel::workflow::tables!();", vec!["workflow_runs", "workflow_steps", "workflow_waits", "workflow_resumes", "workflow_attributes"]),
+        ] {
+            let file = syn::parse_file(source).unwrap();
+            assert!(inspect(&file, &|_| true).is_empty());
+            for table in tables {
+                assert_eq!(inspect(&file, &|resource| resource != format!("table:{table}")), BTreeSet::from([format!("migration targets unowned table {table}")]));
+            }
+        }
+        for source in [
+            "laravel::cache::tables!(custom);",
+            "other::cache::tables!();",
+            "laravel::cache::tables!(); fn extra() {}",
+        ] {
+            assert!(!inspect(&syn::parse_file(source).unwrap(), &|_| true).is_empty());
+        }
     }
 
     #[test]

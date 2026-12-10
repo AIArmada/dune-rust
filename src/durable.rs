@@ -13,7 +13,7 @@ enum Domain {
     Redis,
 }
 
-fn domain_path(path: &Path) -> Option<(Domain, String)> {
+fn domain_path(path: &Path, scope: &crate::scope::Scope) -> Option<(Domain, String)> {
     let names: Vec<_> = path
         .segments
         .iter()
@@ -22,6 +22,9 @@ fn domain_path(path: &Path) -> Option<(Domain, String)> {
     let parts = if names.first().is_some_and(|name| name == "laravel") {
         &names[1..]
     } else {
+        if path.leading_colon.is_none() && scope.local_module(path) {
+            return None;
+        }
         &names[..]
     };
     match parts {
@@ -873,6 +876,9 @@ impl Checker<'_> {
                 }
             }
             UseTree::Glob(_) => {
+                if prefix.as_slice() == ["laravel", "prelude"] {
+                    return;
+                }
                 if prefix.iter().any(|name| {
                     matches!(
                         name.as_str(),
@@ -887,6 +893,9 @@ impl Checker<'_> {
             }
             UseTree::Name(name) => {
                 let name = name.ident.to_string();
+                if matches!(prefix.first().map(String::as_str), Some("crate" | "self" | "super")) {
+                    return;
+                }
                 let domain = prefix.iter().rev().find_map(|part| match part.as_str() {
                     "db" => Some(Domain::Db),
                     "cache" => Some(Domain::Cache),
@@ -993,7 +1002,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     return;
                 }
                 if let Expr::Path(path) = unwrap(&call.func)
-                    && let Some((domain, name)) = domain_path(&path.path)
+                    && let Some((domain, name)) = domain_path(&path.path, &self.model_scope)
                 {
                     self.native_call(domain, &name, &call.args, &methods);
                     for arg in &call.args {
@@ -1016,7 +1025,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     }
                     return;
                 }
-                if let Some((Domain::Db, name)) = domain_path(&expression.mac.path) {
+                if let Some((Domain::Db, name)) = domain_path(&expression.mac.path, &self.model_scope) {
                     if name == "query" {
                         self.raw_query(&expression.mac, &methods);
                         for method in methods {
@@ -1055,7 +1064,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             return;
         }
         if mac.path.is_ident("values")
-            || domain_path(&mac.path)
+            || domain_path(&mac.path, &self.model_scope)
                 .is_some_and(|(domain, name)| domain == Domain::Db && name == "values")
         {
             match syn::parse_str::<Expr>(&format!("DuneValues {{ {} }}", mac.tokens)) {
@@ -1066,7 +1075,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             }
             return;
         }
-        if domain_path(&mac.path).is_some_and(|(domain, name)| {
+        if domain_path(&mac.path, &self.model_scope).is_some_and(|(domain, name)| {
             domain == Domain::Db && matches!(name.as_str(), "query" | "raw")
         }) {
             self.findings
@@ -1097,7 +1106,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 );
             }
         }
-        if domain_path(&path.path).is_some_and(|(domain, name)| {
+        if domain_path(&path.path, &self.model_scope).is_some_and(|(domain, name)| {
             if domain == Domain::Redis {
                 return true;
             }
@@ -1214,6 +1223,25 @@ mod tests {
             &|writer| writer == Some("src/actions.rs#issue"),
             &crate::orm::Models::default(),
         )
+    }
+
+    #[test]
+    fn canonical_native_prelude_and_local_storage_modules_are_not_durable_facades() {
+        for code in [
+            "use laravel::prelude::*; fn handle() {}",
+            "mod storage; fn handle() { storage::change(key); }",
+            "use super::storage; fn handle() { storage::read(key); }",
+        ] {
+            assert!(evaluate(code).is_empty(), "{code}");
+        }
+        for code in [
+            "use laravel::prelude::*; fn handle() { laravel::storage::disk(\"billing\").put(key, value); }",
+            "mod storage; fn handle() { laravel::storage::disk(\"billing\").put(key, value); }",
+            "use laravel::storage::*; fn handle() {}",
+            "use laravel::*; fn handle() {}",
+        ] {
+            assert!(!evaluate(code).is_empty(), "{code}");
+        }
     }
 
     #[test]

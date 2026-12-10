@@ -95,6 +95,7 @@ impl Scope {
                 }
                 self.record(rename.rename.to_string(), path);
             }
+            syn::UseTree::Glob(_) if prefix.as_slice() == ["laravel", "prelude"] => {}
             syn::UseTree::Glob(_) => self.opaque = true,
         }
     }
@@ -126,6 +127,18 @@ impl Scope {
             }
             _ => None,
         }
+    }
+
+    pub fn local_module(&self, path: &syn::Path) -> bool {
+        let Some(first) = path.segments.first().map(|segment| segment.ident.to_string()) else {
+            return false;
+        };
+        if let Some(import) = self.imports.get(&first) {
+            return import.as_ref().is_some_and(|parts| {
+                matches!(parts.first().map(String::as_str), Some("crate" | "self" | "super"))
+            });
+        }
+        self.modules.contains(&first)
     }
 
     pub fn resolve(&self, path: &syn::Path) -> Option<Vec<String>> {

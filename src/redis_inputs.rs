@@ -50,6 +50,14 @@ impl<'ast> Visit<'ast> for Names {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if let UseTree::Path(root) = &item.tree
+            && root.ident == "laravel"
+            && let UseTree::Path(prelude) = &*root.tree
+            && prelude.ident == "prelude"
+            && matches!(&*prelude.tree, UseTree::Glob(_))
+        {
+            return;
+        }
         self.imported(&item.tree);
     }
 

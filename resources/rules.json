@@ -107,13 +107,14 @@
     {
       "id": "write-owner",
       "summary": "Authorize supported native durable writes by exact owner and writer",
-      "proof": "Literal direct Laravel db table, cache store, storage disk and supported SQL terminals mapped to exact feature-owned file#function declarations",
+      "proof": "Literal direct Laravel db table, cache store, storage disk and supported SQL terminals mapped to exact feature-owned file#function declarations; native prelude and statically local module paths distinguished from framework durable facades",
       "limits": "No general Rust type/call graph, ORM receiver inference, raw driver or opaque macro expansion proof; only recognized call forms and bounded SQL subset",
       "remediation": "Use declared owning action or persistence functions and literal native resource chains",
       "fixtures": [
         "durable::tests::permits_literal_native_table_and_named_store_owned_writes",
         "durable::tests::rejects_foreign_targets_and_undeclared_writers",
-        "durable::tests::rejects_opaque_handles_retargeting_aliases_and_nested_function_bypass"
+        "durable::tests::rejects_opaque_handles_retargeting_aliases_and_nested_function_bypass",
+        "durable::tests::canonical_native_prelude_and_local_storage_modules_are_not_durable_facades"
       ]
     },
     {
@@ -204,14 +205,15 @@
     {
       "id": "migration-owner",
       "summary": "Native migration schema targets must belong to the package",
-      "proof": "Conventional and literal registered migration directories; literal create/alter/drop/rename on explicit Transaction or Connection references; bounded blueprint operations and explicit owned foreign keys",
+      "proof": "Conventional and literal registered migration directories; literal create/alter/drop/rename on explicit Transaction or Connection references; bounded blueprint operations and explicit owned foreign keys; exact standalone native Laravel cache/queue/session/feature/workflow table macros mapped to every fixed table",
       "limits": "No full physical schema, arbitrary blueprint expressions, raw migration SQL, opaque registrations or opaque macro proof; recognized unsupported receiver and builder forms rejected",
       "remediation": "Use native literal schema operations in the owning package and extend proof for unsupported migrations",
       "fixtures": [
         "migrations::tests::native_migrations_require_owned_literal_tables",
         "migrations::tests::rejects_raw_migration_sql_handles_and_opaque_macros",
         "migrations::tests::discovers_custom_native_migration_paths_and_rejects_opaque_registration",
-        "migrations::tests::native_blueprint_relationships_require_explicit_owned_targets"
+        "migrations::tests::native_blueprint_relationships_require_explicit_owned_targets",
+        "migrations::tests::native_framework_table_macros_require_every_expanded_table_owner"
       ]
     },
     {
