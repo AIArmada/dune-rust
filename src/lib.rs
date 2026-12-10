@@ -200,7 +200,10 @@ fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 let (catalog, mut findings) = Catalog::build(&metadata);
                 let (structural, evidence) = architecture_findings(&metadata, &catalog);
                 findings.extend(structural);
-                let unknown = evidence.iter().filter(|row| row.classification == "unknown").count();
+                let unknown = evidence
+                    .iter()
+                    .filter(|row| row.classification == "unknown")
+                    .count();
                 findings.extend(
                     evidence
                         .into_iter()

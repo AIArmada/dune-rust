@@ -460,7 +460,10 @@ impl Checker<'_> {
             ("db", "connection" | "default_connection")
                 if names.len() == 2
                     && names[0] == "schema"
-                    && matches!(names[1].as_str(), "create" | "alter" | "drop" | "drop_if_exists" | "rename") =>
+                    && matches!(
+                        names[1].as_str(),
+                        "create" | "alter" | "drop" | "drop_if_exists" | "rename"
+                    ) =>
             {
                 self.report("schema-placement", "violation", "direct native schema mutation in runtime source; use the native migration boundary".into(), None, None, None);
             }
@@ -903,8 +906,14 @@ mod tests {
 
     #[test]
     fn direct_runtime_schema_placement_is_distinct_from_native_queries() {
-        let findings = inspect(r#"async fn process() { laravel::db::default_connection()?.schema().create("accounts", |table| { table.id(); }).await?; }"#);
-        assert!(findings.iter().any(|row| row.rule == "schema-placement" && row.classification == "violation"));
+        let findings = inspect(
+            r#"async fn process() { laravel::db::default_connection()?.schema().create("accounts", |table| { table.id(); }).await?; }"#,
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|row| row.rule == "schema-placement" && row.classification == "violation")
+        );
     }
 
     #[test]
