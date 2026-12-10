@@ -2,8 +2,8 @@
 
 mod adoption;
 mod api;
-mod durable;
 mod diagnostics;
+mod durable;
 mod evaluation;
 mod evidence;
 mod migrations;
@@ -58,7 +58,10 @@ pub fn run_cli(arguments: impl Iterator<Item = String>) -> u8 {
     if arguments.peek().is_some_and(|arg| arg == "dune") {
         arguments.next();
     }
-    if arguments.peek().is_some_and(|arg| matches!(arg.as_str(), "diagnose" | "explain")) {
+    if arguments
+        .peek()
+        .is_some_and(|arg| matches!(arg.as_str(), "diagnose" | "explain"))
+    {
         return diagnostics::run(arguments);
     }
     match run(arguments) {

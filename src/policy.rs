@@ -655,7 +655,10 @@ impl Catalog {
         let local = crate::paths::relative_to(package.manifest_path.parent()?, file).ok()?;
         let rest = local.strip_prefix("src/features").ok()?;
         let feature = rest.components().next()?.as_os_str().to_str()?;
-        manifest.features.contains_key(feature).then(|| feature.to_owned())
+        manifest
+            .features
+            .contains_key(feature)
+            .then(|| feature.to_owned())
     }
 
     pub fn inventory(&self, resource: Option<&str>) -> Vec<&Ownership> {
