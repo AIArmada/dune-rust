@@ -13,7 +13,7 @@ enum Domain {
     Redis,
 }
 
-fn domain_path(path: &Path, scope: &crate::scope::Scope) -> Option<(Domain, String)> {
+fn domain_path(path: &Path, local_module: bool) -> Option<(Domain, String)> {
     let names: Vec<_> = path
         .segments
         .iter()
@@ -22,7 +22,7 @@ fn domain_path(path: &Path, scope: &crate::scope::Scope) -> Option<(Domain, Stri
     let parts = if names.first().is_some_and(|name| name == "laravel") {
         &names[1..]
     } else {
-        if path.leading_colon.is_none() && scope.local_module(path) {
+        if path.leading_colon.is_none() && local_module {
             return None;
         }
         &names[..]
@@ -292,6 +292,7 @@ struct Checker<'a> {
     writer: Option<String>,
     models: &'a crate::orm::Models,
     model_scope: crate::scope::Scope,
+    redis_catalog: &'a crate::redis_inputs::Catalog,
     instances: crate::orm::InstanceBindings,
     redis_inputs: crate::redis_inputs::Inputs,
     allowed: &'a dyn Fn(&str, Option<&str>) -> bool,
@@ -300,6 +301,10 @@ struct Checker<'a> {
 }
 
 impl Checker<'_> {
+    fn domain_path(&self, path: &Path) -> Option<(Domain, String)> {
+        domain_path(path, self.redis_catalog.local_module(&self.model_scope, path))
+    }
+
     fn authorize(&mut self, resource: &str) {
         if !(self.allowed)(resource, self.writer.as_deref()) {
             self.findings.add(
@@ -1002,7 +1007,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     return;
                 }
                 if let Expr::Path(path) = unwrap(&call.func)
-                    && let Some((domain, name)) = domain_path(&path.path, &self.model_scope)
+                    && let Some((domain, name)) = self.domain_path(&path.path)
                 {
                     self.native_call(domain, &name, &call.args, &methods);
                     for arg in &call.args {
@@ -1025,7 +1030,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     }
                     return;
                 }
-                if let Some((Domain::Db, name)) = domain_path(&expression.mac.path, &self.model_scope) {
+                if let Some((Domain::Db, name)) = self.domain_path(&expression.mac.path) {
                     if name == "query" {
                         self.raw_query(&expression.mac, &methods);
                         for method in methods {
@@ -1064,7 +1069,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             return;
         }
         if mac.path.is_ident("values")
-            || domain_path(&mac.path, &self.model_scope)
+            || self.domain_path(&mac.path)
                 .is_some_and(|(domain, name)| domain == Domain::Db && name == "values")
         {
             match syn::parse_str::<Expr>(&format!("DuneValues {{ {} }}", mac.tokens)) {
@@ -1075,7 +1080,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             }
             return;
         }
-        if domain_path(&mac.path, &self.model_scope).is_some_and(|(domain, name)| {
+        if self.domain_path(&mac.path).is_some_and(|(domain, name)| {
             domain == Domain::Db && matches!(name.as_str(), "query" | "raw")
         }) {
             self.findings
@@ -1106,7 +1111,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 );
             }
         }
-        if domain_path(&path.path, &self.model_scope).is_some_and(|(domain, name)| {
+        if self.domain_path(&path.path).is_some_and(|(domain, name)| {
             if domain == Domain::Redis {
                 return true;
             }
@@ -1137,6 +1142,7 @@ fn inspect_with_catalog(
         writer: None,
         models,
         model_scope: crate::scope::Scope::build(file, relative),
+        redis_catalog,
         instances: crate::orm::InstanceBindings::default(),
         redis_inputs: crate::redis_inputs::Inputs::default(),
         allowed,
@@ -1229,15 +1235,25 @@ mod tests {
     fn canonical_native_prelude_and_local_storage_modules_are_not_durable_facades() {
         for code in [
             "use laravel::prelude::*; fn handle() {}",
-            "mod storage; fn handle() { storage::change(key); }",
-            "use super::storage; fn handle() { storage::read(key); }",
+            "use laravel::prelude::*; use laravel::storage; fn issue() { storage::disk(\"billing\").put(key, value); }",
         ] {
             assert!(evaluate(code).is_empty(), "{code}");
+        }
+        let files = [
+            ("src/lib.rs", "mod rooms;"),
+            ("src/rooms/mod.rs", "mod storage; mod actions; fn handle() { storage::change(key); }"),
+            ("src/rooms/storage.rs", "fn change(key: &str) {}"),
+            ("src/rooms/actions.rs", "use super::storage; fn handle() { storage::read(key); }"),
+        ].map(|(path, source)| (path.to_owned(), syn::parse_file(source).unwrap()));
+        let catalog = redis_catalog(&files);
+        for (relative, file) in &files {
+            assert!(inspect_with_catalog(file, relative, &|_, _| false, &|_| false, &crate::orm::Models::default(), &catalog).is_empty());
         }
         for code in [
             "use laravel::prelude::*; fn handle() { laravel::storage::disk(\"billing\").put(key, value); }",
             "mod storage; fn handle() { laravel::storage::disk(\"billing\").put(key, value); }",
             "use laravel::storage::*; fn handle() {}",
+            "use super::storage; fn handle() { storage::disk(\"billing\").put(key, value); }",
             "use laravel::*; fn handle() {}",
         ] {
             assert!(!evaluate(code).is_empty(), "{code}");

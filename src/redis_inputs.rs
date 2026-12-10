@@ -377,6 +377,16 @@ impl Catalog {
         catalog
     }
 
+    pub fn local_module(&self, scope: &Scope, path: &syn::Path) -> bool {
+        let Some(resolved) = scope.resolve(path) else {
+            return false;
+        };
+        let Some((_, module)) = resolved.split_last() else {
+            return false;
+        };
+        self.modules.contains_key(module)
+    }
+
     fn helper<'a>(&'a self, relative: &str, path: &syn::Path) -> Option<(&'a str, &'a Helper)> {
         let (current, constants) = self.files.get_key_value(relative)?;
         if let Some(name) = path.get_ident()
