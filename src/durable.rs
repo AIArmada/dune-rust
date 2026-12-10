@@ -1683,7 +1683,7 @@ mod tests {
             |_| true,
         );
         assert!(findings.is_empty());
-        let check = |code| {
+        let check = |code: &str| {
             inspect(
                 &syn::parse_file(&format!("use crate::models::Invoice; {code}")).unwrap(),
                 "src/actions.rs",
