@@ -411,7 +411,9 @@ impl Checker<'_> {
                 let name = method.method.to_string();
                 !modifier(&name) && !read(&name)
             }) {
-                self.unknown(format!("unresolved native model operation through local {name}"));
+                self.unknown(format!(
+                    "unresolved native model operation through local {name}"
+                ));
                 return true;
             }
             return false;
@@ -552,10 +554,11 @@ impl Checker<'_> {
             ) => self.unknown(
                 "native Redis script, connection or pipeline requires behavioral evidence",
             ),
-            ("redis", "get" | "exists" | "ttl" | "pttl" | "hget" | "hgetall"
-                | "smembers" | "sismember" | "scard" | "zrange" | "zscore"
-                | "zcard" | "lrange" | "llen" | "mget" | "ping")
-                if names.is_empty() => {}
+            (
+                "redis",
+                "get" | "exists" | "ttl" | "pttl" | "hget" | "hgetall" | "smembers" | "sismember"
+                | "scard" | "zrange" | "zscore" | "zcard" | "lrange" | "llen" | "mget" | "ping",
+            ) if names.is_empty() => {}
             ("redis", _) => self.unknown("unrecognized native Redis operation"),
             ("cache", "store") | ("storage", "disk")
                 if names.iter().any(|name| {
@@ -580,21 +583,33 @@ impl Checker<'_> {
                 }
             }
             ("cache", "store") | ("storage", "disk")
-                if names.iter().any(|name| !matches!(
-                    name.as_str(),
-                    "get" | "has" | "exists" | "missing" | "size" | "last_modified"
-                        | "url" | "temporary_url" | "files" | "all_files" | "directories"
-                        | "all_directories" | "read_stream"
-                )) =>
+                if names.iter().any(|name| {
+                    !matches!(
+                        name.as_str(),
+                        "get"
+                            | "has"
+                            | "exists"
+                            | "missing"
+                            | "size"
+                            | "last_modified"
+                            | "url"
+                            | "temporary_url"
+                            | "files"
+                            | "all_files"
+                            | "directories"
+                            | "all_directories"
+                            | "read_stream"
+                    )
+                }) =>
             {
                 self.unknown("unrecognized native store operation");
             }
             ("cache", "store") | ("storage", "disk") => {}
             (
                 "cache" | "storage",
-                "get" | "has" | "exists" | "missing" | "size" | "last_modified"
-                    | "url" | "temporary_url" | "files" | "all_files" | "directories"
-                    | "all_directories" | "read_stream",
+                "get" | "has" | "exists" | "missing" | "size" | "last_modified" | "url"
+                | "temporary_url" | "files" | "all_files" | "directories" | "all_directories"
+                | "read_stream",
             ) if names.is_empty() => {}
             ("cache" | "storage", _) => {
                 self.unknown("native default store operation requires resource evidence");
@@ -765,18 +780,15 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 && pattern.subpat.is_none()
             {
                 let name = pattern.ident.to_string();
-                let table = local
-                    .init
-                    .as_ref()
-                    .and_then(|init| {
-                        self.lookup_resource(&init.expr).or_else(|| {
-                            let Expr::Path(path) = unwrap(&init.expr) else {
-                                return None;
-                            };
-                            let name = path.path.get_ident()?.to_string();
-                            self.locals.contains_key(&name).then_some(None)
-                        })
-                    });
+                let table = local.init.as_ref().and_then(|init| {
+                    self.lookup_resource(&init.expr).or_else(|| {
+                        let Expr::Path(path) = unwrap(&init.expr) else {
+                            return None;
+                        };
+                        let name = path.path.get_ident()?.to_string();
+                        self.locals.contains_key(&name).then_some(None)
+                    })
+                });
                 Some((name, table))
             } else {
                 None
