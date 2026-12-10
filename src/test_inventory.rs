@@ -184,18 +184,21 @@ fn verify_target_flags(target: &crate::policy::Target) -> Result<(), String> {
             .iter()
             .any(|kind| kind == "bin" || kind == "test" || kind == "proc-macro");
     if standard && !target.test {
-        return Err(format!("test-integrity: disabled test target {}", target.name));
+        return Err(format!(
+            "test-integrity: disabled test target {}",
+            target.name
+        ));
     }
     if library && !target.doctest {
-        return Err(format!("test-integrity: disabled doctest target {}", target.name));
+        return Err(format!(
+            "test-integrity: disabled doctest target {}",
+            target.name
+        ));
     }
     Ok(())
 }
 
-fn verify_conventional_tests(
-    root: &Path,
-    targets: &[crate::policy::Target],
-) -> Result<(), String> {
+fn verify_conventional_tests(root: &Path, targets: &[crate::policy::Target]) -> Result<(), String> {
     let directory = crate::paths::within(root, Path::new("tests"))?;
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -218,9 +221,7 @@ fn verify_conventional_tests(
     }
     for path in candidates {
         if !targets.iter().any(|target| {
-            target.test
-                && target.kind.iter().any(|kind| kind == "test")
-                && target.src_path == path
+            target.test && target.kind.iter().any(|kind| kind == "test") && target.src_path == path
         }) {
             return Err(format!(
                 "test-integrity: conventional integration test is not enabled: {}",
@@ -236,7 +237,10 @@ fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> 
         for target in &package.targets {
             verify_target_flags(target)?;
         }
-        let root = package.manifest_path.parent().ok_or("missing package root")?;
+        let root = package
+            .manifest_path
+            .parent()
+            .ok_or("missing package root")?;
         verify_conventional_tests(root, &package.targets)?;
     }
     let output = evidence::capture(
@@ -736,7 +740,9 @@ mod tests {
         assert!(verify_target_flags(&target("lib", "lib", "src/lib.rs", false, true)).is_err());
         assert!(verify_target_flags(&target("lib", "lib", "src/lib.rs", true, false)).is_err());
         assert!(verify_target_flags(&target("bin", "bin", "src/main.rs", false, false)).is_err());
-        assert!(verify_target_flags(&target("ex", "example", "examples/ex.rs", false, false)).is_ok());
+        assert!(
+            verify_target_flags(&target("ex", "example", "examples/ex.rs", false, false)).is_ok()
+        );
         let ordinary = target("ordinary", "test", "tests/ordinary.rs", true, false);
         let nested = target("nested", "test", "tests/nested/main.rs", true, false);
         assert!(verify_conventional_tests(&root, &[]).is_err());

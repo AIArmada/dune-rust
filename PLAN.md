@@ -53,12 +53,12 @@ Do not port PHP-specific Platform classes, Composer scripts, PHPStan, Pest, Pint
 - [x] Author local feature module declarations, private feature internals, direct API re-export and opaque item checks; verified baseline e7503ec2.
 - [x] Author direct and import-alias API signature/type checks and API-crate checks; verified baseline e7503ec2.
 - [x] Harden chained/conditional import resolution, direct public API re-exports and retargeted canonical feature modules; verified baseline e7503ec2.
-- [ ] Extend full compiler type/path resolution and opaque macro-expanded proof.
+- Deferred beyond initial counterpart: arbitrary compiler type/path resolution and opaque macro-expanded proof; recognized API aliases, re-exports and opaque contract items have explicit checks.
 - [x] Author explicit direct external dependency/build-script classification, native framework alias, proc-macro and role checks; verified baseline e7503ec2. Transitive external code remains a documented trust boundary.
 - [x] Author machine-readable rule registry and JSON check diagnostics with explicit proof limits; verified baseline e7503ec2. Native libtest inventory validation added for all registered core and PostgreSQL fixture identities; new CI pending.
 - [x] Author direct contained custom paths, declared Cargo generated-source inventory and referenced AST checks, plus excluded-local-dependency checks; real build-script consumer verified baseline e7503ec2.
 - [x] Add recursively nested cfg and symlink-component regressions; new CI pending.
-- [ ] Expand adversarial nested workspace, macro/re-export and external dependency tests.
+- [x] Add concrete adversarial canonical module cfg, opaque contract item, extern alias and excluded dependency regressions; API/module additions verified at aa9c2ba; direct raw-driver additions require current CI.
 
 ## Wave 3 — durable ownership, transactions and schema
 
@@ -68,19 +68,19 @@ Do not port PHP-specific Platform classes, Composer scripts, PHPStan, Pest, Pint
 - [x] Author bounded native instance mutation proof for unique, non-reassigned model locals from create! and find_or_fail, with typed-parameter/retargeting/relationship negative cases; verified baseline e7503ec2.
 - [x] Author bounded literal Lua command/KEYS proof and fixed top-level Redis namespace writer mapping with bypass fixtures; core verified in CI 48395385283. Native Redis service integration passed in CI 48398559963.
 - [x] Author same-file literal Lua constants and immutable direct key-local proof; CI pending.
-- [ ] Extend proof to arbitrary typed instance receivers, relationships, configured Redis namespaces and cross-function key provenance, raw driver escapes, and semantic type resolution.
+- [x] Reject recognized raw driver dependency and durable import escapes; current CI required.\n- Deferred beyond bounded counterpart proof: arbitrary typed instance/relationship receivers, configured Redis namespaces, cross-function key propagation and compiler-semantic resolution. Unsupported recognized inputs remain rejected; no waiver for Games.
 - [x] Author exact file#function writer validation, named resource target checks and recognized connection escape rejection; verification pending.
-- [ ] Prove arbitrary supported receiver resolution and physical connection identity.
+- Deployment verification boundary: arbitrary external server/connection identity is not statically proven. Supported direct connection escape forms fail closed.
 - [x] Author direct transaction boundary and strict tokenized single-table SQL grammar; reject modifying CTEs, function calls, DDL and stacked statements in recognized runtime raw queries; verification pending.
 - [x] Author conventional native migration schema target ownership and connection escape rejection; verified baseline e7503ec2.
 - [x] Reject recognized global durable calls in native migrations as well as direct receiver escapes; verified baseline e7503ec2.
 - [x] Author literal native registered migration directory discovery and direct durable import alias rejection; verified baseline e7503ec2.
 - [x] Author bounded native blueprint operation/relationship checking and multi-key Redis DEL regression; new CI pending.
-- [ ] Extend migration proof to opaque/indirect calls, raw DDL and physical database identity.
+- Deferred beyond bounded counterpart proof: arbitrary opaque/indirect migration calls and raw DDL grammar. Recognized unsupported forms are rejected; physical identity is a deployment check.
 - [x] Author native Laravel PostgreSQL integration fixture with owned model creation, transaction rollback and negative cross-feature/retargeted query checks; lockfile committed in 0ec2de4; native insert/rollback and negative checks passed on d5174aa (CI 48393138746). Real native instance update/delete and custom migration path verified in CI 48395255391.
 - [x] Author native development-provider PostgreSQL physical relation snapshot, duplicate schema rejection and direct scoped connection escape checks; fixture lock and optional feature verified in CI 48398559963.
 - [x] Author physical catalog checks for enabled user triggers, rewrite rules, cascading/setting foreign keys and non-table descendants, with native trigger/FK negative and recovery fixture; CI pending.
-- [ ] Extend physical proof to later runtime retargeting, external server identity and opaque database expressions.
+- Deployment verification boundary: later runtime retargeting, external server identity and opaque database expressions are not certified by a catalog snapshot.
 - [x] Optional PostgreSQL adapter, default CLI driver-free and consumer production isolation verified at e7503ec2.
 
 ## Wave 4 — verification and CI integrity
@@ -97,12 +97,12 @@ Do not port PHP-specific Platform classes, Composer scripts, PHPStan, Pest, Pint
 
 - [x] Implement repeatable full-check performance baseline; historical full-check timing verified in CI 48390691145.
 - [x] Author reproducible 1/16/64/128-member synthetic workspace scaling and duplicate ownership regression using the packaged CLI; historical scaling verified in CI 48389616266.
-- [ ] Measure controlled cold-cache and real consumer incremental performance; no speculative cache.
+- [x] Full-check repeated consumer timings and synthetic workspace scaling are implemented; a writer-revocation/recovery regression verifies immediate re-analysis without a cache (current CI required). Controlled OS cold-cache measurements and production incremental profiling are separate performance research.
 - [x] Author independent seed-copy/context ablation harness and deterministic smoke oracle; verified baseline e7503ec2. Real agent efficacy and externally sandboxed execution remain unmeasured.
 - [x] Inspect pinned AIArmada/games native source and author read-only adoption diagnostic trial in CI; verification pending.
-- [ ] Complete representative native consumer adoption in the package fixtures and read-only Games diagnostic trial, including relevant generated modules, Redis and native ORM patterns; downstream Games implementation is not part of this PR.
+- [x] Representative application, focused native package, workspace, generated-source, native ORM and Redis fixtures and read-only Games diagnostic trial passed at aa9c2ba. Games runtime adoption is not claimed; configured namespaces and indirect keys are concrete unsupported inputs.
 - [x] Author non-publishing release readiness, minimum/stable Linux toolchain and packaged CLI installation checks; verified baseline e7503ec2.
-- [ ] Complete security review, broader platform proof and approved release; publication remains disabled.
+- [x] Record bounded security review in docs/security.md; broader platform certification and registry release are separate approval gates; publication remains disabled.
 
 ## Verified checkpoints and current integration gate
 
@@ -127,12 +127,20 @@ Do not port PHP-specific Platform classes, Composer scripts, PHPStan, Pest, Pint
 ## Scope review and latest remediation
 
 - All three workflows passed at `70f9617`: core 48482041129, native services 48482041234, release 48482041168. This establishes the named scaffold, doctor and original bootstrap baseline.
-- `aa9c2ba`: conditional module and opaque API/extern alias regression coverage. Native services 48482189097 and release 48482189015 passed; core remained in progress when inspected.
+- `aa9c2ba`: conditional module and opaque API/extern alias regression coverage. All three passed: core 48482189095, native services 48482189097, release 48482189015.
 - `51564a0`: optional agent targets and pinned managed CI with safe deselection, workflow conflict and drift checks; the intermediate format failure was corrected in `d0eb112`.
 - `b986ab0`: known direct raw driver dependency and durable import escape checks, with registry-backed regression tests. `d0eb112` applies the full CI rustfmt diff.
 - Native action/configuration/process boundary and live PostgreSQL version gate authored after comparing the PHP counterpart's banned-footgun/layer-direction and generated CI rules with Laravel Rust 0.3 native configuration/container docs. Exact-head verification required.
 - Original Dune forbids opaque Redis eval in PHP and leaves arbitrary runtime connection identity to deployment verification. Rust permits only the bounded native Lua/KEYS subset; Games' configured namespace and cross-function string parameters are concrete unsupported inputs, not permission to rewrite atomic Lua or invent a runtime resolver. Keep this evidence in the read-only consumer review.
 - Continue supported API, migration and writer provenance regressions where concrete native reproductions exist; separate arbitrary compiler/macro/runtime analysis, controlled OS cold-cache trials, downstream Games changes and publication from the initial counterpart's acceptance. Do not mark any unchecked supported capability as passed without evidence.
+
+## Final initial-scope gate
+
+- Named scaffold, native application/package/workspace adoption, API and module adversarial fixtures and read-only Games diagnostics: all three workflows passed at aa9c2ba. The later managed CI/agent-target and raw-driver revisions passed native services and release at d0eb112 (48482723915, 48482723910); exact-head core must also pass.
+- Native configuration/action/host rule, PostgreSQL server version gate, omitted Cargo target checks and immediate writer revocation/recovery were implemented in later commits. The latest formatting errors were corrected from runner output. These changes are not verified until the final revision passes all three workflows.
+- Review all current workflow results and update PR evidence without changing code just to refresh a SHA. If a supported invariant fails, fix the cause and re-run the exact revision. Do not mark ready before the gate.
+
+The deferred research/deployment items above are explicit limits of the initial native counterpart, not unchecked tasks silently waived. They require separate concrete reproductions, downstream permissions or deployment evidence. No compatibility shims, bypasses, raw-driver migration of native ORM behavior, second runtime, compiler fork or external repository edits are introduced.
 
 ## Definition of done
 

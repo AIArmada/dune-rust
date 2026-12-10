@@ -7,3 +7,13 @@ The resolved Cargo graph, declared trust roles, bounded source syntax, inventory
 Report security findings privately to AIArmada through the repository's security reporting channel when available. Include the affected revision, rule, reproduction and proof boundary. Do not include real secrets or customer data.
 
 Release readiness requires exact-head CI, locked install, reproducible package archive, minimum supported toolchain build, and explicit acceptance of remaining proof boundaries. Registry publishing is intentionally disabled until release approval. No automatic publication or tag creation is performed by CI.
+
+## Counterpart acceptance review
+
+- Dependency isolation: normal and build edges, transitive governance dependencies, unmanaged local crates and recognized direct raw durable drivers are checked. External registry/Git code and proc-macro expansion remain trusted inputs.
+- Source and managed paths: source reference containment, symlink rejection, reserved skill ownership, exact file drift, explicit agent targets and immutable CI revision are checked. The local filesystem and managed state must be trusted; concurrent editors and multi-file crash atomicity are not promised.
+- Ownership: supported query, ORM, migration, Redis and Lua forms require exact declared ownership. Unknown recognized mutation targets fail closed. The PostgreSQL check observes the active catalog and known implicit mutation hazards; deployment must independently verify connection/server identity, permissions and subsequent schema/configuration changes.
+- Test integrity: standard enabled targets, conventional integration-file inclusion, ignored identities, exact execution counts, revision/lock/toolchain-bound inventories and receipt digests are checked. Receipts are evidence, not signatures; use trusted runners and artifacts. Do not claim arbitrary cfg coverage or protection against malicious test code.
+- Adoption and release: use the native CLI outside production, use disposable test services, pin an approved revision, review generated configuration and run the canonical CI gate on each supported platform. Publishing, external downstream changes and acceptance of unproven deployment topology require separate approval.
+
+This is a bounded implementation review, not an independent penetration test or universal soundness certification. Concrete supported-pattern bypasses remain defects; report them with reproductions rather than suppressing diagnostics.

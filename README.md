@@ -57,7 +57,7 @@ Use native Laravel Rust application conventions by default; multi-crate projects
 | package | shared, api, package |
 | tooling | shared, tooling |
 
-Only a composition crate wires concrete features and adapters. Features own their business operations and persistence contracts. Keep private internals non-public. Public APIs expose owned DTOs, enums and narrow traits, not database connections or framework-specific request types. Prefer explicit injected collaborators over globals and service locators. Keep transactions in owning use cases and use native Rust/SQLx APIs at the persistence boundary. These semantic recommendations are not all enforced by this initial CLI.
+Only a composition crate wires concrete features and adapters. Features own their business operations and persistence contracts. Keep private internals non-public. Public APIs expose owned DTOs, enums and narrow traits, not database connections or framework-specific request types. Prefer explicit injected collaborators over globals and service locators. Keep transactions in owning use cases and use native Laravel Rust database and ORM APIs at the persistence boundary. These semantic recommendations are not all enforced by this initial CLI.
 
 For native single-crate Laravel applications and focused packages, use the application or package role and declare local feature ownership without adding crates:
 
@@ -68,7 +68,7 @@ For native single-crate Laravel applications and focused packages, use the appli
     [package.metadata.dune.features.billing]
     owns = ["table:invoices"]
 
-This records ownership, not call-site proof. Keep existing Laravel directory and module conventions. In the multi-crate profile, each workspace member declares its role using Cargo package metadata:
+This records ownership; declare exact authorized writer functions as described in the durable ownership guide to authorize recognized writes. Keep existing Laravel directory and module conventions. In the multi-crate profile, each workspace member declares its role using Cargo package metadata:
 
     [package.metadata.dune]
     schema = 1
@@ -76,7 +76,7 @@ This records ownership, not call-site proof. Keep existing Laravel directory and
     feature = "billing"
     owns = ["table:invoices", "store:billing-cache"]
 
-An api crate declares the same feature identity without owns. Roles other than feature and api omit feature. A resource is declared once globally; inventory returns a deterministic owner. Resource names use lower-case ASCII identifiers with digits, underscores or hyphens. This is logical ownership, not a proof of physical database identity or write authorization.
+An api crate declares the same feature identity without owns. Roles other than feature and api omit feature. A resource is declared once globally; inventory returns a deterministic owner. Resource names use lower-case ASCII identifiers with digits, underscores or hyphens. This catalog is logical ownership; recognized write authorization is checked separately, and physical database identity requires deployment verification.
 
 ## Core capabilities
 

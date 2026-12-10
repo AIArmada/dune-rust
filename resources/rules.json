@@ -165,7 +165,7 @@
     {
       "id": "dependency-class",
       "summary": "Explicit external production dependency and build-script trust classification",
-      "proof": "Resolved direct Cargo graph, package source/target kinds, native framework alias and role checks",
+      "proof": "Resolved direct Cargo graph, package source/target kinds, native framework alias and role checks; recognized direct raw durable driver packages rejected even under renamed or pure classifications",
       "limits": "Classification is a declared audit boundary, not proof of external code purity or transitive macro behavior",
       "remediation": "Declare direct dependency classes and build-script presence; isolate external SDKs in adapter/host boundaries",
       "fixtures": [
@@ -188,8 +188,8 @@
     {
       "id": "model-owner",
       "summary": "Explicit owned native ORM tables and bounded model write forms",
-      "proof": "Package-wide source AST model inventory; direct model query and explicit create macro targets checked against writer catalog",
-      "limits": "Unique simple model identifiers in scanned top-level source only; full import alias resolution, instance and relation receivers, model hooks and arbitrary macro code remain unproven",
+      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog",
+      "limits": "Unique simple model identifiers in scanned top-level source only; arbitrary typed receivers, relationships, model hooks and macro code remain unproven",
       "remediation": "Declare the native model table explicitly, use owning actions and report unsupported native forms for proof expansion",
       "fixtures": [
         "orm::tests::native_models_require_owned_explicit_table_and_default_connection",
@@ -201,8 +201,8 @@
     {
       "id": "migration-owner",
       "summary": "Native migration schema targets must belong to the package",
-      "proof": "Conventional database/migrations file scan; literal create/alter/drop/rename on visible AnyTransaction or AnyConnection argument",
-      "limits": "No full physical schema, blueprint reference, raw migration SQL, custom registered directories, or opaque macro proof; unsupported receiver forms rejected",
+      "proof": "Conventional and literal registered migration directories; literal create/alter/drop/rename on explicit Transaction or Connection references; bounded blueprint operations and explicit owned foreign keys",
+      "limits": "No full physical schema, arbitrary blueprint expressions, raw migration SQL, opaque registrations or opaque macro proof; recognized unsupported receiver and builder forms rejected",
       "remediation": "Use native literal schema operations in the owning package and extend proof for unsupported migrations",
       "fixtures": [
         "migrations::tests::native_migrations_require_owned_literal_tables",
@@ -214,7 +214,7 @@
     {
       "id": "redis-owner",
       "summary": "Recognized native Redis writes require exact owned resource keys",
-      "proof": "Direct single-key native Redis writes and bounded literal Lua call grammar mapped to exact logical redis-key or nonoverlapping fixed top-level redis-prefix writers",
+      "proof": "Direct single/multi-key writes, same-file literal script constants, bounded immutable key locals, and literal Lua KEYS grammar mapped to exact logical redis-key or fixed top-level redis-prefix writers",
       "limits": "No arbitrary Lua interpreter or semantic key propagation. Dynamic configured namespaces, indirect script/key expressions, named connections, raw commands and pipelines are not supported. Lua branches, local expressions and allowlisted literal commands are checked; external runtime connection identity is not proven.",
       "remediation": "Use an owned literal resource or extend native key and script proof without sacrificing atomicity",
       "fixtures": [
