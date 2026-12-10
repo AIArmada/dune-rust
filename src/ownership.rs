@@ -12,6 +12,7 @@ pub struct Evidence {
     pub rule: &'static str,
     pub classification: &'static str,
     pub package: String,
+    pub package_id: String,
     pub file: String,
     pub feature: Option<String>,
     pub resource: Option<String>,
@@ -117,8 +118,8 @@ fn model_table(item: &syn::ItemStruct, scope: &Scope) -> Option<Option<String>> 
     })?;
     let mut table = None;
     let mut opaque = false;
-    if let Meta::List(_) = &attr.meta {
-        if attr
+    if let Meta::List(_) = &attr.meta
+        && attr
             .parse_nested_meta(|meta| {
                 if meta.path.is_ident("table") {
                     if table.is_some() {
@@ -133,9 +134,8 @@ fn model_table(item: &syn::ItemStruct, scope: &Scope) -> Option<Option<String>> 
                 Ok(())
             })
             .is_err()
-        {
-            opaque = true;
-        }
+    {
+        opaque = true;
     }
     Some(
         table
@@ -195,6 +195,7 @@ impl Checker<'_> {
             rule,
             classification,
             package: self.package.name.clone(),
+            package_id: self.package.id.clone(),
             file: self.file.into(),
             feature: self.feature.clone(),
             resource,
