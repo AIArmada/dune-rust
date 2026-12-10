@@ -7,7 +7,11 @@ struct BillingStorage {
 }
 
 fn namespace() -> laravel::Result<&'static str> {
-    match laravel::config().section::<BillingStorage>().namespace.as_str() {
+    match laravel::config()
+        .section::<BillingStorage>()
+        .namespace
+        .as_str()
+    {
         "billing" => Ok("billing"),
         "billing-local" => Ok("billing-local"),
         _ => Err(laravel::abort(503)),

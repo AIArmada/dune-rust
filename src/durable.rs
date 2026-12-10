@@ -1257,10 +1257,19 @@ mod tests {
                 &catalog,
             )
         };
-        assert!(check(r#"mod storage; pub async fn issue() { storage::write("rooms:A").await; }"#).is_empty());
-        assert!(!check(r#"pub mod storage; pub async fn issue() { storage::write("rooms:A").await; }"#).is_empty());
+        assert!(
+            check(r#"mod storage; pub async fn issue() { storage::write("rooms:A").await; }"#)
+                .is_empty()
+        );
+        assert!(
+            !check(r#"pub mod storage; pub async fn issue() { storage::write("rooms:A").await; }"#)
+                .is_empty()
+        );
         assert!(!check(r#"mod storage; pub use storage::write; pub async fn issue() { storage::write("rooms:A").await; }"#).is_empty());
-        assert!(!check(r#"mod storage; pub async fn issue(key: &str) { storage::write(key).await; }"#).is_empty());
+        assert!(
+            !check(r#"mod storage; pub async fn issue(key: &str) { storage::write(key).await; }"#)
+                .is_empty()
+        );
     }
 
     #[test]
