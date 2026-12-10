@@ -289,6 +289,7 @@ fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
+    adoption::manage(root, "doctor", false)?;
     cargo(root, &["fmt", "--all", "--", "--check"])?;
     cargo(
         root,
