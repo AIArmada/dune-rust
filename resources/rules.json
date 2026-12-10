@@ -67,7 +67,7 @@
     {
       "id": "source-safety",
       "summary": "Scanned source must be readable, parseable and contained",
-      "proof": "Conventional source walk, direct literal contained module/include references, declared Cargo build-script output directories, recursive referenced Rust AST checks; symlink and escape rejection",
+      "proof": "Conventional source walk, direct literal contained module/include references, declared Cargo build-script output directories, recursive referenced Rust AST checks; symlink and escape rejection; Windows disk/verbatim-prefix containment and reparse-point rejection",
       "limits": "Nested or conditional path changes, dynamic include expressions, arbitrary macro expansion and non-Cargo generated code are not proven",
       "remediation": "Use native module discovery and explicit targets",
       "fixtures": [

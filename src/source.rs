@@ -192,10 +192,8 @@ fn generated_directories(
             continue;
         }
         let out = PathBuf::from(value["out_dir"].as_str().ok_or("missing Cargo out_dir")?);
-        let relative = out
-            .strip_prefix(&metadata.target_directory)
-            .map_err(|_| "Cargo out_dir escapes target directory")?;
-        let out = crate::paths::within(&metadata.target_directory, relative)?;
+        let relative = crate::paths::relative_to(&metadata.target_directory, &out)?;
+        let out = crate::paths::within(&metadata.target_directory, &relative)?;
         if directories
             .insert(package.to_owned(), out.clone())
             .is_some_and(|previous| previous != out)
@@ -242,10 +240,8 @@ fn resolve_reference(
                     "absolute source path is only supported in inventoried generated code".into(),
                 );
             };
-            let relative = candidate
-                .strip_prefix(package_root)
-                .map_err(|_| "source reference escapes package")?;
-            crate::paths::within(package_root, relative)?
+            let relative = crate::paths::relative_to(package_root, &candidate)?;
+            crate::paths::within(package_root, &relative)?
         }
     };
     if path.extension().is_none_or(|extension| extension != "rs")
@@ -284,7 +280,7 @@ fn scan(
             return;
         }
     };
-    if metadata.file_type().is_symlink() {
+    if crate::paths::is_indirection(&metadata) {
         findings.push(format!("source-safety: {label}: symlink"));
         return;
     }
