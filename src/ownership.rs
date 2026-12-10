@@ -1,6 +1,6 @@
 use crate::{
     policy::{Catalog, Metadata, Ownership, Package},
-    scope::{Scope, canonical_modules},
+    scope::{Scope, boundary_modules, canonical_modules},
     sql, syntax,
 };
 use serde::Serialize;
@@ -407,6 +407,13 @@ impl Checker<'_> {
             .iter()
             .any(|method| mutation(&method.method.to_string()))
         {
+            if methods.iter().any(|method| {
+                let name = method.method.to_string();
+                !modifier(&name) && !read(&name)
+            }) {
+                self.unknown(format!("unresolved native model operation through local {name}"));
+                return true;
+            }
             return false;
         }
         if methods.len() == 1
@@ -545,6 +552,11 @@ impl Checker<'_> {
             ) => self.unknown(
                 "native Redis script, connection or pipeline requires behavioral evidence",
             ),
+            ("redis", "get" | "exists" | "ttl" | "pttl" | "hget" | "hgetall"
+                | "smembers" | "sismember" | "scard" | "zrange" | "zscore"
+                | "zcard" | "lrange" | "llen" | "mget" | "ping")
+                if names.is_empty() => {}
+            ("redis", _) => self.unknown("unrecognized native Redis operation"),
             ("cache", "store") | ("storage", "disk")
                 if names.iter().any(|name| {
                     matches!(
@@ -567,10 +579,26 @@ impl Checker<'_> {
                     self.unknown("unresolved native store mutation");
                 }
             }
+            ("cache", "store") | ("storage", "disk")
+                if names.iter().any(|name| !matches!(
+                    name.as_str(),
+                    "get" | "has" | "exists" | "missing" | "size" | "last_modified"
+                        | "url" | "temporary_url" | "files" | "all_files" | "directories"
+                        | "all_directories" | "read_stream"
+                )) =>
+            {
+                self.unknown("unrecognized native store operation");
+            }
+            ("cache", "store") | ("storage", "disk") => {}
             (
                 "cache" | "storage",
-                "put" | "delete" | "forget" | "add" | "increment" | "decrement" | "flush",
-            ) => self.unknown("native default store mutation requires resource evidence"),
+                "get" | "has" | "exists" | "missing" | "size" | "last_modified"
+                    | "url" | "temporary_url" | "files" | "all_files" | "directories"
+                    | "all_directories" | "read_stream",
+            ) if names.is_empty() => {}
+            ("cache" | "storage", _) => {
+                self.unknown("native default store operation requires resource evidence");
+            }
             (
                 "db",
                 "connection" | "default_connection" | "using_connection" | "statement"
@@ -740,7 +768,15 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 let table = local
                     .init
                     .as_ref()
-                    .and_then(|init| self.lookup_resource(&init.expr));
+                    .and_then(|init| {
+                        self.lookup_resource(&init.expr).or_else(|| {
+                            let Expr::Path(path) = unwrap(&init.expr) else {
+                                return None;
+                            };
+                            let name = path.path.get_ident()?.to_string();
+                            self.locals.contains_key(&name).then_some(None)
+                        })
+                    });
                 Some((name, table))
             } else {
                 None
@@ -857,7 +893,7 @@ pub fn check(
     workspace_models: &BTreeMap<String, Models>,
 ) -> Vec<Evidence> {
     let aliases = metadata.native_aliases(package);
-    let modules = canonical_modules(files);
+    let modules = boundary_modules(files);
     let Some(root) = package.manifest_path.parent() else {
         return Vec::new();
     };
@@ -1056,6 +1092,27 @@ mod tests {
                 .count()
                 >= 3
         );
+        assert!(findings.iter().all(|row| row.classification == "unknown"));
+    }
+
+    #[test]
+    fn indirect_local_and_opaque_store_operations_require_evidence() {
+        let findings = inspect(
+            r#"use super::models::Account; async fn process() {
+                let account = Account::find_or_fail(1).await?;
+                let copy = account;
+                copy.delete().await?;
+                laravel::redis::srem("accounts:set", "value").await?;
+                laravel::redis::zrem("accounts:set", "value").await?;
+                laravel::redis::incrby("accounts:count", 2).await?;
+                laravel::cache::store("reports").custom_mutation().await?;
+                laravel::storage::disk("reports").custom_mutation().await?;
+                laravel::cache::custom_mutation().await?;
+                laravel::redis::get("accounts:1").await?;
+                laravel::cache::store("reports").get("key").await?;
+            }"#,
+        );
+        assert_eq!(findings.len(), 7, "{findings:?}");
         assert!(findings.iter().all(|row| row.classification == "unknown"));
     }
 
