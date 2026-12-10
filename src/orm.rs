@@ -3,6 +3,18 @@ use syn::{Expr, Item, Lit, Meta, Pat, Token, Type, punctuated::Punctuated, visit
 
 use crate::scope::{Scope, canonical_modules, module_path};
 
+pub(crate) fn query_modifier(name: &str) -> bool {
+    matches!(
+        name,
+        "filter" | "select" | "add_select" | "order_by" | "oldest" | "latest"
+            | "limit" | "offset" | "distinct" | "group_by"
+    )
+}
+
+pub(crate) fn lookup_method(name: &str) -> bool {
+    matches!(name, "first" | "first_or_fail" | "find" | "find_or_fail")
+}
+
 pub struct MutationField {
     pub name: String,
     pub value: Expr,
@@ -392,13 +404,38 @@ impl Models {
                     return None;
                 };
                 let mut segments = path.path.segments.iter().rev();
-                if segments.next()?.ident != "find_or_fail" {
+                if !matches!(segments.next()?.ident.to_string().as_str(), "find" | "find_or_fail" | "first_where") {
                     return None;
                 }
                 let mut model = path.path.clone();
                 model.segments.pop();
                 self.path_table(&model, scope)
                     .map(|table| table.map(str::to_owned))
+            }
+            Expr::MethodCall(method) if lookup_method(&method.method.to_string()) => {
+                let mut root = &*method.receiver;
+                let mut proven = true;
+                while let Expr::MethodCall(modifier) = root {
+                    proven &= query_modifier(&modifier.method.to_string());
+                    root = &modifier.receiver;
+                }
+                let Expr::Call(call) = root else {
+                    return None;
+                };
+                let Expr::Path(path) = &*call.func else {
+                    return None;
+                };
+                let mut model = path.path.clone();
+                if path.qself.is_some() || model.segments.pop()?.into_value().ident != "query" {
+                    return None;
+                }
+                self.path_table(&model, scope).map(|table| {
+                    if proven && call.args.is_empty() {
+                        table.map(str::to_owned)
+                    } else {
+                        None
+                    }
+                })
             }
             _ => None,
         }
@@ -691,6 +728,7 @@ mod tests {
             "async fn issue() { let invoice: Invoice = helper(); }",
             "async fn issue() { let mut invoice = create!(Invoice { id: 1 }).await?; }",
             "async fn issue() { let invoice: Invoice = Invoice::find_or_fail(1).await?; }",
+            "async fn issue() { let invoice = Invoice::query().filter(condition).first_or_fail().await?; }",
         ] {
             let function = syn::parse_str(source).unwrap();
             assert_eq!(
@@ -700,6 +738,7 @@ mod tests {
         }
         for source in [
             "async fn issue(invoice: other::Invoice) {}",
+            "async fn issue() { let invoice = Invoice::query().connection(other).first_or_fail().await?; }",
             "async fn issue() { let mut invoice = create!(Invoice { id: 1 }).await?; invoice = helper(); }",
             "async fn issue() { let mut invoice = create!(Invoice { id: 1 }).await?; helper(&mut invoice); }",
             "async fn issue() { let invoice = create!(Invoice { id: 1 }).await?; let invoice = helper(); }",

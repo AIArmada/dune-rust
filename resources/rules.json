@@ -104,7 +104,7 @@
     {
       "id": "source-safety",
       "summary": "Scanned source must be readable, parseable and contained",
-      "proof": "Conventional source walk, direct literal contained module/include references, declared Cargo build-script output directories, recursive referenced Rust AST checks; symlink and escape rejection; Windows disk/verbatim-prefix containment and reparse-point rejection; Cargo metadata build_directory including a configured external intermediate cache",
+      "proof": "Conventional source walk, direct literal contained module/include references, declared Cargo build-script output directories, recursive referenced Rust AST checks; symlink and escape rejection; Windows disk/verbatim-prefix containment and reparse-point rejection; Cargo metadata build_directory including a configured external intermediate cache; recursive ordinary module discovery for nonconventional Cargo target roots",
       "limits": "Nested or conditional path changes, dynamic include expressions, arbitrary macro expansion and non-Cargo generated code are not proven",
       "remediation": "Use native module discovery and explicit targets",
       "fixtures": [
@@ -232,7 +232,7 @@
     {
       "id": "test-integrity",
       "summary": "Reconcile standard libtest identities and shard receipts",
-      "proof": "Cargo test artifacts and declared target reconciliation, per-package native rustdoc listing, ignored discovery, exact execution names, counts, SHA-256 output and revision-bound inventory; reject disabled standard test/doctest targets and omitted conventional integration files",
+      "proof": "Cargo test artifacts and declared target reconciliation, per-package native rustdoc listing, ignored discovery, exact execution names, counts, SHA-256 output and revision-bound inventory; reject disabled standard test/doctest targets and omitted conventional integration files; mandatory native listing summaries, including empty suites",
       "limits": "Standard Cargo libtest/rustdoc harnesses only; arbitrary test code and custom harnesses impersonating native output remain trust boundaries; conditional compilation and nonconventional undiscovered source files remain outside inventory proof",
       "remediation": "Run all standard libtest tests without suppression and reconcile every shard",
       "fixtures": [
@@ -287,7 +287,7 @@
     {
       "id": "model-owner",
       "summary": "Explicit owned native ORM tables and bounded model write forms",
-      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization; canonical unambiguous model reexports and callable capture rejection; related row versus pivot mutation distinction and nested creation side effects; direct native related create! and typed model/related query update! receivers, including atomic arithmetic; exact same-file native factory definition builder separated from production factory execution",
+      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization; canonical unambiguous model reexports and callable capture rejection; related row versus pivot mutation distinction and nested creation side effects; direct native related create! and typed model/related query update! receivers, including atomic arithmetic; exact same-file native factory definition builder separated from production factory execution; chained native lookup-result writes across await/try and concrete direct query lookup local origins",
       "limits": "Opaque type aliases, arbitrary relationship builders, implicit model tables and compiler-expanded code remain outside the bounded proof.",
       "remediation": "Declare the native model table explicitly, use owning actions and report unsupported native forms for proof expansion",
       "fixtures": [

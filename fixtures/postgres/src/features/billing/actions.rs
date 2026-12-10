@@ -25,7 +25,10 @@ pub(super) async fn reject(cents: i64) -> laravel::Result<()> {
 }
 
 pub(super) async fn revise(id: i64, cents: i64) -> laravel::Result<()> {
-    let mut invoice = Invoice::find_or_fail(id).await?;
+    let mut invoice = Invoice::query()
+        .filter(Invoice::id.eq(id))
+        .first_or_fail()
+        .await?;
     update!(invoice { cents }).await?;
     Ok(())
 }

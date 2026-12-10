@@ -237,20 +237,7 @@ fn read_method(domain: Domain, name: &str) -> bool {
 }
 
 fn modifier(domain: Domain, name: &str) -> bool {
-    domain == Domain::Db
-        && matches!(
-            name,
-            "filter"
-                | "select"
-                | "add_select"
-                | "order_by"
-                | "oldest"
-                | "latest"
-                | "limit"
-                | "offset"
-                | "distinct"
-                | "group_by"
-        )
+    domain == Domain::Db && crate::orm::query_modifier(name)
 }
 
 fn sql_method(operation: Operation, name: &str) -> bool {
@@ -598,10 +585,7 @@ impl Checker<'_> {
                     terminal.method.to_string().as_str(),
                     "delete" | "delete_quietly" | "increment" | "decrement" | "update_values"
                 ) && preceding.first().is_some_and(|method| {
-                    matches!(
-                        method.method.to_string().as_str(),
-                        "first" | "first_or_fail" | "find" | "find_or_fail"
-                    )
+                    crate::orm::lookup_method(&method.method.to_string())
                 }) && preceding[1..]
                     .iter()
                     .all(|method| modifier(Domain::Db, &method.method.to_string()));
@@ -648,7 +632,7 @@ impl Checker<'_> {
             } else {
                 self.authorize(&table);
             }
-        } else if matches!(operation.as_str(), "find" | "find_or_fail" | "all") {
+        } else if matches!(operation.as_str(), "find" | "find_or_fail" | "first_where" | "all") {
             if methods.len() == 1
                 && operation != "all"
                 && matches!(
@@ -1729,10 +1713,11 @@ mod tests {
         for operation in [
             "Invoice::find_or_fail(1).await?.delete().await?",
             "Invoice::query().first().await?.update_values(v).await?",
+            "let invoice = Invoice::query().filter(condition).first_or_fail().await?; invoice.delete().await?",
         ] {
             assert!(check(&format!("async fn issue() {{ {operation}; }}")).is_empty());
             assert!(
-                check(&format!("async fn handle() {{ ({operation}); }}"))
+                check(&format!("async fn handle() {{ {operation}; }}"))
                     .iter()
                     .any(|finding| finding.contains("table:invoices"))
             );
