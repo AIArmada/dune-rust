@@ -255,9 +255,14 @@ impl Catalog {
             if next == catalog.parameters {
                 return catalog;
             }
-            Rc::get_mut(&mut catalog).expect("temporary observers released").parameters = next;
+            Rc::get_mut(&mut catalog)
+                .expect("temporary observers released")
+                .parameters = next;
         }
-        Rc::get_mut(&mut catalog).expect("temporary observers released").parameters.clear();
+        Rc::get_mut(&mut catalog)
+            .expect("temporary observers released")
+            .parameters
+            .clear();
         catalog
     }
 
@@ -290,17 +295,24 @@ struct Candidate {
     parameters: Vec<Option<String>>,
 }
 
-fn candidates(files: &[(String, syn::File)], catalog: &Catalog) -> BTreeMap<Vec<String>, Candidate> {
+fn candidates(
+    files: &[(String, syn::File)],
+    catalog: &Catalog,
+) -> BTreeMap<Vec<String>, Candidate> {
     let mut result = BTreeMap::new();
     for (relative, file) in files {
-        let Some(module) = module_path(relative) else { continue };
+        let Some(module) = module_path(relative) else {
+            continue;
+        };
         if !catalog.modules.is_empty() && catalog.modules.get(&module) != Some(relative) {
             continue;
         }
         for item in &file.items {
             let Item::Fn(function) = item else { continue };
-            if !matches!(function.vis, syn::Visibility::Inherited | syn::Visibility::Restricted(_))
-                || !function.attrs.is_empty()
+            if !matches!(
+                function.vis,
+                syn::Visibility::Inherited | syn::Visibility::Restricted(_)
+            ) || !function.attrs.is_empty()
                 || !function.sig.generics.params.is_empty()
                 || function.sig.unsafety.is_some()
                 || function.sig.abi.is_some()
@@ -309,25 +321,44 @@ fn candidates(files: &[(String, syn::File)], catalog: &Catalog) -> BTreeMap<Vec<
             }
             let mut names = Names::default();
             names.visit_item_fn(function);
-            let parameters: Vec<_> = function.sig.inputs.iter().map(|argument| {
-                let syn::FnArg::Typed(argument) = argument else { return None };
-                let Pat::Ident(binding) = &*argument.pat else { return None };
-                let name = binding.ident.to_string();
-                if binding.mutability.is_some() || binding.by_ref.is_some() || binding.subpat.is_some()
-                    || names.bindings.get(&name) != Some(&1) || names.imports.contains(&name)
-                    || !string_type(&argument.ty)
-                {
-                    return None;
-                }
-                Some(name)
-            }).collect();
+            let parameters: Vec<_> = function
+                .sig
+                .inputs
+                .iter()
+                .map(|argument| {
+                    let syn::FnArg::Typed(argument) = argument else {
+                        return None;
+                    };
+                    let Pat::Ident(binding) = &*argument.pat else {
+                        return None;
+                    };
+                    let name = binding.ident.to_string();
+                    if binding.mutability.is_some()
+                        || binding.by_ref.is_some()
+                        || binding.subpat.is_some()
+                        || names.bindings.get(&name) != Some(&1)
+                        || names.imports.contains(&name)
+                        || !string_type(&argument.ty)
+                    {
+                        return None;
+                    }
+                    Some(name)
+                })
+                .collect();
             if parameters.iter().all(Option::is_none) {
                 continue;
             }
             let name = function.sig.ident.to_string();
             let mut path = module.clone();
             path.push(name.clone());
-            result.insert(path, Candidate { file: relative.clone(), name, parameters });
+            result.insert(
+                path,
+                Candidate {
+                    file: relative.clone(),
+                    name,
+                    parameters,
+                },
+            );
         }
     }
     result
@@ -358,7 +389,11 @@ impl Calls<'_> {
         let Some(name) = path.segments.last().map(|part| part.ident.to_string()) else {
             return Vec::new();
         };
-        self.candidates.keys().filter(|path| path.last() == Some(&name)).cloned().collect()
+        self.candidates
+            .keys()
+            .filter(|path| path.last() == Some(&name))
+            .cloned()
+            .collect()
     }
 
     fn escape_name(&mut self, name: &str) {
@@ -417,12 +452,14 @@ impl<'ast> Visit<'ast> for Calls<'_> {
                 for (argument, parameter) in call.args.iter().zip(&candidate.parameters) {
                     let Some(parameter) = parameter else { continue };
                     let value = self.inputs.resource(argument);
-                    observation.keys.entry(parameter.clone()).and_modify(|previous| {
-                        match (previous.as_mut(), value.as_ref()) {
+                    observation
+                        .keys
+                        .entry(parameter.clone())
+                        .and_modify(|previous| match (previous.as_mut(), value.as_ref()) {
                             (Some(previous), Some(value)) => previous.extend(value.iter().cloned()),
                             _ => *previous = None,
-                        }
-                    }).or_insert(value);
+                        })
+                        .or_insert(value);
                 }
             }
             for argument in &call.args {
@@ -440,7 +477,11 @@ impl<'ast> Visit<'ast> for Calls<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        for name in mac.tokens.to_string().split(|character: char| !character.is_alphanumeric() && character != '_') {
+        for name in mac
+            .tokens
+            .to_string()
+            .split(|character: char| !character.is_alphanumeric() && character != '_')
+        {
             if !name.is_empty() {
                 self.escape_name(name);
             }
@@ -454,8 +495,12 @@ impl<'ast> Visit<'ast> for Calls<'_> {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.attrs.iter().any(|attr| attr.path().is_ident("cfg")
-            && attr.parse_args::<syn::Ident>().is_ok_and(|ident| ident == "test")) {
+        if item.attrs.iter().any(|attr| {
+            attr.path().is_ident("cfg")
+                && attr
+                    .parse_args::<syn::Ident>()
+                    .is_ok_and(|ident| ident == "test")
+        }) {
             return;
         }
         syn::visit::visit_item_mod(self, item);
@@ -485,8 +530,12 @@ fn observe(
         let scope = Scope::build(file, relative);
         for item in &file.items {
             if let Item::Fn(function) = item {
-                if function.attrs.iter().any(|attr| attr.path().is_ident("cfg")
-                    && attr.parse_args::<syn::Ident>().is_ok_and(|ident| ident == "test")) {
+                if function.attrs.iter().any(|attr| {
+                    attr.path().is_ident("cfg")
+                        && attr
+                            .parse_args::<syn::Ident>()
+                            .is_ok_and(|ident| ident == "test")
+                }) {
                     continue;
                 }
                 let mut calls = Calls {
@@ -513,15 +562,17 @@ fn observe(
             continue;
         }
         let candidate = &candidates[&path];
-        let keys: BTreeMap<_, _> = observation.keys.into_iter().filter_map(|(name, resources)| resources.map(|resources| (name, resources))).collect();
+        let keys: BTreeMap<_, _> = observation
+            .keys
+            .into_iter()
+            .filter_map(|(name, resources)| resources.map(|resources| (name, resources)))
+            .collect();
         if !keys.is_empty() {
             proofs.insert((candidate.file.clone(), candidate.name.clone()), keys);
         }
     }
     proofs
 }
-
-
 
 fn singleton(resource: String) -> Resources {
     BTreeSet::from([resource])
@@ -702,8 +753,16 @@ impl Inputs {
         }
         let mut locals = Locals::default();
         locals.visit_block(&function.block);
-        let candidates = locals.0.into_iter().filter(|name| names.bindings.get(name) == Some(&1) && !names.imports.contains(name)).collect();
-        let keys = catalog.parameters.get(&(relative.to_owned(), function.sig.ident.to_string())).cloned().unwrap_or_default();
+        let candidates = locals
+            .0
+            .into_iter()
+            .filter(|name| names.bindings.get(name) == Some(&1) && !names.imports.contains(name))
+            .collect();
+        let keys = catalog
+            .parameters
+            .get(&(relative.to_owned(), function.sig.ident.to_string()))
+            .cloned()
+            .unwrap_or_default();
         Self {
             scripts,
             candidates,

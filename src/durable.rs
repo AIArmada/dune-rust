@@ -1084,7 +1084,10 @@ fn inspect(
     transaction: &dyn Fn(Option<&str>) -> bool,
     models: &crate::orm::Models,
 ) -> BTreeSet<String> {
-    let catalog = crate::redis_inputs::Catalog::build(&[(relative.into(), file.clone())], Checker::redis_resource);
+    let catalog = crate::redis_inputs::Catalog::build(
+        &[(relative.into(), file.clone())],
+        Checker::redis_resource,
+    );
     inspect_with_catalog(file, relative, allowed, transaction, models, &catalog)
 }
 
@@ -1177,7 +1180,9 @@ mod tests {
             inspect(
                 &syn::parse_file(source).unwrap(),
                 "src/actions.rs",
-                &|target, writer| target == "redis-prefix:rooms" && writer == Some("src/actions.rs#write"),
+                &|target, writer| {
+                    target == "redis-prefix:rooms" && writer == Some("src/actions.rs#write")
+                },
                 &|_| false,
                 &crate::orm::Models::default(),
             )
