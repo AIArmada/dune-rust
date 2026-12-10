@@ -144,6 +144,31 @@ fn atomic_write(root: &Path, name: &str, content: &str) -> Result<(), String> {
     result.map_err(|error| format!("managed-file: {name}: {error}"))
 }
 
+fn check_reserved_skill(root: &Path, desired: &BTreeMap<String, String>) -> Result<(), String> {
+    for directory in [
+        ".agents/skills/dune-development",
+        ".agents/skills/dune-development/references",
+    ] {
+        let path = safe_path(root, directory)?;
+        let entries = match fs::read_dir(path) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("managed-file: {directory}: {error}")),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let name = format!("{directory}/{}", entry.file_name().to_string_lossy());
+            let kind = entry.file_type().map_err(|error| error.to_string())?;
+            if !(kind.is_file() && desired.contains_key(&name)
+                || kind.is_dir() && name == ".agents/skills/dune-development/references")
+            {
+                return Err(format!("managed-file: unexpected reserved skill entry: {name}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
     let previous_state = read(root, STATE)?;
     let previous: State = previous_state
@@ -153,6 +178,7 @@ pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
         .map_err(|error| format!("managed-file: state: {error}"))?
         .unwrap_or_default();
     let desired = templates();
+    check_reserved_skill(root, &desired)?;
     if previous
         .files
         .keys()
@@ -272,6 +298,29 @@ mod tests {
         fs::write(&skill, "local edit").unwrap();
         assert!(manage(&root.0, "sync", false).is_err());
         assert_eq!(fs::read_to_string(skill).unwrap(), "local edit");
+    }
+
+    #[test]
+    fn rejects_unmanaged_entries_in_reserved_skill_without_touching_other_skills() {
+        let root = TestRoot::new();
+        let other = root.0.join(".agents/skills/other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("SKILL.md"), "consumer skill").unwrap();
+        manage(&root.0, "install", false).unwrap();
+        let unexpected = root
+            .0
+            .join(".agents/skills/dune-development/references/obsolete.md");
+        fs::write(&unexpected, "obsolete").unwrap();
+        for command in ["doctor", "sync"] {
+            assert!(manage(&root.0, command, false).is_err());
+        }
+        assert_eq!(fs::read_to_string(&unexpected).unwrap(), "obsolete");
+        fs::remove_file(unexpected).unwrap();
+        manage(&root.0, "doctor", false).unwrap();
+        assert_eq!(
+            fs::read_to_string(other.join("SKILL.md")).unwrap(),
+            "consumer skill"
+        );
     }
 
     #[test]
