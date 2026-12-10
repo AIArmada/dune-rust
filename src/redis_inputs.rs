@@ -126,7 +126,8 @@ impl Inputs {
             .map(|(name, script)| (name.clone(), script.clone()))
             .collect();
         let mut candidates = BTreeMap::new();
-        let format_allowed = !names.opaque && !constants.opaque && !names.imports.contains("format");
+        let format_allowed =
+            !names.opaque && !constants.opaque && !names.imports.contains("format");
         if format_allowed {
             for statement in &function.block.stmts {
                 let Stmt::Local(local) = statement else {
