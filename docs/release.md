@@ -1,6 +1,6 @@
 # Release and installation
 
-The package declares Rust 1.99 as its minimum supported toolchain. Linux x86_64 is the first CI-verified host; additional operating systems and cross-compilation targets are not claimed until their exact-head checks pass. The Release readiness workflow exercises the declared minimum and current stable toolchains independently, creates the Cargo archive, records its SHA-256, extracts it, and installs the CLI from the archive with its included lockfile. No registry publication is authorized by the workflow.
+The package declares Rust 1.99 as its minimum supported toolchain. Linux x86_64 is the first CI-verified host. Release readiness additionally runs native toolchain, lint, tests, consumer check/tests and local CLI installation on macOS and Windows. These hosts are not claimed as verified until their exact-head jobs pass; cross-compilation targets are not certified. Native PostgreSQL/Redis service integration remains on Linux. The Release readiness workflow exercises the declared minimum and current stable toolchains independently, creates the Cargo archive, records its SHA-256, extracts it, and installs the CLI from the archive with its included lockfile. No registry publication is authorized by the workflow.
 
 For a reproducible development install from an approved Git revision:
 

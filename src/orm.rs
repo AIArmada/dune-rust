@@ -39,11 +39,10 @@ impl Scope {
     }
 
     fn record(&mut self, name: String, path: Vec<String>) {
-        if self.imports.contains_key(&name) {
-            self.imports.insert(name, None);
-        } else {
-            self.imports.insert(name, Some(path));
-        }
+        self.imports
+            .entry(name)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(path));
     }
 
     fn import(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
@@ -372,7 +371,7 @@ impl Models {
         match ty {
             Type::Path(ty) if ty.qself.is_none() => self.path_table(&ty.path, scope),
             Type::Reference(ty) => self.type_table(&ty.elem, scope),
-            Type::Paren(ty) => self.type_table(&ty.elem),
+            Type::Paren(ty) => self.type_table(&ty.elem, scope),
             _ => None,
         }
     }

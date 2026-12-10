@@ -71,3 +71,28 @@ jobs:
           if [ "$EXPECT_REPORTS" = true ]; then grep -q 'reporting v' production-graph.txt; else ! grep -q 'reporting v' production-graph.txt; fi
           cargo +${{ matrix.toolchain }} run --locked --release --manifest-path fixtures/billing/Cargo.toml -p billing-app $PROFILE_FLAGS -- route:list --json -v > production-routes.json
           python3 -c 'import json,os; rows=json.load(open("production-routes.json")); assert any("/invoice" in str(row) for row in rows); assert any("/reports" in str(row) for row in rows) == (os.environ["EXPECT_REPORTS"] == "true")'
+
+  host:
+    name: Native host proof (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Native CLI and consumer verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked --all-targets --all-features -- -D warnings
+          cargo +stable test --locked --all-features
+          cargo +stable run --locked --bin cargo-dune -- check --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable test --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-features
+          cargo +stable install --locked --path . --root target/platform-install
+          $binary = if ($IsWindows) { "target/platform-install/bin/cargo-dune.exe" } else { "target/platform-install/bin/cargo-dune" }
+          & $binary rules
