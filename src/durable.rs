@@ -109,6 +109,7 @@ fn write_method(domain: Domain, name: &str) -> bool {
                 | "insert_or_ignore"
                 | "upsert"
                 | "update"
+                | "update_values"
                 | "update_or_insert"
                 | "delete"
                 | "increment"
@@ -230,6 +231,8 @@ fn modifier(domain: Domain, name: &str) -> bool {
                 | "select"
                 | "add_select"
                 | "order_by"
+                | "oldest"
+                | "latest"
                 | "limit"
                 | "offset"
                 | "distinct"
@@ -591,7 +594,7 @@ impl Checker<'_> {
             }
         } else if matches!(
             operation.as_str(),
-            "insert" | "upsert" | "create" | "update_or_create" | "first_or_create" | "delete"
+            "insert" | "upsert" | "create" | "update_or_create" | "first_or_create" | "delete" | "destroy"
         ) {
             if !methods.is_empty() || operation == "create" {
                 self.findings.add(
@@ -637,22 +640,21 @@ impl Checker<'_> {
             let valid_chain = preceding
                 .iter()
                 .all(|method| modifier(Domain::Db, &method.method.to_string()));
-            if relation.pivot {
-                if preceding.is_empty()
-                    && matches!(
-                        operation.as_str(),
-                        "attach" | "detach" | "sync" | "toggle" | "update_join_row"
-                    )
-                {
-                    self.authorize(&relation.resource);
-                } else if !preceding.is_empty() || !read_method(Domain::Db, &operation) {
-                    self.findings.add(
-                        "model-owner",
-                        "unsupported many-to-many relationship operation",
-                    );
-                }
-            } else if valid_chain && write_method(Domain::Db, &operation) {
-                self.authorize(&relation.resource);
+            if let Some(pivot) = &relation.pivot
+                && preceding.is_empty()
+                && matches!(
+                    operation.as_str(),
+                    "attach" | "detach" | "sync" | "toggle" | "update_join_row"
+                )
+            {
+                self.authorize(pivot);
+            } else if valid_chain
+                && matches!(
+                    operation.as_str(),
+                    "delete" | "increment" | "decrement" | "update_values"
+                )
+            {
+                self.authorize(&relation.related);
             } else if !valid_chain || !read_method(Domain::Db, &operation) {
                 self.findings.add(
                     "model-owner",
@@ -661,7 +663,11 @@ impl Checker<'_> {
             }
             return true;
         }
-        if methods.len() == 1 && matches!(operation.as_str(), "delete" | "increment" | "decrement")
+        if methods.len() == 1
+            && matches!(
+                operation.as_str(),
+                "delete" | "delete_quietly" | "increment" | "decrement" | "update_values"
+            )
         {
             if let Some(table) = table {
                 self.authorize(&table);
@@ -701,6 +707,20 @@ impl Checker<'_> {
                             .map(str::to_owned);
                         if let Some(table) = table {
                             self.authorize(&table);
+                            let fields = expression.fields.iter().filter_map(|field| {
+                                match &field.member {
+                                    syn::Member::Named(name) => Some(name.to_string()),
+                                    _ => None,
+                                }
+                            });
+                            match self.models.relationship_fields(&table, fields) {
+                                Ok(resources) => {
+                                    for resource in resources {
+                                        self.authorize(&resource);
+                                    }
+                                }
+                                Err(error) => self.findings.add("model-owner", error),
+                            }
                         } else {
                             self.findings.add(
                                 "model-owner",
@@ -1001,6 +1021,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     | "update_or_create"
                     | "first_or_create"
                     | "delete"
+                    | "destroy"
             ) && self.models.path_table(&model, &self.model_scope).is_some()
             {
                 self.findings.add(
@@ -1344,6 +1365,9 @@ mod tests {
         assert!(check("async fn issue() { let invoice = Invoice::find_or_fail(1).await?; invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue(invoice: Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue(invoice: &Invoice) { invoice.delete().await?; }").is_empty());
+        assert!(check("async fn issue() { Invoice::destroy([1, 2]).await?; }").is_empty());
+        assert!(!check("async fn handle() { Invoice::destroy([1, 2]).await?; }").is_empty());
+        assert!(check("async fn issue(invoice: Invoice) { invoice.delete_quietly().await?; }").is_empty());
         for source in [
             "async fn handle(invoice: Invoice) { invoice.delete().await?; }",
             "async fn issue() { let callback = Invoice::query; }",
@@ -1384,6 +1408,9 @@ mod tests {
         };
         let line = "async fn issue(invoice: &Invoice) { invoice.lines().delete().await?; }";
         let pivot = "async fn issue(invoice: &Invoice) { invoice.tags().attach(1).await?; }";
+        let related_delete = "async fn issue(invoice: &Invoice) { invoice.tags().delete().await?; }";
+        assert!(check(related_delete, "table:tags").is_empty());
+        assert!(!check(related_delete, "table:invoice_tag").is_empty());
         assert!(check(line, "table:lines").is_empty());
         assert!(check(pivot, "table:invoice_tag").is_empty());
         assert!(!check(line, "table:invoices").is_empty());
@@ -1404,6 +1431,32 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn nested_native_model_creation_requires_pivot_and_related_ownership() {
+        let (models, findings) = crate::orm::Models::build(
+            &[(
+                "src/models.rs".into(),
+                syn::parse_file(r#"#[model(table = "invoices")] struct Invoice { #[belongs_to_many(table = "invoice_tag")] tags: BelongsToMany<Tag> } #[model(table = "tags")] struct Tag {}"#).unwrap(),
+            )],
+            |_| true,
+        );
+        assert!(findings.is_empty());
+        let file = syn::parse_file(r#"use crate::models::{Invoice, Tag}; async fn issue() { create!(Invoice { tags: [Tag { id: 1 }] }).await?; }"#).unwrap();
+        let check = |missing: &str| {
+            inspect(
+                &file,
+                "src/actions.rs",
+                &|target, writer| target != missing && writer == Some("src/actions.rs#issue"),
+                &|_| false,
+                &models,
+            )
+        };
+        assert!(check("").is_empty());
+        assert!(!check("table:invoices").is_empty());
+        assert!(!check("table:tags").is_empty());
+        assert!(!check("table:invoice_tag").is_empty());
     }
 
     #[test]

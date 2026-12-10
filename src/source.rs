@@ -178,6 +178,9 @@ fn generated_directories(
             ])
             .current_dir(&metadata.workspace_root),
     )?;
+    if !metadata.build_directory.is_absolute() {
+        return Err("Cargo build_directory must be absolute".into());
+    }
     let mut directories = BTreeMap::new();
     for line in output.lines() {
         let value: serde_json::Value =
@@ -192,8 +195,8 @@ fn generated_directories(
             continue;
         }
         let out = PathBuf::from(value["out_dir"].as_str().ok_or("missing Cargo out_dir")?);
-        let relative = crate::paths::relative_to(&metadata.target_directory, &out)?;
-        let out = crate::paths::within(&metadata.target_directory, &relative)?;
+        let relative = crate::paths::relative_to(&metadata.build_directory, &out)?;
+        let out = crate::paths::within(&metadata.build_directory, &relative)?;
         if directories
             .insert(package.to_owned(), out.clone())
             .is_some_and(|previous| previous != out)

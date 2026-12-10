@@ -11,8 +11,7 @@ pub struct Metadata {
     pub packages: Vec<Package>,
     pub workspace_members: BTreeSet<String>,
     pub workspace_root: PathBuf,
-    #[serde(default)]
-    pub target_directory: PathBuf,
+    pub build_directory: PathBuf,
     resolve: Option<Resolve>,
 }
 
@@ -749,6 +748,7 @@ mod tests {
     fn metadata() -> Metadata {
         serde_json::from_value(json!({
             "workspace_root": "/workspace",
+            "build_directory": "/workspace/target",
             "workspace_members": ["api", "billing", "orders", "orders-api"],
             "packages": [
                 {"id":"api","name":"billing-api","manifest_path":"/workspace/api/Cargo.toml","targets":[],"metadata":{"dune":{"schema":1,"role":"api","feature":"billing"}}},

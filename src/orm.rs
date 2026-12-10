@@ -5,8 +5,8 @@ use crate::scope::{Scope, canonical_modules, module_path};
 
 #[derive(Clone)]
 pub struct Relationship {
-    pub resource: String,
-    pub pivot: bool,
+    pub related: String,
+    pub pivot: Option<String>,
 }
 
 #[derive(Default)]
@@ -126,7 +126,18 @@ impl Models {
                         let Some(kind) = attr.path().get_ident().map(ToString::to_string) else {
                             continue;
                         };
-                        if !matches!(kind.as_str(), "has_many" | "has_one" | "belongs_to_many") {
+                        if !matches!(
+                            kind.as_str(),
+                            "has_many"
+                                | "has_one"
+                                | "belongs_to_many"
+                                | "has_many_through"
+                                | "has_one_through"
+                                | "morph_many"
+                                | "morph_one"
+                                | "morph_to_many"
+                                | "morphed_by_many"
+                        ) {
                             continue;
                         }
                         let relation = models.relationship(&scope, &kind, &field.ty, attr);
@@ -182,8 +193,8 @@ impl Models {
         let target = self.type_table(target, scope)??;
         if kind != "belongs_to_many" {
             return Some(Relationship {
-                resource: target.to_owned(),
-                pivot: false,
+                related: target.to_owned(),
+                pivot: None,
             });
         }
         let arguments = attr
@@ -208,8 +219,8 @@ impl Models {
         }
         let table = table?;
         Some(Relationship {
-            resource: format!("table:{table}"),
-            pivot: true,
+            related: target.to_owned(),
+            pivot: Some(format!("table:{table}")),
         })
     }
 
@@ -226,6 +237,24 @@ impl Models {
         self.relationships
             .get(&(table.to_owned(), name.to_owned()))?
             .as_ref()
+    }
+
+    pub fn relationship_fields(
+        &self,
+        table: &str,
+        fields: impl Iterator<Item = String>,
+    ) -> Result<BTreeSet<String>, String> {
+        let mut resources = BTreeSet::new();
+        for field in fields {
+            if self.relationships.contains_key(&(table.to_owned(), field.clone())) {
+                let relation = self
+                    .relation(table, &field)
+                    .ok_or("unresolved native relationship field")?;
+                resources.insert(relation.related.clone());
+                resources.extend(relation.pivot.iter().cloned());
+            }
+        }
+        Ok(resources)
     }
 
     pub fn path_table(&self, path: &syn::Path, scope: &Scope) -> Option<Option<&str>> {
@@ -300,6 +329,16 @@ impl Models {
                 match self.models.path_table(&expression.path, self.scope) {
                     Some(Some(table)) => {
                         self.resources.insert(table.to_owned());
+                        let fields = expression.fields.iter().filter_map(|field| {
+                            match &field.member {
+                                syn::Member::Named(name) => Some(name.to_string()),
+                                _ => None,
+                            }
+                        });
+                        match self.models.relationship_fields(table, fields) {
+                            Ok(resources) => self.resources.extend(resources),
+                            Err(_) => self.unresolved = true,
+                        }
                     }
                     _ => self.unresolved = true,
                 }

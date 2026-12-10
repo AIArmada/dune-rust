@@ -67,7 +67,7 @@
     {
       "id": "source-safety",
       "summary": "Scanned source must be readable, parseable and contained",
-      "proof": "Conventional source walk, direct literal contained module/include references, declared Cargo build-script output directories, recursive referenced Rust AST checks; symlink and escape rejection; Windows disk/verbatim-prefix containment and reparse-point rejection",
+      "proof": "Conventional source walk, direct literal contained module/include references, declared Cargo build-script output directories, recursive referenced Rust AST checks; symlink and escape rejection; Windows disk/verbatim-prefix containment and reparse-point rejection; Cargo metadata build_directory including a configured external intermediate cache",
       "limits": "Nested or conditional path changes, dynamic include expressions, arbitrary macro expansion and non-Cargo generated code are not proven",
       "remediation": "Use native module discovery and explicit targets",
       "fixtures": [
@@ -188,7 +188,7 @@
     {
       "id": "model-owner",
       "summary": "Explicit owned native ORM tables and bounded model write forms",
-      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization; canonical unambiguous model reexports and callable capture rejection",
+      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization; canonical unambiguous model reexports and callable capture rejection; related row versus pivot mutation distinction and nested creation side effects",
       "limits": "Opaque type aliases, arbitrary relationship builders, implicit model tables and compiler-expanded code remain outside the bounded proof.",
       "remediation": "Declare the native model table explicitly, use owning actions and report unsupported native forms for proof expansion",
       "fixtures": [
@@ -197,7 +197,8 @@
         "durable::tests::native_model_queries_and_creation_use_the_same_writer_catalog",
         "orm::tests::instance_origins_require_unique_unretargeted_native_local_bindings",
         "durable::tests::relationship_mutations_require_the_related_or_explicit_pivot_writer",
-        "orm::tests::canonical_model_reexports_preserve_the_actual_table"
+        "orm::tests::canonical_model_reexports_preserve_the_actual_table",
+        "durable::tests::nested_native_model_creation_requires_pivot_and_related_ownership"
       ]
     },
     {
