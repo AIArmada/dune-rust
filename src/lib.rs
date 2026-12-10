@@ -1,22 +1,16 @@
 #![forbid(unsafe_code)]
 
 mod adoption;
-mod api;
 mod diagnostics;
-mod durable;
 mod evaluation;
 mod evidence;
-mod migrations;
 mod modules;
-mod native_policy;
-mod orm;
+mod ownership;
 mod paths;
 mod policy;
 #[cfg(feature = "postgres")]
 mod postgres;
 mod provider;
-mod redis_inputs;
-mod redis_lua;
 mod scope;
 mod source;
 mod sql;
@@ -265,7 +259,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         });
     }
     if command == "dependencies" {
-        let (rows, _) = catalog.dependency_boundaries(&metadata);
+        let rows = catalog.dependency_boundaries(&metadata);
         println!(
             "{}",
             serde_json::to_string_pretty(&rows).map_err(|error| error.to_string())?
@@ -303,7 +297,9 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
     let metadata = Metadata::load(&manifest)?;
     let (catalog, mut findings) = Catalog::build(&metadata);
     if scan_source {
-        findings.extend(architecture_findings(&metadata, &catalog));
+        let (structural, evidence) = architecture_findings(&metadata, &catalog);
+        findings.extend(structural);
+        findings.extend(evidence.into_iter().filter(|row| row.classification == "violation").map(|row| format!("{}: {}:{}: {}", row.rule, row.package, row.file, row.message)));
         match verification::maps(&metadata.workspace_root, false) {
             Ok(()) => {}
             Err(verification::MapError::Structural(error)) => {
@@ -323,13 +319,14 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
     Ok((metadata, catalog, findings))
 }
 
-fn architecture_findings(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
+fn architecture_findings(metadata: &Metadata, catalog: &Catalog) -> (Vec<String>, Vec<ownership::Evidence>) {
     let mut findings = catalog.edges(metadata);
-    findings.extend(source::check(metadata, catalog));
+    let (source, evidence) = source::check(metadata, catalog);
+    findings.extend(source);
     findings.extend(modules::check(metadata, catalog));
     findings.sort();
     findings.dedup();
-    findings
+    (findings, evidence)
 }
 
 fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {

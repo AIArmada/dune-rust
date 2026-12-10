@@ -1,0 +1,328 @@
+use crate::{policy::{Catalog, Ownership, Package}, scope::{Scope, canonical_modules}, sql, syntax};
+use serde::Serialize;
+use std::{collections::BTreeMap, path::Path};
+use syn::{Expr, Item, LitStr, Meta, Path as SynPath, visit::Visit};
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Evidence {
+    pub rule: &'static str,
+    pub classification: &'static str,
+    pub package: String,
+    pub file: String,
+    pub feature: Option<String>,
+    pub resource: Option<String>,
+    pub domain: Option<String>,
+    pub owner: Option<Ownership>,
+    pub message: String,
+}
+
+fn parts(path: &SynPath) -> Vec<String> {
+    path.segments.iter().map(|part| part.ident.to_string()).collect()
+}
+
+fn unwrap(expression: &Expr) -> &Expr {
+    match expression {
+        Expr::Await(value) => unwrap(&value.base),
+        Expr::Try(value) => unwrap(&value.expr),
+        Expr::Paren(value) => unwrap(&value.expr),
+        Expr::Group(value) => unwrap(&value.expr),
+        _ => expression,
+    }
+}
+
+fn chain<'a>(expression: &'a Expr, methods: &mut Vec<&'a syn::ExprMethodCall>) -> &'a Expr {
+    let expression = unwrap(expression);
+    if let Expr::MethodCall(method) = expression {
+        methods.push(method);
+        chain(&method.receiver, methods)
+    } else {
+        expression
+    }
+}
+
+fn mutation(name: &str) -> bool {
+    matches!(name, "insert" | "insert_get_id" | "insert_or_ignore" | "upsert" | "update"
+        | "update_values" | "update_or_insert" | "delete" | "delete_quietly" | "destroy"
+        | "increment" | "decrement" | "create" | "first_or_create" | "update_or_create"
+        | "save" | "attach" | "detach" | "sync" | "toggle" | "insert_returning_id"
+        | "insert_returning" | "insert_returning_all" | "insert_returning_as" | "insert_returning_all_as"
+        | "update_returning" | "update_returning_all" | "update_returning_as" | "update_returning_all_as"
+        | "delete_returning" | "delete_returning_all" | "delete_returning_as" | "delete_returning_all_as")
+}
+
+fn modifier(name: &str) -> bool {
+    matches!(name, "filter" | "select" | "add_select" | "order_by" | "oldest" | "latest" | "limit" | "offset" | "distinct" | "group_by")
+}
+
+fn lookup(name: &str) -> bool {
+    matches!(name, "first" | "first_or_fail" | "find" | "find_or_fail" | "first_where")
+}
+
+fn model_table(item: &syn::ItemStruct, scope: &Scope) -> Option<Option<String>> {
+    let attr = item.attrs.iter().find(|attr| scope.native(attr.path()).is_some_and(|path| path == ["laravel", "model", "model"]))?;
+    let mut table = None;
+    let mut opaque = false;
+    if let Meta::List(_) = &attr.meta {
+        if attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("table") {
+                if table.is_some() { opaque = true; }
+                let value: LitStr = meta.value()?.parse()?;
+                table = Some(value.value());
+            } else {
+                opaque = true;
+                return Err(meta.error("unresolved model options"));
+            }
+            Ok(())
+        }).is_err() { opaque = true; }
+    }
+    Some(table.filter(|name| !opaque && crate::policy::valid_name(name)).map(|name| format!("table:{name}")))
+}
+
+type Models = BTreeMap<Vec<String>, Option<String>>;
+
+fn models(files: &[(String, syn::File)]) -> Models {
+    let by_path: BTreeMap<_,_> = files.iter().map(|(path,file)| (path.as_str(),file)).collect();
+    let mut models = BTreeMap::new();
+    for (module, path) in canonical_modules(files) {
+        let Some(file) = by_path.get(path.as_str()) else { continue };
+        let scope = Scope::build(file, &path);
+        for item in &file.items {
+            if let Item::Struct(item) = item
+                && let Some(table) = model_table(item, &scope)
+            {
+                let mut identity = module.clone();
+                identity.push(item.ident.to_string());
+                models.insert(identity, table);
+            }
+        }
+    }
+    models
+}
+
+struct Checker<'a> {
+    package: &'a Package,
+    catalog: &'a Catalog,
+    file: &'a str,
+    feature: Option<String>,
+    scope: Scope,
+    models: &'a Models,
+    modules: &'a BTreeMap<Vec<String>, String>,
+    findings: Vec<Evidence>,
+}
+
+impl Checker<'_> {
+    fn report(&mut self, rule: &'static str, classification: &'static str, message: String, resource: Option<String>, domain: Option<String>, owner: Option<Ownership>) {
+        self.findings.push(Evidence { rule, classification, package:self.package.name.clone(), file:self.file.into(), feature:self.feature.clone(), resource, domain, owner, message });
+    }
+
+    fn unknown(&mut self, message: impl Into<String>) {
+        self.report("ownership-unknown", "unknown", message.into(), None, None, None);
+    }
+
+    fn resource(&mut self, resource: String) {
+        let owners: Vec<_> = self.catalog.owners(self.package, &resource).into_iter().cloned().collect();
+        for domain in self.catalog.domains(self.package) {
+            let owner = owners.iter().find(|owner| owner.domain == domain);
+            match owner {
+                Some(owner) if owner.package_id == self.package.id && self.feature.as_deref() == Some(owner.feature.as_str()) => {}
+                Some(owner) => self.report("write-owner", "violation", format!("direct mutation of {resource} owned by {}::{} in {domain}", owner.package, owner.feature), Some(resource.clone()), Some(domain), Some(owner.clone())),
+                None => self.report("ownership-unknown", "unknown", format!("undeclared logical resource {resource} in {domain}"), Some(resource.clone()), Some(domain), None),
+            }
+        }
+    }
+
+    fn boundary(&mut self, path: &SynPath) {
+        let Some(resolved) = self.scope.resolve(path) else { return };
+        let [root, feature, rest @ ..] = resolved.as_slice() else { return };
+        if root != "features" || rest.is_empty() || self.feature.as_ref().is_none_or(|own| own == feature) { return; }
+        let Some(features) = self.catalog.local_features(self.package) else { return };
+        if !features.contains(&feature.as_str()) { return; }
+        let found = (3..=resolved.len()).rev().find_map(|length| self.modules.get(&resolved[..length]));
+        if let Some(file) = found {
+            let prefix = format!("src/features/{feature}/");
+            if let Some(relative) = file.strip_prefix(&prefix)
+                && !self.catalog.exported(self.package, feature, relative)
+            {
+                self.report("module-boundary", "violation", format!("private dependency on {}", resolved.join("::")), None, None, None);
+            }
+        } else if rest[0] != "api" {
+            self.report("boundary-unknown", "unknown", format!("unresolved cross-feature dependency {}", resolved.join("::")), None, None, None);
+        }
+    }
+
+    fn model(&self, path: &SynPath) -> Option<Option<String>> {
+        let resolved = self.scope.resolve(path)?;
+        self.models.get(&resolved).cloned()
+    }
+
+    fn model_call(&mut self, path: &SynPath, methods: &[&syn::ExprMethodCall]) -> bool {
+        let mut model = path.clone();
+        let Some(operation) = model.segments.pop().map(|part| part.into_value().ident.to_string()) else { return false };
+        let Some(table) = self.model(&model) else { return false };
+        let names: Vec<_> = methods.iter().rev().map(|method| method.method.to_string()).collect();
+        let writes = mutation(&operation) || names.iter().any(|name| mutation(name));
+        if !writes { return true; }
+        let direct = if operation == "query" {
+            let mut names = names.iter().map(String::as_str).peekable();
+            while names.peek().is_some_and(|name| modifier(name)) { names.next(); }
+            if names.peek().is_some_and(|name| lookup(name)) { names.next(); }
+            names.next().is_some_and(mutation) && names.next().is_none()
+        } else if lookup(&operation) {
+            names.len() == 1 && mutation(&names[0])
+        } else {
+            mutation(&operation) && names.is_empty()
+        };
+        match table.filter(|_| direct) {
+            Some(table) => self.resource(table),
+            None => self.unknown(format!("unresolved native model mutation {}", parts(path).join("::"))),
+        }
+        true
+    }
+
+    fn native_call(&mut self, path: &SynPath, args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>, methods: &[&syn::ExprMethodCall]) -> bool {
+        let Some(native) = self.scope.native(path) else { return false };
+        let [_, domain, operation] = native.as_slice() else { return false };
+        let names: Vec<_> = methods.iter().rev().map(|method| method.method.to_string()).collect();
+        let first = args.first().and_then(syntax::string_literal).map(LitStr::value);
+        match (domain.as_str(), operation.as_str()) {
+            ("db", "table") if names.iter().any(|name| mutation(name)) => {
+                let known = names.last().is_some_and(|name| mutation(name))
+                    && names[..names.len()-1].iter().all(|name| modifier(name));
+                if let Some(table) = first.filter(|name| known && crate::policy::valid_name(name)) { self.resource(format!("table:{table}")); }
+                else { self.unknown("unresolved native table mutation"); }
+            }
+            ("redis", "set" | "setex" | "set_nx" | "del" | "expire" | "incr" | "decr" | "hset" | "hdel" | "lpush" | "rpush" | "sadd" | "zadd" | "xadd") => {
+                if let Some(key) = first {
+                    if let Some((prefix,_)) = key.split_once(':') {
+                        if crate::policy::valid_name(prefix) { self.resource(format!("redis-prefix:{prefix}")); }
+                        else { self.unknown("unresolved native Redis namespace"); }
+                    } else if crate::policy::valid_name(&key) { self.resource(format!("redis-key:{key}")); }
+                    else { self.unknown("unresolved native Redis key"); }
+                } else { self.unknown("dynamic native Redis key"); }
+            }
+            ("redis", "script" | "eval" | "connection" | "pipeline" | "command") => self.unknown("native Redis script, connection or pipeline requires behavioral evidence"),
+            ("cache", "store") | ("storage", "disk") if names.iter().any(|name| matches!(name.as_str(), "put" | "add" | "delete" | "forget" | "append" | "increment" | "decrement" | "flush" | "write_stream")) => {
+                if let Some(store) = first.filter(|name| crate::policy::valid_name(name)) { self.resource(format!("store:{store}")); }
+                else { self.unknown("unresolved native store mutation"); }
+            }
+            ("cache" | "storage", "put" | "delete" | "forget" | "add" | "increment" | "decrement" | "flush") => self.unknown("native default store mutation requires resource evidence"),
+            ("db", "connection" | "default_connection" | "using_connection" | "statement" | "unprepared") => self.unknown("native database connection or dynamic SQL requires behavioral evidence"),
+            _ => {}
+        }
+        true
+    }
+
+    fn native_macro(&mut self, mac: &syn::Macro, methods: &[&syn::ExprMethodCall]) -> bool {
+        let Some(native) = self.scope.native(&mac.path) else { return false };
+        match native.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            ["laravel", "db", "query"] => {
+                let parsed = mac.parse_body::<LitStr>().ok().and_then(|sql| sql::parse(&sql.value()).ok());
+                match parsed {
+                    Some(query) if query.operation == sql::Operation::Select => {}
+                    Some(query) if methods.iter().any(|method| mutation(&method.method.to_string())) => self.resource(format!("table:{}", query.table)),
+                    Some(_) if methods.is_empty() => {}
+                    _ => self.unknown("unresolved native SQL target or execution form"),
+                }
+                true
+            }
+            ["laravel", "model", "create"] => {
+                if let Ok(Expr::Struct(model)) = mac.parse_body::<Expr>()
+                    && model.rest.is_none()
+                    && model.fields.iter().all(|field| !matches!(field.expr, Expr::Struct(_) | Expr::Array(_)))
+                    && let Some(Some(table)) = self.model(&model.path)
+                {
+                    self.resource(table);
+                } else { self.unknown("unresolved native model creation or nested relationship"); }
+                if let Ok(expression) = mac.parse_body::<Expr>() { self.visit_expr(&expression); }
+                true
+            }
+            ["laravel", "model", "update"] => {
+                self.unknown("native model update macro requires receiver/connection evidence");
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn use_tree(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(path) => { prefix.push(path.ident.to_string()); self.use_tree(&path.tree,prefix); prefix.pop(); }
+            syn::UseTree::Group(group) => for item in &group.items { self.use_tree(item,prefix); },
+            syn::UseTree::Name(name) => {
+                let mut path = prefix.clone();
+                if name.ident != "self" { path.push(name.ident.to_string()); }
+                if let Ok(path) = syn::parse_str::<SynPath>(&path.join("::")) { self.boundary(&path); }
+            }
+            syn::UseTree::Rename(name) => {
+                let mut path = prefix.clone();
+                if name.ident != "self" { path.push(name.ident.to_string()); }
+                if let Ok(path) = syn::parse_str::<SynPath>(&path.join("::")) { self.boundary(&path); }
+            }
+            syn::UseTree::Glob(_) => {
+                if let Ok(path) = syn::parse_str::<SynPath>(&prefix.join("::")) { self.boundary(&path); }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Checker<'_> {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.use_tree(&item.tree, &mut Vec::new());
+    }
+    fn visit_path(&mut self, path: &'ast SynPath) {
+        self.boundary(path);
+        syn::visit::visit_path(self,path);
+    }
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        if syntax::test_only(&function.attrs) { return; }
+        let scope = self.scope.for_function(function);
+        let previous = std::mem::replace(&mut self.scope, scope);
+        syn::visit::visit_item_fn(self,function);
+        self.scope = previous;
+    }
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        if syntax::test_only(&module.attrs) { return; }
+        if module.content.is_some() {
+            let previous = std::mem::replace(&mut self.scope, Scope::unresolved());
+            syn::visit::visit_item_mod(self,module);
+            self.scope = previous;
+        }
+    }
+    fn visit_expr(&mut self, expression: &'ast Expr) {
+        let mut methods = Vec::new();
+        let root = chain(expression,&mut methods);
+        let handled = match root {
+            Expr::Call(call) => {
+                if let Expr::Path(path) = unwrap(&call.func) {
+                    self.boundary(&path.path);
+                    if self.model_call(&path.path,&methods) || self.native_call(&path.path,&call.args,&methods) {
+                        for arg in &call.args { self.visit_expr(arg); }
+                        true
+                    } else { false }
+                } else { false }
+            }
+            Expr::Macro(mac) => self.native_macro(&mac.mac,&methods),
+            _ => false,
+        };
+        if handled {
+            for method in methods { for arg in &method.args { self.visit_expr(arg); } }
+        } else { syn::visit::visit_expr(self,expression); }
+    }
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        self.native_macro(mac,&[]);
+    }
+}
+
+pub fn check(package: &Package, catalog: &Catalog, files: &[(String,syn::File)]) -> Vec<Evidence> {
+    let models = models(files);
+    let modules = canonical_modules(files);
+    let Some(root) = package.manifest_path.parent() else { return Vec::new() };
+    let mut findings = Vec::new();
+    for (relative,file) in files {
+        let path = root.join(Path::new(relative));
+        let mut checker = Checker { package, catalog, file:relative, feature:catalog.caller_feature(package,&path), scope:Scope::build(file,relative), models:&models, modules:&modules, findings:Vec::new() };
+        checker.visit_file(file);
+        findings.extend(checker.findings);
+    }
+    findings
+}

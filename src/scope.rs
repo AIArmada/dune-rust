@@ -130,7 +130,7 @@ impl Scope {
     }
 
     pub fn resolve(&self, path: &syn::Path) -> Option<Vec<String>> {
-        if self.opaque || path.leading_colon.is_some() {
+        if path.leading_colon.is_some() {
             return None;
         }
         let parts: Vec<_> = path
@@ -143,6 +143,9 @@ impl Scope {
         }
         if let Some(qualified) = self.qualified(&parts) {
             return Some(qualified);
+        }
+        if self.opaque {
+            return None;
         }
         let (first, rest) = parts.split_first()?;
         if let Some(import) = self.imports.get(first) {
@@ -165,44 +168,17 @@ impl Scope {
         Some(self.module.iter().cloned().chain(parts).collect())
     }
 
-    pub fn native_model_member(&self, path: &syn::Path, name: &str) -> bool {
-        if self.opaque {
-            return false;
+    pub fn native(&self, path: &syn::Path) -> Option<Vec<String>> {
+        let parts: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        let (first, rest) = parts.split_first()?;
+        if self.shadowed.contains(first) { return None; }
+        if first == "laravel" && !self.imports.contains_key(first) && !self.modules.contains(first) {
+            return Some(parts);
         }
-        let parts: Vec<_> = path
-            .segments
-            .iter()
-            .map(|part| part.ident.to_string())
-            .collect();
-        let Some((first, rest)) = parts.split_first() else {
-            return false;
-        };
-        if self.shadowed.contains(first) {
-            return false;
-        }
-        if parts == ["laravel", "model", name] {
-            return !self.imports.contains_key(first) && !self.modules.contains(first);
-        }
-        let Some(Some(imported)) = self.imports.get(first) else {
-            return false;
-        };
-        imported
-            .iter()
-            .chain(rest)
-            .map(String::as_str)
-            .eq(["laravel", "model", name])
-    }
-
-    pub fn direct_imports(&self) -> Vec<(Vec<String>, Vec<String>)> {
-        self.imports
-            .keys()
-            .filter_map(|name| {
-                let target = self.resolve(&syn::parse_str(name).ok()?)?;
-                let mut alias = self.module.clone();
-                alias.push(name.clone());
-                (alias != target).then_some((alias, target))
-            })
-            .collect()
+        if self.opaque || path.leading_colon.is_some() { return None; }
+        let imported = self.imports.get(first)?.as_ref()?;
+        if imported.first()?.as_str() != "laravel" { return None; }
+        Some(imported.iter().cloned().chain(rest.iter().cloned()).collect())
     }
 
     pub fn for_function(&self, function: &syn::ItemFn) -> Self {

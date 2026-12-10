@@ -117,6 +117,8 @@ impl Report {
         });
         self.findings.dedup_by(|a, b| a["id"] == b["id"]);
         let total = self.findings.len();
+        let unknown = self.findings.iter().filter(|finding| finding["classification"] == "unknown").count();
+        let violations = total - unknown;
         self.findings.retain(|finding| {
             options
                 .filters
@@ -140,14 +142,16 @@ impl Report {
         let missing = options.filters.id.is_some() && selected == 0;
         let status = if !self.blockers.is_empty() {
             "blocked"
-        } else if total == 0 {
-            "clean"
-        } else {
+        } else if violations > 0 {
             "violations"
+        } else if unknown > 0 {
+            "unknown"
+        } else {
+            "clean"
         };
         let exit = if !self.blockers.is_empty() || missing {
             2
-        } else if total == 0 {
+        } else if violations == 0 {
             0
         } else {
             1
@@ -155,7 +159,7 @@ impl Report {
         let mut result = json!({
             "schema": 1, "scope": if options.architecture_only { "architecture-only" } else { "architecture-and-clippy" },
             "status": status, "checks": self.checks, "filters": options.filters,
-            "total_findings": total, "selected_findings": selected, "blockers": self.blockers, "findings": self.findings,
+            "total_findings": total, "total_violations":violations, "total_unknown":unknown, "selected_findings": selected, "blockers": self.blockers, "findings": self.findings,
         });
         if missing {
             result["explanation"] =
@@ -243,79 +247,6 @@ fn architecture_location<'a>(
     (None, None)
 }
 
-fn resource_context(
-    metadata: &Metadata,
-    catalog: &Catalog,
-    package: Option<&Package>,
-    feature: Option<&str>,
-    rule: &str,
-    message: &str,
-) -> Vec<Value> {
-    if rule != "write-owner" {
-        return Vec::new();
-    }
-    let Some((_, resource)) = message.rsplit_once(" for ") else {
-        return Vec::new();
-    };
-    if !message
-        .split(": ")
-        .last()
-        .is_some_and(|detail| detail.starts_with("unauthorized writer "))
-        || !resource.split_once(':').is_some_and(|(kind, name)| {
-            matches!(kind, "table" | "store" | "redis-key" | "redis-prefix")
-                && crate::policy::valid_name(name)
-        })
-    {
-        return Vec::new();
-    }
-    match catalog.inventory(Some(resource)).first() {
-        Some(owner) => {
-            let relationship = match (package, feature) {
-                (None, _) => "unresolved",
-                (Some(_), None) => "outside_feature",
-                (Some(caller), Some(feature))
-                    if caller.id == owner.package_id && feature == owner.feature =>
-                {
-                    "same_feature"
-                }
-                _ => "foreign_feature",
-            };
-            let manifest = metadata
-                .members()
-                .find(|package| package.id == owner.package_id)
-                .map(|package| normalized(&metadata.workspace_root, &package.manifest_path));
-            let mut identity = serde_json::to_value(owner).expect("ownership serializes");
-            identity["manifest"] = json!(manifest);
-            identity["qualified_feature"] = json!(format!("{}::{}", owner.package, owner.feature));
-            vec![
-                json!({"resource":resource, "status":"declared", "owner":identity, "relationship":relationship}),
-            ]
-        }
-        None => vec![
-            json!({"resource":resource, "status":"undeclared", "owner":null, "relationship":"unresolved"}),
-        ],
-    }
-}
-
-fn resolution(rule: &str, resources: &[Value]) -> &'static str {
-    if !matches!(rule, "write-owner" | "redis-owner" | "model-owner") {
-        "review_required"
-    } else if resources.is_empty()
-        || resources
-            .iter()
-            .any(|row| row["status"] != "declared" || row["relationship"] == "unresolved")
-    {
-        "ownership_proof_required"
-    } else if resources
-        .iter()
-        .any(|row| row["relationship"] != "same_feature")
-    {
-        "delegate_via_public_api"
-    } else {
-        "use_declared_writer"
-    }
-}
-
 struct Context<'a> {
     metadata: &'a Metadata,
     catalog: &'a Catalog,
@@ -343,15 +274,6 @@ impl Context<'_> {
         let file = path
             .as_deref()
             .map(|path| normalized(&self.metadata.workspace_root, path));
-        let resources = resource_context(
-            self.metadata,
-            self.catalog,
-            package,
-            feature.as_deref(),
-            rule,
-            message,
-        );
-        let resolution = resolution(rule, &resources);
         let identity = json!([engine, rule, file, line, message]);
         let id = format!(
             "DUNE-{}",
@@ -364,17 +286,11 @@ impl Context<'_> {
         let guidance = policy
             .map(|entry| &entry["diagnostics"])
             .unwrap_or(&Value::Null);
-        let remediation = if resolution == "delegate_via_public_api" {
-            "Delegate through the existing owning public API at a permitted entry/composition boundary. Shared/core layers depend on a permitted contract, not a feature implementation."
-        } else if resolution == "ownership_proof_required" {
-            "Stop and establish the actual durable target and its declared owner before editing."
-        } else {
-            policy.and_then(|entry| entry["remediation"].as_str()).unwrap_or("Inspect the original Laravel Rust diagnostic and preserve the actual type and behavior.")
-        };
+        let remediation = policy.and_then(|entry| entry["remediation"].as_str()).unwrap_or("Inspect the original Laravel Rust diagnostic and preserve native behavior.");
         json!({
             "id":id, "engine":engine, "rule":rule, "file":file, "line":line, "message":message,
             "principle":policy.and_then(|entry| entry["summary"].as_str()).unwrap_or("Resolve the original Laravel Rust analysis diagnostic."),
-            "feature":qualified, "manifest":manifest, "resources":resources, "resolution":resolution,
+            "feature":qualified, "manifest":manifest, "resources":[], "resolution":"review_required", "classification":"violation",
             "risk":guidance["risk"].as_str().unwrap_or("semantic"), "remediation":remediation,
             "correct_example":guidance["correct_example"], "incorrect_example":guidance["incorrect_example"],
             "forbidden":guidance["forbidden"].as_str().unwrap_or("Do not suppress diagnostics, change analysis scope or weaken tests."),
@@ -625,10 +541,22 @@ fn diagnose(options: &Options) -> Report {
     };
     if valid_catalog {
         let before = report.blockers.len();
-        context.architecture(
-            crate::architecture_findings(&metadata, &catalog),
-            &mut report,
-        );
+        let (structural, evidence) = crate::architecture_findings(&metadata, &catalog);
+        context.architecture(structural, &mut report);
+        for row in evidence {
+            let package = metadata.members().find(|package| package.name == row.package);
+            let path = package.and_then(|package| package.manifest_path.parent()).map(|root| root.join(&row.file));
+            let mut finding = context.finding("architecture", row.rule, &row.message, (package,path), None);
+            finding["classification"] = json!(row.classification);
+            finding["resource"] = json!(row.resource);
+            finding["domain"] = json!(row.domain);
+            finding["resources"] = json!([{"resource":row.resource,"domain":row.domain,"owner":row.owner}]);
+            finding["resolution"] = json!(if row.classification == "unknown" { "behavioral_evidence_required" } else if row.rule == "write-owner" { "delegate_via_public_api" } else { "review_required" });
+            if row.classification == "unknown" {
+                finding["remediation"] = json!("Preserve the native implementation; verify actual ownership and runtime behavior using focused Laravel Rust integration tests.");
+            }
+            report.findings.push(finding);
+        }
         if report.blockers.len() == before {
             report.checks.push("architecture");
         }
@@ -748,8 +676,8 @@ mod tests {
             "build_directory": root.join("target"),
             "workspace_members": ["billing", "api"],
             "packages": [
-                {"id":"billing","name":"billing","manifest_path":manifest,"targets":[],"metadata":{"dune":{"schema":1,"role":"feature","feature":"billing"}}},
-                {"id":"api","name":"billing-api","manifest_path":root.join("api/Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":1,"role":"api","feature":"billing"}}}
+                {"id":"billing","name":"billing","manifest_path":manifest,"targets":[],"metadata":{"dune":{"schema":2,"role":"package"}}},
+                {"id":"api","name":"billing-api","manifest_path":root.join("api/Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":2,"role":"package"}}}
             ],
             "resolve":{"nodes":[{"id":"billing","deps":[]},{"id":"api","deps":[]}]}
         }))
@@ -770,10 +698,10 @@ mod tests {
         let mut report = Report::default();
         context.architecture(
             [
-                "layer-direction: billing -> other",
+                "package-host: billing -> other",
                 "development-only: billing reaches other",
                 "dependency-boundary: billing reaches unmanaged local crate other",
-                "dependency-class: billing -> other: missing classification",
+                "dependency-boundary: billing -> unmanaged local crate",
             ]
             .map(str::to_owned)
             .to_vec(),
