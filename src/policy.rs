@@ -87,7 +87,7 @@ impl Metadata {
             .output()
             .map_err(|error| format!("cargo metadata: {error}"))?;
         if !output.status.success() {
-            return Err(crate::diagnostics::process_detail("cargo metadata", &output));
+            return Err(crate::evidence::process_detail("cargo metadata", &output));
         }
         let metadata: Self = serde_json::from_slice(&output.stdout)
             .map_err(|error| format!("cargo metadata: {error}"))?;
@@ -167,7 +167,7 @@ pub struct DependencyBoundary {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Ownership {
-    pub(crate) resource: String,
+    resource: String,
     pub(crate) feature: String,
     pub(crate) package: String,
     #[serde(skip)]

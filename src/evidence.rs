@@ -34,10 +34,20 @@ pub fn write(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn process_detail(program: &str, output: &std::process::Output) -> String {
+    let bytes = &output.stderr;
+    let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
+    if tail.trim().is_empty() {
+        format!("{program} exited with {}", output.status)
+    } else {
+        format!("{program} exited with {}: {}", output.status, tail.trim())
+    }
+}
+
 pub fn capture(command: &mut Command) -> Result<String, String> {
     let output = command.output().map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(crate::diagnostics::process_detail(&format!("{command:?}"), &output));
+        return Err(process_detail(&format!("{command:?}"), &output));
     }
     String::from_utf8(output.stdout).map_err(|error| error.to_string())
 }

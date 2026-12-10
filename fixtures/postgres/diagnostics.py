@@ -1,0 +1,101 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+root = Path(__file__).resolve().parent
+manifest = root / "Cargo.toml"
+actions = root / "src/features/billing/actions.rs"
+lib = root / "src/lib.rs"
+original_manifest = manifest.read_text()
+original_actions = actions.read_text()
+original_lib = lib.read_text()
+
+def invoke(*args, expected=0, env=None):
+    result = subprocess.run([str(binary), *args], cwd=root, env=env, capture_output=True, text=True)
+    assert result.returncode == expected, (args, result.returncode, result.stdout, result.stderr)
+    report = json.loads(result.stdout)
+    assert report["schema"] == 1
+    assert report["selected_findings"] == len(report["findings"])
+    return report
+
+def ownership(resource, relationship, resolution, report):
+    findings = [f for f in report["findings"] if f["rule"] == "write-owner" and any(r["resource"] == resource for r in f["resources"])]
+    assert len(findings) == 1, findings
+    finding = findings[0]
+    row = finding["resources"][0]
+    assert row["relationship"] == relationship, finding
+    assert finding["resolution"] == resolution, finding
+    assert finding["auto_fixable"] is False and finding["forbidden"] and finding["verify"], finding
+    return finding
+
+try:
+    subprocess.run([str(binary), "install"], cwd=root, check=True)
+    clean = invoke("diagnose", "--json")
+    assert clean["status"] == "clean" and {"catalog", "architecture", "doctor", "clippy"} <= set(clean["checks"]), clean
+    actions.write_text(original_actions.replace("INSERT INTO invoices (cents)", "INSERT INTO accounts (cents)"))
+    foreign = invoke("diagnose", "--architecture-only", "--rule=write-owner", "--feature=billing", expected=1)
+    finding = ownership("table:accounts", "foreign_feature", "delegate_via_public_api", foreign)
+    assert finding["feature"] == "dune-postgres-fixture::billing"
+    assert finding["manifest"] == "Cargo.toml"
+    assert finding["file"] == "src/features/billing/actions.rs"
+    assert finding["resources"][0]["owner"]["feature"] == "accounts"
+    assert finding["resources"][0]["owner"]["manifest"] == "Cargo.toml"
+    explained = invoke("explain", finding["id"], "--architecture-only", expected=1)
+    assert explained["findings"] == [finding], explained
+    filtered = invoke("diagnose", "--architecture-only", "--rule=does-not-exist", expected=1)
+    assert filtered["total_findings"] > 0 and filtered["selected_findings"] == 0
+    actions.write_text(original_actions.replace("INSERT INTO invoices (cents)", "INSERT INTO unowned (cents)"))
+    unknown = invoke("diagnose", "--architecture-only", expected=1)
+    finding = ownership("table:unowned", "unresolved", "ownership_proof_required", unknown)
+    assert finding["resources"][0]["owner"] is None
+    actions.write_text(original_actions)
+    manifest.write_text(original_manifest.replace(', "src/features/billing/actions.rs#remove"', ""))
+    same = invoke("diagnose", "--architecture-only", expected=1)
+    finding = ownership("table:invoices", "same_feature", "use_declared_writer", same)
+    assert finding["resources"][0]["owner"]["writers"]
+    manifest.write_text(original_manifest)
+    lib.write_text(original_lib + '\npub async fn outside() -> laravel::Result<()> { laravel::db::table("invoices").delete().await?; Ok(()) }\n')
+    outside = invoke("diagnose", "--architecture-only", expected=1)
+    finding = ownership("table:invoices", "outside_feature", "delegate_via_public_api", outside)
+    assert finding["feature"] is None
+    lib.write_text(original_lib)
+    stale = invoke("explain", finding["id"], "--architecture-only", expected=2)
+    assert stale["selected_findings"] == 0 and stale["explanation"]
+    manifest.write_text(original_manifest.replace('owns = ["table:accounts"]', 'owns = ["table:invoices"]'))
+    blocked = invoke("diagnose", "--architecture-only", expected=2)
+    assert blocked["status"] == "blocked" and any(b["check"] == "catalog" for b in blocked["blockers"])
+    assert not blocked["findings"] and "architecture" not in blocked["checks"]
+    manifest.write_text(original_manifest)
+    skill = root / ".agents/skills/dune-development/SKILL.md"
+    original_skill = skill.read_text()
+    skill.write_text(original_skill + "\nmanual drift\n")
+    drift = invoke("diagnose", expected=2)
+    assert drift["status"] == "blocked" and "clippy" not in drift["checks"] and any(b["check"] == "doctor" for b in drift["blockers"])
+    skill.write_text(original_skill)
+    lib.write_text(original_lib + '\npub fn invalid_native_type() -> u32 { "wrong" }\n')
+    compiler = invoke("diagnose", expected=1)
+    errors = [f for f in compiler["findings"] if f["engine"] == "clippy"]
+    assert errors and any(f["rule"] == "E0308" and f["line"] > 0 and f["file"] == "src/lib.rs" for f in errors), compiler
+    lib.write_text(original_lib)
+    real_cargo = shutil.which("cargo")
+    assert real_cargo
+    with tempfile.TemporaryDirectory(prefix="dune-cargo-report-") as temporary:
+        wrapper = Path(temporary) / "cargo"
+        wrapper.write_text("#!/bin/sh\nif [ \"$1\" = clippy ]; then printf '%s\\n' 'invalid report'; printf '%s\\n' 'simulated cargo crash' >&2; exit 42; fi\nexec " + "'" + real_cargo.replace("'", "'\\''") + "'" + ' "$@"\n')
+        wrapper.chmod(0o755)
+        env = dict(os.environ, PATH=temporary + os.pathsep + os.environ["PATH"])
+        abnormal = invoke("diagnose", expected=2, env=env)
+        assert abnormal["status"] == "blocked" and "clippy" not in abnormal["checks"]
+        assert any("42" in b["message"] and "simulated cargo crash" in b["message"] for b in abnormal["blockers"]), abnormal
+    assert invoke("diagnose")["status"] == "clean"
+    missing = invoke("diagnose", "--manifest-path", "missing.toml", expected=2)
+    assert missing["status"] == "blocked" and missing["blockers"][0]["check"] == "catalog"
+finally:
+    manifest.write_text(original_manifest)
+    actions.write_text(original_actions)
+    lib.write_text(original_lib)

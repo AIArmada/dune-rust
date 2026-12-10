@@ -2,6 +2,7 @@ use crate::policy::{Catalog, Metadata, Package};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
@@ -56,16 +57,6 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         }
     }
     Ok(options)
-}
-
-pub(crate) fn process_detail(program: &str, output: &Output) -> String {
-    let bytes = &output.stderr;
-    let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
-    if tail.trim().is_empty() {
-        format!("{program} exited with {}", output.status)
-    } else {
-        format!("{program} exited with {}: {}", output.status, tail.trim())
-    }
 }
 
 #[derive(Default)]
@@ -166,7 +157,7 @@ fn architecture_location<'a>(metadata: &'a Metadata, message: &str) -> (Option<&
     (None, None)
 }
 
-fn resource_context(catalog: &Catalog, package: Option<&Package>, feature: Option<&str>, rule: &str, message: &str) -> Vec<Value> {
+fn resource_context(metadata: &Metadata, catalog: &Catalog, package: Option<&Package>, feature: Option<&str>, rule: &str, message: &str) -> Vec<Value> {
     if rule != "write-owner" {
         return Vec::new();
     }
@@ -179,11 +170,16 @@ fn resource_context(catalog: &Catalog, package: Option<&Package>, feature: Optio
     match catalog.inventory(Some(resource)).first() {
         Some(owner) => {
             let relationship = match (package, feature) {
-                (_, None) | (None, _) => "outside_feature",
+                (None, _) => "unresolved",
+                (Some(_), None) => "outside_feature",
                 (Some(caller), Some(feature)) if caller.id == owner.package_id && feature == owner.feature => "same_feature",
                 _ => "foreign_feature",
             };
-            vec![json!({"resource":resource, "status":"declared", "owner":owner, "relationship":relationship})]
+            let manifest = metadata.members().find(|package| package.id == owner.package_id).map(|package| normalized(&metadata.workspace_root, &package.manifest_path));
+            let mut identity = serde_json::to_value(owner).expect("ownership serializes");
+            identity["manifest"] = json!(manifest);
+            identity["qualified_feature"] = json!(format!("{}::{}", owner.package, owner.feature));
+            vec![json!({"resource":resource, "status":"declared", "owner":identity, "relationship":relationship})]
         }
         None => vec![json!({"resource":resource, "status":"undeclared", "owner":null, "relationship":"unresolved"})],
     }
@@ -192,7 +188,7 @@ fn resource_context(catalog: &Catalog, package: Option<&Package>, feature: Optio
 fn resolution(rule: &str, resources: &[Value]) -> &'static str {
     if !matches!(rule, "write-owner" | "redis-owner" | "model-owner") {
         "review_required"
-    } else if resources.is_empty() || resources.iter().any(|row| row["status"] != "declared") {
+    } else if resources.is_empty() || resources.iter().any(|row| row["status"] != "declared" || row["relationship"] == "unresolved") {
         "ownership_proof_required"
     } else if resources.iter().any(|row| row["relationship"] != "same_feature") {
         "delegate_via_public_api"
@@ -214,7 +210,7 @@ impl Context<'_> {
         let qualified = package.zip(feature.as_ref()).map(|(package, feature)| format!("{}::{feature}", package.name));
         let manifest = package.map(|package| normalized(&self.metadata.workspace_root, &package.manifest_path));
         let file = path.as_deref().map(|path| normalized(&self.metadata.workspace_root, path));
-        let resources = resource_context(self.catalog, package, feature.as_deref(), rule, message);
+        let resources = resource_context(self.metadata, self.catalog, package, feature.as_deref(), rule, message);
         let resolution = resolution(rule, &resources);
         let identity = json!([engine, rule, file, line, message]);
         let id = format!("DUNE-{}", crate::evidence::digest(identity.to_string().as_bytes()));
@@ -263,11 +259,12 @@ impl Context<'_> {
         let mut malformed = false;
         let before = report.blockers.len();
         let mut errors = 0;
+        let mut artifacts = BTreeSet::new();
         let stdout = match std::str::from_utf8(&output.stdout) {
             Ok(stdout) => stdout,
             Err(error) => {
                 report.block("clippy", format!("invalid UTF-8 report: {error}"));
-                report.block("clippy", process_detail("cargo clippy", output));
+                report.block("clippy", crate::evidence::process_detail("cargo clippy", output));
                 return;
             }
         };
@@ -282,12 +279,31 @@ impl Context<'_> {
                     finished = record["success"].as_bool();
                     malformed |= finished.is_none();
                 }
-                Some("compiler-artifact" | "build-script-executed") => {}
+                Some("compiler-artifact") => {
+                    if let (Some(id), Some(name), Some(kinds), Some(files)) = (record["package_id"].as_str(), record["target"]["name"].as_str(), record["target"]["kind"].as_array(), record["filenames"].as_array())
+                        && !id.is_empty() && !name.is_empty() && !kinds.is_empty() && !files.is_empty()
+                        && kinds.iter().all(Value::is_string) && files.iter().all(Value::is_string)
+                    {
+                        artifacts.insert(id.to_owned());
+                    } else {
+                        malformed = true;
+                    }
+                }
+                Some("build-script-executed") => {
+                    if record["package_id"].as_str().is_none_or(str::is_empty)
+                        || record["out_dir"].as_str().is_none_or(str::is_empty)
+                    {
+                        malformed = true;
+                    }
+                }
                 Some("compiler-message") => {
                     let (Some(id), Some(level), Some(message), Some(spans)) = (record["package_id"].as_str(), record["message"]["level"].as_str(), record["message"]["message"].as_str(), record["message"]["spans"].as_array()) else { malformed = true; continue };
                     if !matches!(level, "error" | "warning" | "failure-note" | "note" | "help") {
                         malformed = true;
                         continue;
+                    }
+                    if level == "warning" && self.metadata.members().any(|package| package.id == id) {
+                        report.block("clippy", format!("workspace warning was not denied by the mandatory analysis gate: {message}"));
                     }
                     if level != "error" { continue; }
                     errors += 1;
@@ -303,14 +319,19 @@ impl Context<'_> {
                     if line == 0 || name.is_empty() { malformed = true; continue; }
                     let path = PathBuf::from(name);
                     let path = if path.is_absolute() { path } else { self.metadata.workspace_root.join(path) };
+                    let location = if member_for_file(self.metadata, &path).is_some_and(|member| member.id == package.id) {
+                        Some(path)
+                    } else {
+                        None
+                    };
                     let rule = record["message"]["code"]["code"].as_str().unwrap_or("rustc.unidentified");
-                    report.findings.push(self.finding("clippy", rule, message, (Some(package), Some(path)), Some(line)));
+                    report.findings.push(self.finding("clippy", rule, message, (Some(package), location.clone()), location.map(|_| line)));
                 }
                 _ => malformed = true,
             }
         }
         let expected = match (output.status.code(), finished, errors) {
-            (Some(0), Some(true), 0) => true,
+            (Some(0), Some(true), 0) => self.metadata.members().all(|package| artifacts.contains(&package.id)),
             (Some(101), Some(false), count) if count > 0 => true,
             _ => false,
         };
@@ -318,7 +339,7 @@ impl Context<'_> {
             report.block("clippy", "invalid, incomplete or inconsistent Cargo JSON analysis report");
         }
         if report.blockers.len() != before {
-            report.block("clippy", process_detail("cargo clippy", output));
+            report.block("clippy", crate::evidence::process_detail("cargo clippy", output));
         } else {
             report.checks.push("clippy");
             if !output.stderr.is_empty() {
