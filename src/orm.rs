@@ -346,7 +346,8 @@ impl Models {
         match expression {
             Expr::Macro(value) if value.mac.path.segments.last()?.ident == "create" => {
                 if let Ok(Expr::Struct(model)) = value.mac.parse_body::<Expr>() {
-                    return self.path_table(&model.path, scope)
+                    return self
+                        .path_table(&model.path, scope)
                         .map(|table| table.map(str::to_owned));
                 }
                 let mutation = value.mac.parse_body::<ModelMutation>().ok()?;

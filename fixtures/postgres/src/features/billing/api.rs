@@ -46,5 +46,7 @@ pub async fn create_linked(id: i64, cents: i64) -> Result<i64, IssueError> {
 }
 
 pub async fn increase(id: i64, cents: i64) -> Result<(), IssueError> {
-    super::actions::increase(id, cents).await.map_err(|_| IssueError)
+    super::actions::increase(id, cents)
+        .await
+        .map_err(|_| IssueError)
 }
