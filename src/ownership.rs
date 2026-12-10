@@ -179,6 +179,7 @@ struct Checker<'a> {
     models: &'a Models,
     modules: &'a BTreeMap<Vec<String>, String>,
     findings: Vec<Evidence>,
+    locals: BTreeMap<String, Option<String>>,
 }
 
 impl Checker<'_> {
@@ -306,6 +307,32 @@ impl Checker<'_> {
     fn model(&self, path: &SynPath) -> Option<Option<String>> {
         let resolved = self.scope.resolve(path)?;
         self.models.get(&resolved).cloned()
+    }
+
+    fn lookup_resource(&self, expression: &Expr) -> Option<Option<String>> {
+        let mut methods = Vec::new();
+        let Expr::Call(call) = chain(expression, &mut methods) else { return None };
+        let Expr::Path(path) = unwrap(&call.func) else { return None };
+        let mut model = path.path.clone();
+        let operation = model.segments.pop()?.into_value().ident.to_string();
+        let table = self.model(&model)?;
+        let names: Vec<_> = methods.iter().rev().map(|method| method.method.to_string()).collect();
+        let direct = if operation == "query" {
+            names.last().is_some_and(|name| lookup(name)) && names[..names.len()-1].iter().all(|name| modifier(name))
+        } else { lookup(&operation) && names.is_empty() };
+        Some(table.filter(|_| direct))
+    }
+
+    fn local_call(&mut self, path: &SynPath, methods: &[&syn::ExprMethodCall]) -> bool {
+        let Some(name) = path.get_ident().map(ToString::to_string) else { return false };
+        let Some(table) = self.locals.get(&name).cloned() else { return false };
+        if !methods.iter().any(|method| mutation(&method.method.to_string())) { return false }
+        if methods.len() == 1 && let Some(table) = table {
+            self.resource(table);
+        } else {
+            self.unknown(format!("native model mutation through unresolved local {name}"));
+        }
+        true
     }
 
     fn model_call(&mut self, path: &SynPath, methods: &[&syn::ExprMethodCall]) -> bool {
@@ -547,13 +574,39 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         self.boundary(path);
         syn::visit::visit_path(self, path);
     }
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        let previous = self.locals.clone();
+        for statement in &block.stmts {
+            let binding = if let syn::Stmt::Local(local) = statement
+                && let syn::Pat::Ident(pattern) = &local.pat
+                && pattern.subpat.is_none()
+            {
+                let name = pattern.ident.to_string();
+                let table = local.init.as_ref().and_then(|init| self.lookup_resource(&init.expr));
+                Some((name, table))
+            } else { None };
+            self.visit_stmt(statement);
+            for table in self.locals.values_mut() { *table = None; }
+            if let Some((name, table)) = binding {
+                if let Some(table) = table {
+                    self.locals.insert(name, table);
+                } else if self.locals.contains_key(&name) {
+                    self.locals.insert(name, None);
+                }
+            }
+        }
+        self.locals = previous;
+    }
+
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
         if syntax::test_only(&function.attrs) {
             return;
         }
         let scope = self.scope.for_function(function);
         let previous = std::mem::replace(&mut self.scope, scope);
+        let locals = std::mem::take(&mut self.locals);
         syn::visit::visit_item_fn(self, function);
+        self.locals = locals;
         self.scope = previous;
     }
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
@@ -588,6 +641,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 }
             }
             Expr::Macro(mac) => self.native_macro(&mac.mac, &methods),
+            Expr::Path(path) => self.local_call(&path.path, &methods),
             _ => false,
         };
         if handled {
@@ -623,6 +677,7 @@ pub fn check(package: &Package, catalog: &Catalog, files: &[(String, syn::File)]
             models: &models,
             modules: &modules,
             findings: Vec::new(),
+            locals: BTreeMap::new(),
         };
         checker.visit_file(file);
         findings.extend(checker.findings);
@@ -653,7 +708,8 @@ mod tests {
                 "src/features/accounts/actions.rs",
                 "pub(crate) fn secret() {}",
             ),
-            ("src/features/billing/mod.rs", "mod actions;"),
+            ("src/features/billing/mod.rs", "mod actions; mod models;"),
+            ("src/features/billing/models.rs", r#"use laravel::model::model; #[model(table = "accounts")] struct Account {}"#),
             ("src/features/billing/actions.rs", source),
         ]
         .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
@@ -684,6 +740,14 @@ mod tests {
                 .iter()
                 .any(|row| row.resource.as_deref() == Some("table:invoices"))
         );
+    }
+
+    #[test]
+    fn direct_model_lookup_writes_are_not_lost_in_local_bindings() {
+        let findings = inspect("use super::models::Account; async fn process() { let account = Account::find_or_fail(1).await.unwrap(); account.delete().await; }");
+        assert!(findings.iter().any(|row| row.classification == "unknown"));
+        let findings = inspect("use super::models::Account; async fn process() { let account = Account::find_or_fail(1).await; account.delete().await; }");
+        assert!(findings.iter().any(|row| row.classification == "violation" && row.resource.as_deref() == Some("table:accounts")));
     }
 
     #[test]

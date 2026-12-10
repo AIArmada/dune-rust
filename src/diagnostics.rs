@@ -99,7 +99,7 @@ impl Report {
             _ => "Resolve the source or tool failure before claiming architectural conformance.",
         };
         self.blockers.push(json!({
-            "check": check, "message": message.into(), "remediation": remediation,
+            "check": check, "classification": "tool_blocked", "message": message.into(), "remediation": remediation,
             "forbidden": "Do not weaken enforcement, exclude source, invent ownership or treat blocked checks as passed."
         }));
     }
@@ -328,7 +328,7 @@ impl Context<'_> {
                 );
                 continue;
             }
-            if rule == "source-safety" && detail.starts_with("generated Cargo output:") {
+            if rule == "source-safety" {
                 report.block("architecture", detail);
             }
             report.findings.push(self.finding(
@@ -555,7 +555,7 @@ fn diagnose(options: &Options) -> Report {
         for row in evidence {
             let package = metadata
                 .members()
-                .find(|package| package.name == row.package);
+                .find(|package| package.id == row.package_id);
             let path = package
                 .and_then(|package| package.manifest_path.parent())
                 .map(|root| root.join(&row.file));
