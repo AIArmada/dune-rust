@@ -3,16 +3,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
-use syn::{Expr, Item, Lit, Pat, Stmt, UseTree, visit::Visit};
+use syn::{Expr, Item, Pat, Stmt, UseTree, visit::Visit};
 
 fn literal(expression: &Expr) -> Option<String> {
     match expression {
-        Expr::Lit(value) => match &value.lit {
-            Lit::Str(value) => Some(value.value()),
-            _ => None,
-        },
         Expr::Paren(value) => literal(&value.expr),
-        _ => None,
+        _ => crate::syntax::string_literal(expression).map(syn::LitStr::value),
     }
 }
 
@@ -673,12 +669,7 @@ impl<'ast> Visit<'ast> for Calls<'_> {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.attrs.iter().any(|attr| {
-            attr.path().is_ident("cfg")
-                && attr
-                    .parse_args::<syn::Ident>()
-                    .is_ok_and(|ident| ident == "test")
-        }) {
+        if crate::syntax::test_only(&item.attrs) {
             return;
         }
         if item.content.is_some() {
@@ -714,12 +705,7 @@ fn observe(
         let scope = Scope::build(file, relative);
         for item in &file.items {
             if let Item::Fn(function) = item {
-                if function.attrs.iter().any(|attr| {
-                    attr.path().is_ident("cfg")
-                        && attr
-                            .parse_args::<syn::Ident>()
-                            .is_ok_and(|ident| ident == "test")
-                }) {
+                if crate::syntax::test_only(&function.attrs) {
                     continue;
                 }
                 let mut calls = Calls {

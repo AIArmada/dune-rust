@@ -101,12 +101,7 @@ impl<'ast> Visit<'ast> for Policy {
     }
 
     fn visit_item_mod(&mut self, item: &'ast ItemMod) {
-        if item.attrs.iter().any(|attr| {
-            attr.path().is_ident("cfg")
-                && attr
-                    .parse_args::<syn::Ident>()
-                    .is_ok_and(|ident| ident == "test")
-        }) {
+        if crate::syntax::test_only(&item.attrs) {
             return;
         }
         syn::visit::visit_item_mod(self, item);

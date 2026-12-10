@@ -20,6 +20,7 @@ mod redis_lua;
 mod scope;
 mod source;
 mod sql;
+mod syntax;
 mod test_inventory;
 mod verification;
 
@@ -303,8 +304,10 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
     let (catalog, mut findings) = Catalog::build(&metadata);
     if scan_source {
         findings.extend(architecture_findings(&metadata, &catalog));
-        if let Err(error) = verification::maps(&metadata.workspace_root, false) {
-            findings.push(error.to_string());
+        match verification::maps(&metadata.workspace_root, false) {
+            Ok(()) => {}
+            Err(verification::MapError::Structural(error)) => findings.push(format!("feature-map: {error}")),
+            Err(verification::MapError::Content(errors)) => findings.extend(errors.into_iter().map(|error| format!("feature-map: {error}"))),
         }
     } else {
         findings.extend(catalog.edges(&metadata));

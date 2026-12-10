@@ -3,7 +3,7 @@ use crate::{
     sql::{self, Operation},
 };
 use std::collections::BTreeSet;
-use syn::{Expr, ExprMethodCall, Item, Lit, LitStr, Path, UseTree, visit::Visit};
+use syn::{Expr, ExprMethodCall, Item, LitStr, Path, UseTree, visit::Visit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Domain {
@@ -79,13 +79,7 @@ fn collect_chain<'a>(
 }
 
 fn literal(expr: &Expr) -> Option<String> {
-    match unwrap(expr) {
-        Expr::Lit(value) => match &value.lit {
-            Lit::Str(value) => Some(value.value()),
-            _ => None,
-        },
-        _ => None,
-    }
+    crate::syntax::string_literal(unwrap(expr)).map(LitStr::value)
 }
 
 fn valid_redis_name(value: &str) -> bool {
@@ -1004,12 +998,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.attrs.iter().any(|attr| {
-            attr.path().is_ident("cfg")
-                && attr
-                    .parse_args::<syn::Ident>()
-                    .is_ok_and(|ident| ident == "test")
-        }) {
+        if crate::syntax::test_only(&item.attrs) {
             return;
         }
         syn::visit::visit_item_mod(self, item);

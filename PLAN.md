@@ -200,3 +200,9 @@ Upstream `cbd4dbda76b3c433c652d661a1d325b56e65094c0f8a470145637064302e9c2e` adds
 - Strict test discovery: request standard libtest summaries and reject missing summaries, including silent custom harnesses.
 - Diagnostics: preserve dependency graph feature attribution and inventoried generated paths, distinguish structural feature-map failures from content findings, retain generated source safety findings, validate Cargo JSON and accept empty artifact filename arrays.
 - Exact-head CI and native consumer evidence are pending; no merge certification is implied by this ledger.
+
+### Audit follow-through
+
+- At `170b190`, native PostgreSQL/Redis and full release matrix passed, including the actual chained lookup/delete fixture and strict libtest listing changes. Core failed only in the multi-crate diagnostic regression: a compiler error prevented generated-source discovery. The overall blocked status is correct; the regression now asserts exit 2, retained explainable source-safety diagnostic and independently completed Clippy finding.
+- Additional fixes trace direct native query lookup locals to the table, aggregate feature-map content violations without masking later structural failures, preserve exact check/diagnose findings, add Redis owner proof, pin official checkout and strip GitHub token variables from trusted journey stages. The shared syntax helper centralizes test-only predicates and raw string literal recognition without broadening accepted migration/Redis expressions. Opaque cfg_attr and arbitrary compiler expansions remain conservative.
+- All fixes are scoped to Laravel Rust governance. No generic Rust rule expansion, source exclusions, compatibility shims or suppression. Rolling PostgreSQL 19/Redis 8 patch images remain deliberate service configuration; large-module refactoring is deferred rather than mixing unrelated structural churn into audit remediation. Exact-head verification must pass before merge.

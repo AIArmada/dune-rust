@@ -374,7 +374,8 @@
       "limits": "No whole-program alias resolution, indirect calls, opaque macros or nonconventional generated paths",
       "remediation": "Use native configuration sections, pass collaborators explicitly and isolate OS process access in host/adapters",
       "fixtures": [
-        "native_policy::tests::native_configuration_and_explicit_action_dependencies_are_canonical"
+        "native_policy::tests::native_configuration_and_explicit_action_dependencies_are_canonical",
+        "syntax::tests::test_only_requires_every_possible_branch_to_require_test"
       ],
       "diagnostics": {
         "risk": "semantic",

@@ -1,24 +1,14 @@
-use crate::policy::{Catalog, Package};
+use crate::{policy::{Catalog, Package}, syntax::string_literal as literal};
 use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
 use syn::{
-    Expr, ExprMethodCall, FnArg, Item, Lit, LitStr, Pat, Token, Type, UseTree,
+    Expr, ExprMethodCall, FnArg, Item, LitStr, Pat, Token, Type, UseTree,
     parse::{Parse, ParseStream},
     visit::Visit,
 };
-
-fn literal(expression: &Expr) -> Option<&syn::LitStr> {
-    match expression {
-        Expr::Lit(value) => match &value.lit {
-            Lit::Str(value) => Some(value),
-            _ => None,
-        },
-        _ => None,
-    }
-}
 
 fn receiver(expression: &Expr, name: &str) -> bool {
     matches!(expression, Expr::Path(path) if path.path.is_ident(name))
