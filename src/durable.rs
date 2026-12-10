@@ -302,7 +302,10 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     fn domain_path(&self, path: &Path) -> Option<(Domain, String)> {
-        domain_path(path, self.redis_catalog.local_module(&self.model_scope, path))
+        domain_path(
+            path,
+            self.redis_catalog.local_module(&self.model_scope, path),
+        )
     }
 
     fn authorize(&mut self, resource: &str) {
@@ -898,7 +901,10 @@ impl Checker<'_> {
             }
             UseTree::Name(name) => {
                 let name = name.ident.to_string();
-                if matches!(prefix.first().map(String::as_str), Some("crate" | "self" | "super")) {
+                if matches!(
+                    prefix.first().map(String::as_str),
+                    Some("crate" | "self" | "super")
+                ) {
                     return;
                 }
                 let domain = prefix.iter().rev().find_map(|part| match part.as_str() {
@@ -1069,7 +1075,8 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             return;
         }
         if mac.path.is_ident("values")
-            || self.domain_path(&mac.path)
+            || self
+                .domain_path(&mac.path)
                 .is_some_and(|(domain, name)| domain == Domain::Db && name == "values")
         {
             match syn::parse_str::<Expr>(&format!("DuneValues {{ {} }}", mac.tokens)) {
@@ -1241,13 +1248,30 @@ mod tests {
         }
         let files = [
             ("src/lib.rs", "mod rooms;"),
-            ("src/rooms/mod.rs", "mod storage; mod actions; fn handle() { storage::change(key); }"),
+            (
+                "src/rooms/mod.rs",
+                "mod storage; mod actions; fn handle() { storage::change(key); }",
+            ),
             ("src/rooms/storage.rs", "fn change(key: &str) {}"),
-            ("src/rooms/actions.rs", "use super::storage; fn handle() { storage::read(key); }"),
-        ].map(|(path, source)| (path.to_owned(), syn::parse_file(source).unwrap()));
+            (
+                "src/rooms/actions.rs",
+                "use super::storage; fn handle() { storage::read(key); }",
+            ),
+        ]
+        .map(|(path, source)| (path.to_owned(), syn::parse_file(source).unwrap()));
         let catalog = redis_catalog(&files);
         for (relative, file) in &files {
-            assert!(inspect_with_catalog(file, relative, &|_, _| false, &|_| false, &crate::orm::Models::default(), &catalog).is_empty());
+            assert!(
+                inspect_with_catalog(
+                    file,
+                    relative,
+                    &|_, _| false,
+                    &|_| false,
+                    &crate::orm::Models::default(),
+                    &catalog
+                )
+                .is_empty()
+            );
         }
         for code in [
             "use laravel::prelude::*; fn handle() { laravel::storage::disk(\"billing\").put(key, value); }",
