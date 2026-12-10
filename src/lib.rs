@@ -179,7 +179,9 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             let metadata = Metadata::load(&manifest)?;
             let root = &metadata.workspace_root;
             return match (command.as_str(), positional.as_slice()) {
-                ("verify:map", []) => verification::maps(root, true),
+                ("verify:map", []) => {
+                    verification::maps(root, true).map_err(|error| error.to_string())
+                }
                 ("verify:run", [name]) => verification::journey(root, name, dry_run),
                 ("routes:snapshot", [output]) => verification::snapshot(root, &manifest, output),
                 ("routes:compare", [before, after]) => verification::compare(root, before, after),
@@ -302,7 +304,7 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
     if scan_source {
         findings.extend(architecture_findings(&metadata, &catalog));
         if let Err(error) = verification::maps(&metadata.workspace_root, false) {
-            findings.push(format!("feature-map: {error}"));
+            findings.push(error.to_string());
         }
     } else {
         findings.extend(catalog.edges(&metadata));

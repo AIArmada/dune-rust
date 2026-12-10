@@ -192,3 +192,11 @@ All active rules have documented proof boundaries and executable fixtures, all s
 ## Upstream Laravel Rust alignment — PHP Dune PR #19
 
 Upstream `cbd4dbda76b3c433c652d661a1d325b56e65094c0f8a470145637064302e9c2e` adds structured diagnose/explain, canonical remediation, owner-aware resolution and fail-closed analysis process reporting. Scope is specifically Laravel Rust applications, packages and their Cargo workspaces, not generic Rust. The prior verified baseline remains `6ede093`. Port the semantics using the existing Dune catalog/architecture engine and Laravel Rust Cargo/Clippy gate; preserve full CI, no auto-fixes, no compatibility or parallel implementation. Verify real consumer clean, violation, ownership, filter, explain, doctor drift, catalog and abnormal-process cases before updating the accepted upstream revision.
+
+## Audit remediation (55c3c04)
+
+- Chained native model lookups and instance writes: require the exact declared writer; reject opaque chained relations. Other native domain await boundaries are retained.
+- Custom Cargo target module trees: follow plain out-of-line modules and nested inline declarations; fail closed on missing, ambiguous or escaping module sources.
+- Strict test discovery: request standard libtest summaries and reject missing summaries, including silent custom harnesses.
+- Diagnostics: preserve dependency graph feature attribution and inventoried generated paths, distinguish structural feature-map failures from content findings, retain generated source safety findings, validate Cargo JSON and accept empty artifact filename arrays.
+- Exact-head CI and native consumer evidence are pending; no merge certification is implied by this ledger.

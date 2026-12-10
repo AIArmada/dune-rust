@@ -43,6 +43,8 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- tests:shard target/dune/inventory.json 1/2 target/dune/shard-1.json --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- tests:shard target/dune/inventory.json 2/2 target/dune/shard-2.json --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- tests:reconcile target/dune/inventory.json target/dune/shard-1.json target/dune/shard-2.json --manifest-path fixtures/billing/Cargo.toml
+      - name: Root architecture check
+        run: cargo +stable run --locked --bin cargo-dune -- check
       - name: Architecture benchmark
         run: cargo +stable run --locked --bin cargo-dune -- benchmark 5 --manifest-path fixtures/billing/Cargo.toml
       - name: Agent evaluation harness smoke
@@ -75,6 +77,8 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- install --dry-run --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- install --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- doctor --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- diagnose --json --manifest-path fixtures/billing/Cargo.toml > target/billing-diagnose.json
+          python3 -c 'import json; r=json.load(open("target/billing-diagnose.json")); assert r["status"] == "clean" and {"catalog", "architecture", "feature-map", "doctor", "clippy"} <= set(r["checks"])'
           cargo +stable run --locked --bin cargo-dune -- check --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- inventory table:invoices --manifest-path fixtures/billing/Cargo.toml
           printf '%s\n' 'obsolete skill' > fixtures/billing/.agents/skills/dune-development/references/obsolete.md

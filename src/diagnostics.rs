@@ -89,6 +89,9 @@ impl Report {
             "doctor" => {
                 "Review cargo dune sync --dry-run, reconcile managed files, then run cargo dune sync and doctor."
             }
+            "feature-map" => {
+                "Restore a readable, contained feature-map directory and regular Markdown files before retrying."
+            }
             "clippy" => {
                 "Resolve the analysis prerequisite or tool failure and rerun the unfiltered native analysis."
             }
@@ -186,16 +189,32 @@ fn architecture_location<'a>(
     message: &str,
 ) -> (Option<&'a Package>, Option<PathBuf>) {
     for package in metadata.members() {
+        if message.starts_with(&format!("{} -> ", package.name))
+            || message.starts_with(&format!("{} reaches ", package.name))
+        {
+            return (Some(package), Some(package.manifest_path.clone()));
+        }
         let Some(rest) = message.strip_prefix(&format!("{}:", package.name)) else {
             continue;
         };
         let rest = rest.trim_start();
         if let Some((relative, _)) = rest.split_once(": ")
             && relative.ends_with(".rs")
-            && let Some(root) = package.manifest_path.parent()
-            && let Ok(file) = crate::paths::within(root, Path::new(relative))
         {
-            return (Some(package), Some(file));
+            let candidate = Path::new(relative);
+            if candidate.is_absolute() {
+                for root in [&metadata.build_directory, &metadata.workspace_root] {
+                    if let Ok(relative) = crate::paths::relative_to(root, candidate)
+                        && let Ok(file) = crate::paths::within(root, &relative)
+                    {
+                        return (Some(package), Some(file));
+                    }
+                }
+            } else if let Some(root) = package.manifest_path.parent()
+                && let Ok(file) = crate::paths::within(root, candidate)
+            {
+                return (Some(package), Some(file));
+            }
         }
         if let Some((relative, _)) = rest.split_once("::")
             && relative.ends_with(".rs")
@@ -385,7 +404,6 @@ impl Context<'_> {
             }
             if rule == "source-safety" && detail.starts_with("generated Cargo output:") {
                 report.block("architecture", detail);
-                continue;
             }
             report.findings.push(self.finding(
                 "architecture",
@@ -437,7 +455,6 @@ impl Context<'_> {
                     ) && !id.is_empty()
                         && !name.is_empty()
                         && !kinds.is_empty()
-                        && !files.is_empty()
                         && kinds.iter().all(Value::is_string)
                         && files.iter().all(Value::is_string)
                     {
@@ -463,6 +480,23 @@ impl Context<'_> {
                         malformed = true;
                         continue;
                     };
+                    if id.is_empty()
+                        || message.is_empty()
+                        || !record["message"].as_object().is_some_and(|object| {
+                            object.get("code").is_some_and(|code| {
+                                code.is_null()
+                                    || code["code"].as_str().is_some_and(|code| !code.is_empty())
+                            })
+                        })
+                        || !spans.iter().all(|span| {
+                            span["is_primary"].is_boolean()
+                                && span["file_name"].as_str().is_some_and(|name| !name.is_empty())
+                                && span["line_start"].as_u64().is_some_and(|line| line > 0)
+                        })
+                    {
+                        malformed = true;
+                        continue;
+                    }
                     if !matches!(
                         level,
                         "error" | "warning" | "failure-note" | "note" | "help"
@@ -506,13 +540,7 @@ impl Context<'_> {
                     } else {
                         self.metadata.workspace_root.join(path)
                     };
-                    let location = if member_for_file(self.metadata, &path)
-                        .is_some_and(|member| member.id == package.id)
-                    {
-                        Some(path)
-                    } else {
-                        None
-                    };
+                    let location = Some(path);
                     let rule = record["message"]["code"]["code"]
                         .as_str()
                         .unwrap_or("rustc.unidentified");
@@ -613,10 +641,12 @@ fn diagnose(options: &Options) -> Report {
     {
         match crate::verification::maps(&metadata.workspace_root, true) {
             Ok(()) => report.checks.push("feature-map"),
-            Err(error) => {
-                let error = error.strip_prefix("feature-map: ").unwrap_or(&error);
+            Err(crate::verification::MapError::Content(error)) => {
                 context.architecture(vec![format!("feature-map: {error}")], &mut report);
                 report.checks.push("feature-map");
+            }
+            Err(crate::verification::MapError::Structural(error)) => {
+                report.block("feature-map", error);
             }
         }
     }
@@ -698,6 +728,53 @@ mod tests {
             .is_err()
         );
         assert!(parse(["explain", "invalid"].map(str::to_owned).into_iter()).is_err());
+    }
+
+    #[test]
+    fn dependency_findings_keep_feature_and_manifest() {
+        let root = std::env::temp_dir();
+        let manifest = root.join("billing/Cargo.toml");
+        let metadata: Metadata = serde_json::from_value(json!({
+            "workspace_root": root,
+            "build_directory": root.join("target"),
+            "workspace_members": ["billing", "api"],
+            "packages": [
+                {"id":"billing","name":"billing","manifest_path":manifest,"targets":[],"metadata":{"dune":{"schema":1,"role":"feature","feature":"billing"}}},
+                {"id":"api","name":"billing-api","manifest_path":root.join("api/Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":1,"role":"api","feature":"billing"}}}
+            ],
+            "resolve":{"nodes":[{"id":"billing","deps":[]},{"id":"api","deps":[]}]}
+        }))
+        .unwrap();
+        let (catalog, findings) = Catalog::build(&metadata);
+        assert!(findings.is_empty(), "{findings:?}");
+        let registry = crate::rules().unwrap();
+        let context = Context {
+            metadata: &metadata,
+            catalog: &catalog,
+            registry: &registry,
+        };
+        let mut report = Report::default();
+        context.architecture(
+            [
+                "layer-direction: billing -> other",
+                "development-only: billing reaches other",
+                "dependency-boundary: billing reaches unmanaged local crate other",
+                "dependency-class: billing -> other: missing classification",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            &mut report,
+        );
+        let options =
+            parse(["diagnose", "--feature=billing"].map(str::to_owned).into_iter()).unwrap();
+        let (value, status) = report.finish(&options);
+        assert_eq!(status, 1);
+        assert_eq!(value["selected_findings"], 4);
+        for finding in value["findings"].as_array().unwrap() {
+            assert_eq!(finding["feature"], "billing::billing");
+            assert_eq!(finding["manifest"], "billing/Cargo.toml");
+            assert_eq!(finding["file"], "billing/Cargo.toml");
+        }
     }
 
     #[test]

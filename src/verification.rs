@@ -101,36 +101,56 @@ fn map_sections(source: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn maps(root: &Path, required: bool) -> Result<(), String> {
-    let directory = crate::paths::within(root, Path::new("verify/feature-map"))?;
-    if !directory.exists() && !required {
+pub enum MapError {
+    Structural(String),
+    Content(String),
+}
+
+impl std::fmt::Display for MapError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Structural(message) | Self::Content(message) => {
+                write!(formatter, "feature-map: {message}")
+            }
+        }
+    }
+}
+
+pub fn maps(root: &Path, required: bool) -> Result<(), MapError> {
+    let directory = crate::paths::within(root, Path::new("verify/feature-map"))
+        .map_err(MapError::Structural)?;
+    if !required
+        && matches!(fs::symlink_metadata(&directory), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    {
         return Ok(());
     }
     let mut paths = fs::read_dir(directory)
-        .map_err(|error| format!("feature-map: {error}"))?
+        .map_err(|error| MapError::Structural(error.to_string()))?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| MapError::Structural(error.to_string()))?;
     paths.sort();
     let mut count = 0;
     for path in paths {
         if path.extension().is_none_or(|ext| ext != "md") {
             continue;
         }
-        let meta = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-        if !meta.is_file() || meta.file_type().is_symlink() {
-            return Err(format!(
-                "feature-map: not a regular file: {}",
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|error| MapError::Structural(error.to_string()))?;
+        if !meta.is_file() || crate::paths::is_indirection(&meta) {
+            return Err(MapError::Structural(format!(
+                "not a regular file: {}",
                 path.display()
-            ));
+            )));
         }
-        let source = fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        let source = fs::read_to_string(&path)
+            .map_err(|error| MapError::Structural(error.to_string()))?;
         map_sections(&source)
-            .map_err(|error| format!("feature-map: {}: {error}", path.display()))?;
+            .map_err(|error| MapError::Content(format!("{}: {error}", path.display())))?;
         count += 1;
     }
     if count == 0 {
-        return Err("feature-map: no Markdown maps".into());
+        return Err(MapError::Content("no Markdown maps".into()));
     }
     Ok(())
 }

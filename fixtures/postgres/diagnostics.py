@@ -14,6 +14,8 @@ lib = root / "src/lib.rs"
 original_manifest = manifest.read_text()
 original_actions = actions.read_text()
 original_lib = lib.read_text()
+skill = root / ".agents/skills/dune-development/SKILL.md"
+original_skill = None
 
 def invoke(*args, expected=0, env=None):
     result = subprocess.run([str(binary), *args], cwd=root, env=env, capture_output=True, text=True)
@@ -71,7 +73,6 @@ try:
     assert blocked["status"] == "blocked" and any(b["check"] == "catalog" for b in blocked["blockers"])
     assert not blocked["findings"] and "architecture" not in blocked["checks"]
     manifest.write_text(original_manifest)
-    skill = root / ".agents/skills/dune-development/SKILL.md"
     original_skill = skill.read_text()
     skill.write_text(original_skill + "\nmanual drift\n")
     drift = invoke("diagnose", expected=2)
@@ -93,9 +94,33 @@ try:
         assert abnormal["status"] == "blocked" and "clippy" not in abnormal["checks"]
         assert any("42" in b["message"] and "simulated cargo crash" in b["message"] for b in abnormal["blockers"]), abnormal
     assert invoke("diagnose")["status"] == "clean"
+    with tempfile.TemporaryDirectory(prefix="dune-map-") as temporary:
+        verify = root / "verify"
+        verify.mkdir()
+        maps = verify / "feature-map"
+        try:
+            maps.symlink_to(temporary, target_is_directory=True)
+            blocked_map = invoke("diagnose", "--architecture-only", expected=2)
+            assert blocked_map["status"] == "blocked" and "feature-map" not in blocked_map["checks"]
+            assert any(b["check"] == "feature-map" for b in blocked_map["blockers"])
+            maps.unlink()
+            maps.mkdir()
+            document = maps / "billing.md"
+            document.write_text("# Billing")
+            invalid_map = invoke("diagnose", "--architecture-only", expected=1)
+            assert invalid_map["status"] == "violations" and "feature-map" in invalid_map["checks"]
+            assert any(f["rule"] == "feature-map" for f in invalid_map["findings"])
+            document.write_text("# Billing\n## Sub-features\nIssue invoice\n## How to get to it (user POV)\nOpen billing\n## Driving it with Browser\nPreconditions:\nStart app\n## Gotchas\nUse a test account\n")
+            assert "feature-map" in invoke("diagnose", "--architecture-only")["checks"]
+        finally:
+            if maps.is_symlink():
+                maps.unlink()
+            shutil.rmtree(verify)
     missing = invoke("diagnose", "--manifest-path", "missing.toml", expected=2)
     assert missing["status"] == "blocked" and missing["blockers"][0]["check"] == "catalog"
 finally:
+    if original_skill is not None:
+        skill.write_text(original_skill)
     manifest.write_text(original_manifest)
     actions.write_text(original_actions)
     lib.write_text(original_lib)
