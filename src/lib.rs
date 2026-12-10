@@ -8,9 +8,6 @@ mod modules;
 mod ownership;
 mod paths;
 mod policy;
-#[cfg(feature = "postgres")]
-mod postgres;
-mod provider;
 mod scope;
 mod source;
 mod sql;
@@ -18,9 +15,6 @@ mod syntax;
 mod test_inventory;
 mod verification;
 
-#[cfg(feature = "postgres")]
-pub use postgres::verify as verify_postgres;
-pub use provider::service_provider;
 
 use policy::{Catalog, Metadata};
 use std::{

@@ -429,10 +429,7 @@ impl Catalog {
         findings
     }
 
-    #[cfg(feature = "postgres")]
-    pub fn table_names(&self) -> Vec<String> {
-        self.resources.values().filter_map(|owner| owner.resource.strip_prefix("table:").map(str::to_owned)).collect::<BTreeSet<_>>().into_iter().collect()
-    }
+
 }
 
 #[cfg(test)]

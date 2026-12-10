@@ -326,3 +326,47 @@ pub fn check(package: &Package, catalog: &Catalog, files: &[(String,syn::File)])
     }
     findings
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::Metadata;
+    use serde_json::json;
+
+    fn inspect(source: &str) -> Vec<Evidence> {
+        let root = std::env::temp_dir();
+        let metadata: Metadata = serde_json::from_value(json!({
+            "workspace_root":root, "build_directory":root.join("target"),
+            "workspace_members":["app"], "packages":[{"id":"app","name":"app","manifest_path":root.join("Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":2,"role":"application","features":{"billing":{"owns":["table:invoices"]},"accounts":{"owns":["table:accounts","redis-prefix:accounts"]}}}}}],
+            "resolve":{"nodes":[{"id":"app","deps":[]}]}
+        })).unwrap();
+        let (catalog, findings) = Catalog::build(&metadata);
+        assert!(findings.is_empty(), "{findings:?}");
+        let files = [
+            ("src/lib.rs","mod features;"),
+            ("src/features/mod.rs","mod accounts; mod billing;"),
+            ("src/features/accounts/mod.rs","mod actions;"),
+            ("src/features/accounts/actions.rs","pub(crate) fn secret() {}"),
+            ("src/features/billing/mod.rs","mod actions;"),
+            ("src/features/billing/actions.rs",source),
+        ].map(|(path,source)| (path.into(),syn::parse_file(source).unwrap()));
+        check(metadata.members().next().unwrap(),&catalog,&files)
+    }
+
+    #[test]
+    fn direct_foreign_mutations_and_private_imports_are_violations() {
+        let findings = inspect(r#"use laravel::db; use crate::features::accounts::actions::secret; async fn process() { db::table("accounts").delete().await; db::table("invoices").delete().await; laravel::redis::set("accounts:1","x").await; }"#);
+        assert!(findings.iter().any(|row| row.rule == "module-boundary" && row.classification == "violation"));
+        assert!(findings.iter().any(|row| row.resource.as_deref() == Some("table:accounts") && row.classification == "violation"));
+        assert!(findings.iter().any(|row| row.resource.as_deref() == Some("redis-prefix:accounts") && row.classification == "violation"));
+        assert!(!findings.iter().any(|row| row.resource.as_deref() == Some("table:invoices")));
+    }
+
+    #[test]
+    fn dynamic_native_operations_remain_unknown() {
+        let findings = inspect(r#"use laravel::db; use crate::features::accounts::missing::item; async fn process() { db::table(name).delete().await; db::table("unclaimed").delete().await; laravel::redis::set(key,"x").await; laravel::resolve::<Payment>().await; }"#);
+        assert!(findings.iter().any(|row| row.rule == "boundary-unknown"));
+        assert!(findings.iter().any(|row| row.rule == "ownership-unknown" && row.resource.as_deref() == Some("table:unclaimed")));
+        assert!(findings.iter().all(|row| row.classification == "unknown"));
+    }
+}

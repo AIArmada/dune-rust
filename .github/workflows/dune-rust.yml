@@ -17,11 +17,11 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Format
         run: cargo +stable fmt --all -- --check
-      - name: Minimal feature build
+      - name: Development CLI dependency isolation
         run: |
-          cargo +stable check --locked --no-default-features
-          cargo +stable tree --locked --no-default-features --edges normal,build > target/minimal-graph.txt
-          if grep -q 'tokio-postgres v' target/minimal-graph.txt; then exit 1; fi
+          cargo +stable check --locked
+          cargo +stable tree --locked --edges normal,build > target/tooling-graph.txt
+          if grep -Eq 'laravel-rust v|tokio-postgres v' target/tooling-graph.txt; then exit 1; fi
       - name: Clippy
         run: cargo +stable clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Test
