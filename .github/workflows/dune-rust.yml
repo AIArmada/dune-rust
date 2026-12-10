@@ -68,7 +68,7 @@ jobs:
           status=$?
           set -e
           test "$status" -ne 0
-          python3 -c 'import json; data=json.load(open("target/games-overlay-diagnostics.json")); findings=data["diagnostics"]; assert any(x["rule"] != "manifest" for x in findings), findings; print(json.dumps(data, indent=2))'
+          python3 fixtures/games/verify-overlay.py target/games-overlay-diagnostics.json
           test -z "$(git -C target/games-adoption status --porcelain --untracked-files=all)"
       - name: Consumer smoke
         run: |

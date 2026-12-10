@@ -100,13 +100,19 @@ impl<'ast> Visit<'ast> for Registrations {
             .last()
             .is_some_and(|segment| segment.ident == "schema")
         {
-            let parts: Vec<_> = mac.path.segments.iter().map(|part| part.ident.to_string()).collect();
+            let parts: Vec<_> = mac
+                .path
+                .segments
+                .iter()
+                .map(|part| part.ident.to_string())
+                .collect();
             if parts == ["laravel", "db", "schema"]
                 && let Ok(directory) = mac.parse_body::<LitStr>()
             {
                 self.schemas.insert(PathBuf::from(directory.value()));
             } else {
-                self.findings.insert("unresolved native schema dump registration".into());
+                self.findings
+                    .insert("unresolved native schema dump registration".into());
             }
         }
         syn::visit::visit_macro(self, mac);
@@ -149,7 +155,11 @@ fn check_schema_directory(root: &Path, relative: &Path) -> Result<(), String> {
         let entry = entry.map_err(|error| error.to_string())?;
         let path = crate::paths::within(root, &relative.join(entry.file_name()))?;
         let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
-        if !metadata.is_file() || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sql")) {
+        if !metadata.is_file()
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
+        {
             return Err(format!(
                 "native schema dump requires separate physical schema proof: {}",
                 path.display()
@@ -822,9 +832,15 @@ mod tests {
 
     #[test]
     fn native_empty_schema_registration_is_safe_but_sql_dump_is_not_silently_authorized() {
-        let file = syn::parse_file(r#"fn configure() { app.with_schema(laravel::db::schema!("database/schema")); }"#).unwrap();
+        let file = syn::parse_file(
+            r#"fn configure() { app.with_schema(laravel::db::schema!("database/schema")); }"#,
+        )
+        .unwrap();
         let registration = registration_directories(&[("src/app.rs".into(), file)]);
-        assert_eq!(registration.schemas, BTreeSet::from([PathBuf::from("database/schema")]));
+        assert_eq!(
+            registration.schemas,
+            BTreeSet::from([PathBuf::from("database/schema")])
+        );
         assert!(registration.findings.is_empty());
         let root = std::env::temp_dir().join(format!("dune-schema-test-{}", std::process::id()));
         let relative = Path::new("database/schema");
@@ -832,7 +848,11 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join(".gitkeep"), "").unwrap();
         assert!(check_schema_directory(&root, relative).is_ok());
-        fs::write(directory.join("postgres-schema.sql"), "CREATE TABLE foreign_table(id int);").unwrap();
+        fs::write(
+            directory.join("postgres-schema.sql"),
+            "CREATE TABLE foreign_table(id int);",
+        )
+        .unwrap();
         assert!(check_schema_directory(&root, relative).is_err());
         assert!(check_schema_directory(&root, Path::new("../schema")).is_err());
         fs::remove_dir_all(root).unwrap();

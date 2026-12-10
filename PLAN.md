@@ -178,6 +178,13 @@ Difficulty is not an exclusion. Common Laravel Rust native model receivers and r
 - MacOS host passed at `c653e24` (job 148957264078). Windows fix still requires a completed host job; previous `7155ab3` Windows check failed at package/workspace containment.
 - Remaining active work: inspect current exact-head formatting, Clippy, tests, PostgreSQL/Redis, release and host outcomes; classify the Games overlay after Cargo build-directory correction; remediate actual checker defects; record any remaining consumer adoption changes separately, and close only on verified exact head.
 
+## Native framework surface alignment
+
+- At `919ea15`, core 48491293679 and real PostgreSQL/Redis 48491293726 passed, including linked relationship creation and atomic bulk model update. The earlier release matrix 48489694738 completed green on every job, including Windows 148957264482 and macOS 148957264078.
+- Corrected Games overlay reached actual rules without source containment failures. Consumer adoption findings: explicit canonical APIs and private internals, ownership of framework tables, explicit model table identity and bounded Redis namespace. Real native checker false positives: storage module collision, Laravel prelude, framework table migration macros, empty schema registration.
+- `77d5499` through `ec3c0b8` remediate those four checker defects; exact formatting from CI is applied in the next commit. The pinned overlay now has explicit positive/negative diagnostic assertions, not merely a nonzero exit.
+- Remaining: verify native factory builder versus executed mutation distinction, final exact-head CI and pinned Games diagnostic, reconcile any genuine failures. No weakening of native write ownership or consumer modifications.
+
 ## Definition of done
 
 All active rules have documented proof boundaries and executable fixtures, all supported consumer profiles pass exact-head CI, no ignored or silently excluded tests remain in the supported verification model, and the production dependency graph contains no governance runtime. Full acceptance is required before declaring the Rust counterpart complete.
