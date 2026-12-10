@@ -51,7 +51,7 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
         .statement()
         .await
         .unwrap();
-    laravel::db::query!("CREATE FUNCTION dune_fixture_trigger() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RETURN NEW; END; $")
+    laravel::db::query!("CREATE FUNCTION dune_fixture_trigger() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;'")
         .statement()
         .await
         .unwrap();
