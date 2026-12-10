@@ -569,8 +569,10 @@ fn diagnose(options: &Options) -> Report {
             finding["classification"] = json!(row.classification);
             finding["resource"] = json!(row.resource);
             finding["domain"] = json!(row.domain);
-            finding["resources"] =
-                json!([{"resource":row.resource,"domain":row.domain,"owner":row.owner}]);
+            if row.resource.is_some() {
+                finding["resources"] =
+                    json!([{"resource":row.resource,"domain":row.domain,"owner":row.owner}]);
+            }
             finding["resolution"] = json!(if row.classification == "unknown" {
                 "behavioral_evidence_required"
             } else if row.rule == "write-owner" {
