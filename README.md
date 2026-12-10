@@ -2,7 +2,7 @@
 
 Agent-first, deterministic architecture governance for Laravel Rust. Dune is a standalone development CLI, not an application framework, runtime, service container, ORM or macro ecosystem.
 
-This is the initial foundation of AIArmada/dune-rust. It is a native Laravel Rust package with a library, a development-only service provider and a standalone Cargo command. It depends on official Laravel Rust 0.3 with default features disabled; it does not depend on Laravel PHP, Commerce, or a separate web framework. The package and CLI names are aiarmada-dune and cargo-dune.
+This is the native Laravel Rust counterpart of AIArmada/dune. It is a native Laravel Rust package with a library, a development-only service provider and a standalone Cargo command. It depends on official Laravel Rust 0.3 with default features disabled; it does not depend on Laravel PHP, Commerce, or a separate web framework. The package and CLI names are aiarmada-dune and cargo-dune.
 
 ## Install from this checkout
 
@@ -10,7 +10,8 @@ This is the initial foundation of AIArmada/dune-rust. It is a native Laravel Rus
 
 From a consumer workspace root:
 
-    cargo dune scaffold
+    cargo dune scaffold application
+    cargo dune scaffold application billing
     cargo dune install --dry-run
     cargo dune install
     cargo dune doctor
@@ -77,7 +78,7 @@ This records ownership, not call-site proof. Keep existing Laravel directory and
 
 An api crate declares the same feature identity without owns. Roles other than feature and api omit feature. A resource is declared once globally; inventory returns a deterministic owner. Resource names use lower-case ASCII identifiers with digits, underscores or hyphens. This is logical ownership, not a proof of physical database identity or write authorization.
 
-## Implemented in this foundation
+## Core capabilities
 
 - Workspace metadata validation, unique feature/API roles and unique resource ownership.
 - Resolved production workspace dependency direction, including build dependencies, renamed and target-specific dependency edges represented in Cargo metadata.
@@ -89,7 +90,7 @@ An api crate declares the same feature identity without owns. Roles other than f
 
 ## Managed adoption
 
-Install and sync publish AGENTS.md (preserving unrelated content) and the native dune-development skill with references. Use --dry-run to preview and doctor to detect drift. Managed files with local edits or ambiguous markers are rejected; no silent overwrite. Each file is atomically replaced, with all conflicts checked before writing; the multi-file operation is not a filesystem transaction and concurrent editors are not supported. The scaffold command previews role metadata and local feature source files as JSON; it does not rewrite Cargo manifests or application source. For application/package roles with declared local features, use src/lib.rs with mod features; src/features/mod.rs listing the declared modules; and src/features/<feature>/mod.rs with one visible out-of-line api module and private implementation modules. Keep Laravel-native entry points and provider wiring in their existing paths. Public API re-exports and opaque root/API item macros are rejected in this profile. This is structural enforcement, not full compiler type resolution.
+Install and sync publish AGENTS.md (preserving unrelated content) and the native dune-development skill with references. Use --dry-run to preview and doctor to detect drift. The reserved dune-development skill tree rejects unowned files and symlinks while preserving unrelated skills. The full consumer CI gate includes doctor. Managed files with local edits or ambiguous markers are rejected; no silent overwrite. Each file is atomically replaced, with all conflicts checked before writing; the multi-file operation is not a filesystem transaction and concurrent editors are not supported. The scaffold command previews role metadata and optional explicitly named local feature source files as JSON; it does not rewrite Cargo manifests or application source. Application and package roles may be previewed without a feature; API and feature crate roles require a feature name. Merge declarations into existing module files rather than overwriting unrelated features. For application/package roles with declared local features, use src/lib.rs with mod features; src/features/mod.rs listing the declared modules; and src/features/<feature>/mod.rs with one visible out-of-line api module and private implementation modules. Keep Laravel-native entry points and provider wiring in their existing paths. Public API re-exports and opaque root/API item macros are rejected in this profile. This is structural enforcement, not full compiler type resolution.
 
 ## Durable ownership
 
@@ -107,7 +108,7 @@ Declare direct external normal/build dependency names under package.metadata.dun
 
 The current literal native write and SQL subset does not prove arbitrary durable write call sites, general SQL semantics, complete transaction ownership, external crate purity, arbitrary macro expansions, unobserved generated code or feature configurations, complete public API leakage, universal test completeness, or physical resource identity. Cargo test success alone does not prove that every test executed. Dev edges are intentionally excluded from production graph rules. Unmanaged local crates on production paths, unresolved custom module paths and dynamic include! calls fail closed; registry and Git dependencies and opaque macro expansion remain external trust boundaries. Cargo metadata requires a committed current lockfile. Source checks inspect conventional directories, target roots, contained literal references, and declared Cargo-generated Rust sources; they do not inspect arbitrary compiler-expanded source. Declare generated_sources in package metadata and classify the build script explicitly. This check invokes Cargo with the consumer's build scripts; run only on trusted source. Do not claim stronger guarantees until the relevant rule has positive, negative and bypass fixtures.
 
-The self-contained implementation plan in PLAN.md is the acceptance ledger for subsequent work.
+The self-contained implementation plan in [PLAN.md](PLAN.md) is the acceptance ledger for subsequent work, including the original counterpart scope, verified evidence and remaining gaps.
 
 ## Existing Dune alignment
 
