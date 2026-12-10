@@ -150,7 +150,7 @@ Difficulty is not an exclusion. Common Laravel Rust native model receivers and r
 
 - [x] Redis finite configuration alternatives and same-file key helper/alias provenance: core and real Redis integration passed at `1478985` (48485606887, 48485606873). Every possible key owner must authorize the actual writer. Unbounded configured top-level namespaces remain an active practical proof task, not an exclusion.
 - [x] Native ORM relationship mutation and typed receiver proof: explicit related/pivot resource, no parent-ownership inheritance, native integration and bypass tests. Core 48485606887 and native PostgreSQL/Redis 48485606873 passed at `1478985`; canonical reexport and callable-capture additions still require latest-head proof.
-- [ ] Extend cross-module helper/parameter provenance for practical Games patterns without changing Games or introducing a runtime resolver. Canonical module helpers, finite alternatives, closed direct caller propagation, lexical binding snapshots and real writer-parameter fixture are committed; final CI required. Guarded `Result<String>` constructors, generic/private-module callsites, and arbitrary environment-driven namespaces still need concrete safe proof or an explicit bounded native configuration contract.
+- [ ] Extend cross-module helper/parameter provenance for practical Games patterns without changing Games or introducing a runtime resolver. Canonical module helpers, finite alternatives, closed direct caller propagation, lexical binding snapshots and real writer-parameter fixture are committed; final CI required. Guarded native Result constructors, generic/private-module callsites and a bounded environment-driven configuration contract are now implemented with fixtures; exact-head verification is outstanding. Arbitrary unconstrained namespace strings remain a recognized diagnostic, not a silently accepted target.
 - [ ] Re-run read-only Games diagnostics; classify every remaining supported native pattern as implemented or concrete unresolved defect.
 - [ ] Reconcile exact-head core, native service, release and supported platform checks.
 
@@ -161,6 +161,13 @@ Difficulty is not an exclusion. Common Laravel Rust native model receivers and r
 - `adbe4a0` through `deddd5e`: shared canonical module scope, cross-file Redis key constructors, closed-callsite string parameter provenance, alias escape rejection, native Redis writer parameter and unauthorized alternate-key fixture.
 - `0fd1baa`: canonical model reexports and callable capture rejection. Formatting and collapsible-if CI findings corrected in the following revision without suppressions.
 - Exact-head CI and final pinned Games diagnostics remain mandatory. Continue unresolved common native forms; no completion or merge claim until they are closed.
+
+## Latest practical acceptance revision
+
+- Core `d1a84fb` (48487402176) passed. Native service `deddd5e` (48487655277) passed with the cross-function Redis writer parameter and unauthorized-key regression. Core 48488123586 and native services 48488123532 passed at `7155ab3` including canonical model reexports and model callable capture negatives.
+- `3dac29a`, `1114893` and `d1b028e` implement native error-only key guards, finite environment-configured Result alternatives, generic direct callers and public functions inside private canonical modules, with export/unknown-input negatives. `eec2683` applies exact CI formatting. These additions still require successful latest-head checks.
+- The Games baseline diagnostic only proved missing metadata. A disposable metadata overlay trial now reaches actual non-manifest rules without altering the original Games checkout or remote. Its exact output must be classified against the original counterpart before acceptance.
+- Next: inspect exact latest core/services/release host results; fix compilation, Clippy, formatting or functional findings without suppression; classify Games overlay diagnostics; resolve concrete remaining common mutation forms; update the evidence ledger and rerun final gates. No scope reduction and no merge until verified.
 
 ## Definition of done
 
