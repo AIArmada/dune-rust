@@ -185,8 +185,13 @@ fn valid_resource(resource: &str) -> bool {
 }
 
 fn coordinate(metadata: &Metadata, package: &Package) -> Option<String> {
-    let path = crate::paths::relative_to(&metadata.workspace_root, package.manifest_path.parent()?).ok()?;
-    Some(if path.as_os_str().is_empty() { ".".into() } else { path.to_string_lossy().replace('\\', "/") })
+    let path = crate::paths::relative_to(&metadata.workspace_root, package.manifest_path.parent()?)
+        .ok()?;
+    Some(if path.as_os_str().is_empty() {
+        ".".into()
+    } else {
+        path.to_string_lossy().replace('\\', "/")
+    })
 }
 
 impl Catalog {
@@ -196,13 +201,20 @@ impl Catalog {
         let mut coordinates = BTreeMap::new();
         for package in metadata.members() {
             let Some(directory) = coordinate(metadata, package) else {
-                findings.push(format!("manifest: {}: package outside workspace", package.name));
+                findings.push(format!(
+                    "manifest: {}: package outside workspace",
+                    package.name
+                ));
                 continue;
             };
             if coordinates.insert(directory, package.id.clone()).is_some() {
-                findings.push(format!("manifest: {}: duplicate workspace coordinate", package.name));
+                findings.push(format!(
+                    "manifest: {}: duplicate workspace coordinate",
+                    package.name
+                ));
             }
-            let manifest: Manifest = match serde_json::from_value(package.metadata["dune"].clone()) {
+            let manifest: Manifest = match serde_json::from_value(package.metadata["dune"].clone())
+            {
                 Ok(manifest) => manifest,
                 Err(error) => {
                     findings.push(format!("manifest: {}: {error}", package.name));
@@ -212,38 +224,69 @@ impl Catalog {
             if manifest.schema != 2 {
                 findings.push(format!("manifest: {}: expected schema 2", package.name));
             }
-            if manifest.role == Role::Tooling && (!manifest.features.is_empty() || !manifest.owns.is_empty()) {
-                findings.push(format!("manifest: {}: tooling cannot own runtime resources", package.name));
+            if manifest.role == Role::Tooling
+                && (!manifest.features.is_empty() || !manifest.owns.is_empty())
+            {
+                findings.push(format!(
+                    "manifest: {}: tooling cannot own runtime resources",
+                    package.name
+                ));
             }
             if !manifest.features.is_empty() && !manifest.owns.is_empty() {
-                findings.push(format!("manifest: {}: focused and modular resource declarations overlap", package.name));
+                findings.push(format!(
+                    "manifest: {}: focused and modular resource declarations overlap",
+                    package.name
+                ));
             }
             let generated: BTreeSet<_> = manifest.generated_sources.iter().collect();
-            let build = package.targets.iter().any(|target| target.kind.iter().any(|kind| kind == "custom-build"));
+            let build = package
+                .targets
+                .iter()
+                .any(|target| target.kind.iter().any(|kind| kind == "custom-build"));
             if generated.len() != manifest.generated_sources.len()
                 || !generated.is_empty() && !build
                 || generated.iter().any(|name| {
                     let path = Path::new(name);
                     path.extension().is_none_or(|extension| extension != "rs")
-                        || path.components().any(|component| !matches!(component, std::path::Component::Normal(_)))
+                        || path
+                            .components()
+                            .any(|component| !matches!(component, std::path::Component::Normal(_)))
                 })
             {
                 findings.push(format!("source-safety: {}: generated_sources require unique contained .rs paths and an actual Cargo build target", package.name));
             }
             for (name, feature) in &manifest.features {
                 if !valid_name(name) || syn::parse_str::<syn::Ident>(name).is_err() {
-                    findings.push(format!("manifest: {}: invalid feature {name}", package.name));
+                    findings.push(format!(
+                        "manifest: {}: invalid feature {name}",
+                        package.name
+                    ));
                     continue;
                 }
                 let mut seen = BTreeSet::new();
                 for export in &feature.exports {
                     let relative = Path::new(export);
                     let valid = relative.extension().is_some_and(|ext| ext == "rs")
-                        && relative.components().all(|component| matches!(component, std::path::Component::Normal(_)))
+                        && relative
+                            .components()
+                            .all(|component| matches!(component, std::path::Component::Normal(_)))
                         && seen.insert(export);
-                    let exists = package.manifest_path.parent().and_then(|root| crate::paths::within(root, &Path::new("src/features").join(name).join(relative)).ok()).is_some_and(|path| path.is_file());
+                    let exists = package
+                        .manifest_path
+                        .parent()
+                        .and_then(|root| {
+                            crate::paths::within(
+                                root,
+                                &Path::new("src/features").join(name).join(relative),
+                            )
+                            .ok()
+                        })
+                        .is_some_and(|path| path.is_file());
                     if !valid || !exists {
-                        findings.push(format!("manifest: {}: invalid or missing export {name}/{export}", package.name));
+                        findings.push(format!(
+                            "manifest: {}: invalid or missing export {name}/{export}",
+                            package.name
+                        ));
                     }
                 }
             }
@@ -262,7 +305,11 @@ impl Catalog {
         };
         if workspace.domains.is_empty() {
             for package in metadata.members() {
-                catalog.domains.entry(package.id.clone()).or_default().insert("workspace".into());
+                catalog
+                    .domains
+                    .entry(package.id.clone())
+                    .or_default()
+                    .insert("workspace".into());
             }
         } else {
             for (domain, members) in workspace.domains {
@@ -275,40 +322,71 @@ impl Catalog {
                         findings.push(format!("manifest: duplicate member {member} in {domain}"));
                     }
                     if let Some(id) = coordinates.get(&member) {
-                        catalog.domains.entry(id.clone()).or_default().insert(domain.clone());
+                        catalog
+                            .domains
+                            .entry(id.clone())
+                            .or_default()
+                            .insert(domain.clone());
                     } else {
-                        findings.push(format!("manifest: unknown domain member {member} in {domain}"));
+                        findings.push(format!(
+                            "manifest: unknown domain member {member} in {domain}"
+                        ));
                     }
                 }
             }
         }
         for package in metadata.members() {
-            let Some(manifest) = catalog.manifests.get(&package.id) else { continue };
-            if manifest.role == Role::Tooling { continue; }
+            let Some(manifest) = catalog.manifests.get(&package.id) else {
+                continue;
+            };
+            if manifest.role == Role::Tooling {
+                continue;
+            }
             let Some(domains) = catalog.domains.get(&package.id) else {
-                findings.push(format!("manifest: {}: missing deployment domain", package.name));
+                findings.push(format!(
+                    "manifest: {}: missing deployment domain",
+                    package.name
+                ));
                 continue;
             };
             let declarations: Vec<_> = if manifest.features.is_empty() {
                 vec![(package.name.as_str(), &manifest.owns)]
             } else {
-                manifest.features.iter().map(|(name, feature)| (name.as_str(), &feature.owns)).collect()
+                manifest
+                    .features
+                    .iter()
+                    .map(|(name, feature)| (name.as_str(), &feature.owns))
+                    .collect()
             };
             for (feature, owns) in declarations {
                 for resource in owns {
                     if !valid_resource(resource) {
-                        findings.push(format!("resource-owner: {}: invalid resource {resource}", package.name));
+                        findings.push(format!(
+                            "resource-owner: {}: invalid resource {resource}",
+                            package.name
+                        ));
                         continue;
                     }
                     for domain in domains {
                         let key = (domain.clone(), resource.clone());
                         let owner = Ownership {
-                            resource: resource.clone(), domain: domain.clone(), feature: feature.into(),
-                            package: package.name.clone(), package_id: package.id.clone(),
-                            manifest: format!("{}/Cargo.toml", coordinate(metadata, package).unwrap_or_default()).trim_start_matches("./").into(),
+                            resource: resource.clone(),
+                            domain: domain.clone(),
+                            feature: feature.into(),
+                            package: package.name.clone(),
+                            package_id: package.id.clone(),
+                            manifest: format!(
+                                "{}/Cargo.toml",
+                                coordinate(metadata, package).unwrap_or_default()
+                            )
+                            .trim_start_matches("./")
+                            .into(),
                         };
                         if let Some(previous) = catalog.resources.get(&key) {
-                            findings.push(format!("resource-owner: {domain}: {resource}: {}::{} and {}::{feature}", previous.package, previous.feature, package.name));
+                            findings.push(format!(
+                                "resource-owner: {domain}: {resource}: {}::{} and {}::{feature}",
+                                previous.package, previous.feature, package.name
+                            ));
                         } else {
                             catalog.resources.insert(key, owner);
                         }
@@ -320,11 +398,15 @@ impl Catalog {
     }
 
     pub fn runtime_governed(&self, package: &Package) -> bool {
-        self.manifests.get(&package.id).is_some_and(|manifest| manifest.role != Role::Tooling)
+        self.manifests
+            .get(&package.id)
+            .is_some_and(|manifest| manifest.role != Role::Tooling)
     }
 
     pub fn generated_sources(&self, package: &Package) -> &[String] {
-        self.manifests.get(&package.id).map_or(&[], |manifest| manifest.generated_sources.as_slice())
+        self.manifests
+            .get(&package.id)
+            .map_or(&[], |manifest| manifest.generated_sources.as_slice())
     }
 
     pub fn local_features(&self, package: &Package) -> Option<Vec<&str>> {
@@ -333,25 +415,48 @@ impl Catalog {
     }
 
     pub fn exported(&self, package: &Package, feature: &str, path: &str) -> bool {
-        path == "api.rs" || path.starts_with("api/") || self.manifests.get(&package.id).and_then(|manifest| manifest.features.get(feature)).is_some_and(|declaration| declaration.exports.iter().any(|export| export == path))
+        path == "api.rs"
+            || path.starts_with("api/")
+            || self
+                .manifests
+                .get(&package.id)
+                .and_then(|manifest| manifest.features.get(feature))
+                .is_some_and(|declaration| declaration.exports.iter().any(|export| export == path))
     }
 
     pub(crate) fn caller_feature(&self, package: &Package, file: &Path) -> Option<String> {
         let manifest = self.manifests.get(&package.id)?;
-        if manifest.role == Role::Tooling { return None; }
-        if manifest.features.is_empty() { return Some(package.name.clone()); }
+        if manifest.role == Role::Tooling {
+            return None;
+        }
+        if manifest.features.is_empty() {
+            return Some(package.name.clone());
+        }
         let local = crate::paths::relative_to(package.manifest_path.parent()?, file).ok()?;
         let rest = local.strip_prefix("src/features").ok()?;
         let feature = rest.components().next()?.as_os_str().to_str()?;
-        manifest.features.contains_key(feature).then(|| feature.to_owned())
+        manifest
+            .features
+            .contains_key(feature)
+            .then(|| feature.to_owned())
     }
 
     pub fn inventory(&self, resource: Option<&str>) -> Vec<&Ownership> {
-        self.resources.values().filter(|row| resource.is_none_or(|name| row.resource == name)).collect()
+        self.resources
+            .values()
+            .filter(|row| resource.is_none_or(|name| row.resource == name))
+            .collect()
     }
 
     pub fn owners(&self, package: &Package, resource: &str) -> Vec<&Ownership> {
-        self.inventory(Some(resource)).into_iter().filter(|owner| self.domains.get(&package.id).is_some_and(|domains| domains.contains(&owner.domain))).collect()
+        self.inventory(Some(resource))
+            .into_iter()
+            .filter(|owner| {
+                self.domains
+                    .get(&package.id)
+                    .is_some_and(|domains| domains.contains(&owner.domain))
+            })
+            .collect()
     }
 
     pub fn domains(&self, package: &Package) -> BTreeSet<String> {
@@ -367,69 +472,146 @@ impl Catalog {
         serde_json::json!({"schema":2,"members":members,"resource":resource,"owners":owners,"status":if resource.is_some() && owners.is_empty() {"undeclared"} else {"declared"}})
     }
 
-    pub fn context(&self, metadata: &Metadata, relative: &str) -> Result<Value,String> {
+    pub fn context(&self, metadata: &Metadata, relative: &str) -> Result<Value, String> {
         let path = crate::paths::within(&metadata.workspace_root, Path::new(relative))?;
-        let package = metadata.members().filter(|package| package.manifest_path.parent().is_some_and(|root| crate::paths::relative_to(root,&path).is_ok())).max_by_key(|package| package.manifest_path.components().count()).ok_or("no workspace member for path")?;
-        let feature = self.caller_feature(package,&path).ok_or("path does not identify a declared feature or focused package")?;
-        let manifest = self.manifests.get(&package.id).ok_or("missing member metadata")?;
+        let package = metadata
+            .members()
+            .filter(|package| {
+                package
+                    .manifest_path
+                    .parent()
+                    .is_some_and(|root| crate::paths::relative_to(root, &path).is_ok())
+            })
+            .max_by_key(|package| package.manifest_path.components().count())
+            .ok_or("no workspace member for path")?;
+        let feature = self
+            .caller_feature(package, &path)
+            .ok_or("path does not identify a declared feature or focused package")?;
+        let manifest = self
+            .manifests
+            .get(&package.id)
+            .ok_or("missing member metadata")?;
         let exports = manifest.features.get(&feature).map(|value| &value.exports);
-        let resources: Vec<_> = self.inventory(None).into_iter().filter(|owner| owner.package_id == package.id && owner.feature == feature).collect();
-        let dependencies: Vec<_> = self.dependency_boundaries(metadata).into_iter().filter(|edge| edge.package == package.name).collect();
-        Ok(serde_json::json!({"schema":2,"package":package.name,"member":coordinate(metadata,package),"feature":feature,"domains":self.domains(package),"resources":resources,"explicit_exports":exports,"dependencies":dependencies,"public_convention":"api.rs or api/ for modular features; normal crate exports for focused packages"}))
+        let resources: Vec<_> = self
+            .inventory(None)
+            .into_iter()
+            .filter(|owner| owner.package_id == package.id && owner.feature == feature)
+            .collect();
+        let dependencies: Vec<_> = self
+            .dependency_boundaries(metadata)
+            .into_iter()
+            .filter(|edge| edge.package == package.name)
+            .collect();
+        Ok(
+            serde_json::json!({"schema":2,"package":package.name,"member":coordinate(metadata,package),"feature":feature,"domains":self.domains(package),"resources":resources,"explicit_exports":exports,"dependencies":dependencies,"public_convention":"api.rs or api/ for modular features; normal crate exports for focused packages"}),
+        )
     }
 
     pub fn dependency_boundaries(&self, metadata: &Metadata) -> Vec<DependencyBoundary> {
-        let Some(resolve) = &metadata.resolve else { return Vec::new() };
+        let Some(resolve) = &metadata.resolve else {
+            return Vec::new();
+        };
         let mut rows = Vec::new();
         for package in metadata.members() {
             if let Some(node) = resolve.nodes.iter().find(|node| node.id == package.id) {
                 for edge in &node.deps {
-                    if let Some(target) = metadata.packages.iter().find(|target| target.id == edge.pkg) {
-                        rows.push(DependencyBoundary { package: package.name.clone(), dependency: target.name.clone(), alias: edge.name.clone(), production: edge.production(), local: metadata.workspace_members.contains(&target.id) });
+                    if let Some(target) = metadata
+                        .packages
+                        .iter()
+                        .find(|target| target.id == edge.pkg)
+                    {
+                        rows.push(DependencyBoundary {
+                            package: package.name.clone(),
+                            dependency: target.name.clone(),
+                            alias: edge.name.clone(),
+                            production: edge.production(),
+                            local: metadata.workspace_members.contains(&target.id),
+                        });
                     }
                 }
             }
         }
-        rows.sort_by(|a,b| (&a.package,&a.dependency,&a.alias).cmp(&(&b.package,&b.dependency,&b.alias)));
+        rows.sort_by(|a, b| {
+            (&a.package, &a.dependency, &a.alias).cmp(&(&b.package, &b.dependency, &b.alias))
+        });
         rows
     }
 
     pub fn edges(&self, metadata: &Metadata) -> Vec<String> {
         let mut findings = Vec::new();
-        let Some(resolve) = &metadata.resolve else { return vec!["manifest: missing resolved dependency graph".into()] };
-        let nodes: BTreeMap<_,_> = resolve.nodes.iter().map(|node| (node.id.as_str(), node)).collect();
-        let packages: BTreeMap<_,_> = metadata.packages.iter().map(|package| (package.id.as_str(), package)).collect();
+        let Some(resolve) = &metadata.resolve else {
+            return vec!["manifest: missing resolved dependency graph".into()];
+        };
+        let nodes: BTreeMap<_, _> = resolve
+            .nodes
+            .iter()
+            .map(|node| (node.id.as_str(), node))
+            .collect();
+        let packages: BTreeMap<_, _> = metadata
+            .packages
+            .iter()
+            .map(|package| (package.id.as_str(), package))
+            .collect();
         for package in metadata.members() {
-            let Some(from) = self.manifests.get(&package.id) else { continue };
-            if from.role == Role::Tooling { continue; }
+            let Some(from) = self.manifests.get(&package.id) else {
+                continue;
+            };
+            if from.role == Role::Tooling {
+                continue;
+            }
             let mut seen = BTreeSet::new();
             let mut pending = vec![package.id.as_str()];
             while let Some(id) = pending.pop() {
-                if !seen.insert(id) { continue; }
+                if !seen.insert(id) {
+                    continue;
+                }
                 if id != package.id {
-                    if self.manifests.get(id).is_some_and(|manifest| manifest.role == Role::Tooling)
-                        || packages.get(id).is_some_and(|target| target.name == "aiarmada-dune")
+                    if self
+                        .manifests
+                        .get(id)
+                        .is_some_and(|manifest| manifest.role == Role::Tooling)
+                        || packages
+                            .get(id)
+                            .is_some_and(|target| target.name == "aiarmada-dune")
                     {
                         findings.push(format!("development-only: {} reaches {id}", package.name));
                     }
-                    if from.role == Role::Package && self.manifests.get(id).is_some_and(|manifest| manifest.role == Role::Application) {
+                    if from.role == Role::Package
+                        && self
+                            .manifests
+                            .get(id)
+                            .is_some_and(|manifest| manifest.role == Role::Application)
+                    {
                         findings.push(format!("package-host: {} reaches {id}", package.name));
                     }
-                    if !metadata.workspace_members.contains(id) && packages.get(id).is_some_and(|target| target.source.is_none()) {
-                        findings.push(format!("dependency-boundary: {} reaches unmanaged local crate {id}", package.name));
+                    if !metadata.workspace_members.contains(id)
+                        && packages
+                            .get(id)
+                            .is_some_and(|target| target.source.is_none())
+                    {
+                        findings.push(format!(
+                            "dependency-boundary: {} reaches unmanaged local crate {id}",
+                            package.name
+                        ));
                     }
                 }
                 if let Some(node) = nodes.get(id) {
-                    pending.extend(node.deps.iter().filter(|edge| edge.production()).map(|edge| edge.pkg.as_str()));
+                    pending.extend(
+                        node.deps
+                            .iter()
+                            .filter(|edge| edge.production())
+                            .map(|edge| edge.pkg.as_str()),
+                    );
                 } else {
-                    findings.push(format!("manifest: {}: missing graph node {id}", package.name));
+                    findings.push(format!(
+                        "manifest: {}: missing graph node {id}",
+                        package.name
+                    ));
                 }
             }
         }
         findings
     }
-
-
 }
 
 #[cfg(test)]
@@ -453,13 +635,23 @@ mod tests {
     #[test]
     fn duplicate_ownership_is_deployment_scoped() {
         let (_, findings) = Catalog::build(&workspace(json!({})));
-        assert!(findings.iter().any(|finding| finding.starts_with("resource-owner:")));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.starts_with("resource-owner:"))
+        );
         let metadata = workspace(json!({"domains":{"first":["a"],"second":["b"]}}));
         let (catalog, findings) = Catalog::build(&metadata);
         assert!(findings.is_empty(), "{findings:?}");
         assert_eq!(catalog.inventory(Some("table:invoices")).len(), 2);
-        assert_eq!(catalog.owners(metadata.members().next().unwrap(), "table:invoices").len(), 1);
-        let (_, findings) = Catalog::build(&workspace(json!({"domains":{"first":["a","missing"]}})));
+        assert_eq!(
+            catalog
+                .owners(metadata.members().next().unwrap(), "table:invoices")
+                .len(),
+            1
+        );
+        let (_, findings) =
+            Catalog::build(&workspace(json!({"domains":{"first":["a","missing"]}})));
         assert!(!findings.is_empty());
     }
 
@@ -467,16 +659,30 @@ mod tests {
     fn production_graph_rejects_tooling_and_package_to_host_not_native_packages() {
         let mut metadata = workspace(json!({"domains":{"first":["a"],"second":["b"]}}));
         metadata.packages[0].metadata["dune"]["role"] = json!("package");
-        metadata.resolve.as_mut().unwrap().nodes[0].deps.push(Edge { pkg:"b".into(), name:"b".into(), dep_kinds:vec![] });
+        metadata.resolve.as_mut().unwrap().nodes[0].deps.push(Edge {
+            pkg: "b".into(),
+            name: "b".into(),
+            dep_kinds: vec![],
+        });
         let (catalog, findings) = Catalog::build(&metadata);
         assert!(findings.is_empty());
-        assert!(catalog.edges(&metadata).iter().any(|finding| finding.starts_with("package-host:")));
+        assert!(
+            catalog
+                .edges(&metadata)
+                .iter()
+                .any(|finding| finding.starts_with("package-host:"))
+        );
         metadata.packages[1].metadata["dune"]["role"] = json!("package");
         let (catalog, _) = Catalog::build(&metadata);
         assert!(catalog.edges(&metadata).is_empty());
         metadata.packages[1].metadata["dune"]["role"] = json!("tooling");
         metadata.packages[1].metadata["dune"]["owns"] = json!([]);
         let (catalog, _) = Catalog::build(&metadata);
-        assert!(catalog.edges(&metadata).iter().any(|finding| finding.starts_with("development-only:")));
+        assert!(
+            catalog
+                .edges(&metadata)
+                .iter()
+                .any(|finding| finding.starts_with("development-only:"))
+        );
     }
 }

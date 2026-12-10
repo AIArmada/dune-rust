@@ -424,12 +424,20 @@ fn scan(
     }
 }
 
-pub fn check(metadata: &Metadata, catalog: &Catalog) -> (Vec<String>, Vec<crate::ownership::Evidence>) {
+pub fn check(
+    metadata: &Metadata,
+    catalog: &Catalog,
+) -> (Vec<String>, Vec<crate::ownership::Evidence>) {
     let mut findings = Vec::new();
     let mut evidence = Vec::new();
     let generated = match generated_directories(metadata, catalog) {
         Ok(directories) => directories,
-        Err(error) => return (vec![format!("source-safety: generated Cargo output: {error}")], evidence),
+        Err(error) => {
+            return (
+                vec![format!("source-safety: generated Cargo output: {error}")],
+                evidence,
+            );
+        }
     };
     for package in metadata.members() {
         let mut visited = BTreeSet::new();

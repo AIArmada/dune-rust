@@ -1,10 +1,7 @@
-# Dune Rust
+# Dune Rust development
 
-Agent-first. One canonical implementation per responsibility. Laravel Rust remains the runtime; Cargo and Rust remain native. Read version-matched Laravel Rust docs and the official writing-laravel-rust-apps and upgrading-laravel-rust skills before modifying framework-facing code.
+Dune is development-only modular and agent governance for Laravel Rust applications, packages and Cargo workspaces. Laravel Rust is the implementation authority. Do not add a runtime framework, compatibility modes, legacy schemas, duplicate engines, backfills or suppressions.
 
-Read README.md and PLAN.md before changing code. Never add governance as a production dependency or bypass a diagnostic. Keep ownership explicit; use Laravel-native handlers, actions, models, migrations and composition; use crate boundaries where the multi-crate profile requires them. No compatibility aliases, legacy paths, backfills, parallel implementations, or suppressions.
+Use Cargo's real workspace graph. Resolve exact feature locality, public exports and logical resource ownership before modifying code. Proven foreign mutations and private dependencies block. Unknown evidence is visible and requires behavioral verification, not rewriting legitimate native code.
 
-For a rule change, add a passing fixture, a failing fixture, and an attempted bypass fixture. State the proof boundary. Do not convert a documentation recommendation into a claim of enforcement.
-
-Run cargo fmt --all, cargo clippy --workspace --all-targets --all-features -- -D warnings, cargo test --workspace --all-features, and the consumer smoke check. Review PLAN.md and update verified evidence before declaring completion.
-Dune Rust governs Laravel Rust applications, packages and their Cargo workspaces only. It is not a generic Rust governance framework. For a violation, run `cargo dune diagnose --json`, optionally filter the output by rule or feature, and run `cargo dune explain <diagnostic-id>` before editing. Resolve the actual Laravel Rust resource and declared writer; never invent ownership or bypass the canonical API. The architecture-only diagnostic is not acceptance. Full `cargo dune ci` remains mandatory.
+Run cargo fmt --all -- --check, cargo clippy --locked --workspace --all-targets --all-features -- -D warnings, cargo test --locked --all-features and cargo dune architecture against the appropriate consumer. The consumer owns CI, Cargo profiles and tool configuration. Review every source diff independently for unnecessary comments; keep only legal, generated, machine-required or necessary explanation of non-obvious invariants, justified by evidence. No blanket lint suppression.

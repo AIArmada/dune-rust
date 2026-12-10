@@ -118,7 +118,11 @@ impl Report {
         });
         self.findings.dedup_by(|a, b| a["id"] == b["id"]);
         let total = self.findings.len();
-        let unknown = self.findings.iter().filter(|finding| finding["classification"] == "unknown").count();
+        let unknown = self
+            .findings
+            .iter()
+            .filter(|finding| finding["classification"] == "unknown")
+            .count();
         let violations = total - unknown;
         self.findings.retain(|finding| {
             options
@@ -287,7 +291,11 @@ impl Context<'_> {
         let guidance = policy
             .map(|entry| &entry["diagnostics"])
             .unwrap_or(&Value::Null);
-        let remediation = policy.and_then(|entry| entry["remediation"].as_str()).unwrap_or("Inspect the original Laravel Rust diagnostic and preserve native behavior.");
+        let remediation = policy
+            .and_then(|entry| entry["remediation"].as_str())
+            .unwrap_or(
+                "Inspect the original Laravel Rust diagnostic and preserve native behavior.",
+            );
         json!({
             "id":id, "engine":engine, "rule":rule, "file":file, "line":line, "message":message,
             "principle":policy.and_then(|entry| entry["summary"].as_str()).unwrap_or("Resolve the original Laravel Rust analysis diagnostic."),
@@ -545,16 +553,35 @@ fn diagnose(options: &Options) -> Report {
         let (structural, evidence) = crate::architecture_findings(&metadata, &catalog);
         context.architecture(structural, &mut report);
         for row in evidence {
-            let package = metadata.members().find(|package| package.name == row.package);
-            let path = package.and_then(|package| package.manifest_path.parent()).map(|root| root.join(&row.file));
-            let mut finding = context.finding("architecture", row.rule, &row.message, (package,path), None);
+            let package = metadata
+                .members()
+                .find(|package| package.name == row.package);
+            let path = package
+                .and_then(|package| package.manifest_path.parent())
+                .map(|root| root.join(&row.file));
+            let mut finding = context.finding(
+                "architecture",
+                row.rule,
+                &row.message,
+                (package, path),
+                None,
+            );
             finding["classification"] = json!(row.classification);
             finding["resource"] = json!(row.resource);
             finding["domain"] = json!(row.domain);
-            finding["resources"] = json!([{"resource":row.resource,"domain":row.domain,"owner":row.owner}]);
-            finding["resolution"] = json!(if row.classification == "unknown" { "behavioral_evidence_required" } else if row.rule == "write-owner" { "delegate_via_public_api" } else { "review_required" });
+            finding["resources"] =
+                json!([{"resource":row.resource,"domain":row.domain,"owner":row.owner}]);
+            finding["resolution"] = json!(if row.classification == "unknown" {
+                "behavioral_evidence_required"
+            } else if row.rule == "write-owner" {
+                "delegate_via_public_api"
+            } else {
+                "review_required"
+            });
             if row.classification == "unknown" {
-                finding["remediation"] = json!("Preserve the native implementation; verify actual ownership and runtime behavior using focused Laravel Rust integration tests.");
+                finding["remediation"] = json!(
+                    "Preserve the native implementation; verify actual ownership and runtime behavior using focused Laravel Rust integration tests."
+                );
             }
             report.findings.push(finding);
         }
@@ -622,12 +649,19 @@ fn diagnose(options: &Options) -> Report {
 }
 
 pub(crate) fn gate(manifest: &Path, architecture_only: bool) -> u8 {
-    emit(&Options { manifest:manifest.to_owned(), architecture_only, filters:Filters::default() })
+    emit(&Options {
+        manifest: manifest.to_owned(),
+        architecture_only,
+        filters: Filters::default(),
+    })
 }
 
 fn emit(options: &Options) -> u8 {
     let (result, status) = diagnose(options).finish(options);
-    println!("{}", serde_json::to_string_pretty(&result).expect("JSON report serializes"));
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&result).expect("JSON report serializes")
+    );
     status
 }
 

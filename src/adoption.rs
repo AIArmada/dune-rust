@@ -363,8 +363,14 @@ mod tests {
 
     #[test]
     fn scaffold_previews_native_locality_without_required_implementation_shape() {
-        let output: serde_json::Value = serde_json::from_str(&scaffold("application", Some("billing")).unwrap()).unwrap();
-        assert!(output["cargo_metadata"].as_str().unwrap().contains("schema = 2"));
+        let output: serde_json::Value =
+            serde_json::from_str(&scaffold("application", Some("billing")).unwrap()).unwrap();
+        assert!(
+            output["cargo_metadata"]
+                .as_str()
+                .unwrap()
+                .contains("schema = 2")
+        );
         assert!(output["files"]["src/features/billing/api.rs"].is_string());
         assert!(output["files"]["src/features/billing/actions.rs"].is_null());
         assert!(scaffold("feature", Some("billing")).is_err());
@@ -424,7 +430,11 @@ mod tests {
         let quality = root.0.join("clippy.toml");
         fs::write(&workflow, "consumer workflow").unwrap();
         fs::write(&quality, "consumer quality").unwrap();
-        fs::write(root.0.join(CONFIG), r#"{"agents":["claude_code","cursor"]}"#).unwrap();
+        fs::write(
+            root.0.join(CONFIG),
+            r#"{"agents":["claude_code","cursor"]}"#,
+        )
+        .unwrap();
         manage(&root.0, "install", true).unwrap();
         manage(&root.0, "install", false).unwrap();
         manage(&root.0, "sync", false).unwrap();

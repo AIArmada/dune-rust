@@ -15,7 +15,6 @@ mod syntax;
 mod test_inventory;
 mod verification;
 
-
 use policy::{Catalog, Metadata};
 use std::{
     fs,
@@ -34,10 +33,12 @@ pub fn run_cli(arguments: impl Iterator<Item = String>) -> u8 {
     if arguments.peek().is_some_and(|arg| arg == "dune") {
         arguments.next();
     }
-    if arguments
-        .peek()
-        .is_some_and(|arg| matches!(arg.as_str(), "diagnose" | "explain" | "check" | "architecture"))
-    {
+    if arguments.peek().is_some_and(|arg| {
+        matches!(
+            arg.as_str(),
+            "diagnose" | "explain" | "check" | "architecture"
+        )
+    }) {
         return diagnostics::run(arguments);
     }
     match run(arguments) {
@@ -56,7 +57,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         args.next();
     }
     let command = args.next().unwrap_or_else(|| "help".to_owned());
-    if matches!(command.as_str(), "diagnose" | "explain" | "check" | "architecture") {
+    if matches!(
+        command.as_str(),
+        "diagnose" | "explain" | "check" | "architecture"
+    ) {
         return match diagnostics::run(std::iter::once(command).chain(args)) {
             0 => Ok(()),
             status => Err(format!("diagnostic command exited with status {status}")),
@@ -98,7 +102,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             _ if command == "scaffold" && scaffold_feature.is_none() && !arg.starts_with('-') => {
                 scaffold_feature = Some(arg);
             }
-            _ if matches!(command.as_str(), "inventory" | "feature:context") && resource.is_none() && !arg.starts_with('-') => {
+            _ if matches!(command.as_str(), "inventory" | "feature:context")
+                && resource.is_none()
+                && !arg.starts_with('-') =>
+            {
                 resource = Some(arg);
             }
             _ => return Err(format!("unexpected argument: {arg}")),
@@ -201,9 +208,14 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 let absolute = fs::canonicalize(&manifest).map_err(|error| error.to_string())?;
                 let metadata = Metadata::load(&absolute)?;
                 let (catalog, mut findings) = Catalog::build(&metadata);
-                let (structural,evidence) = architecture_findings(&metadata,&catalog);
+                let (structural, evidence) = architecture_findings(&metadata, &catalog);
                 findings.extend(structural);
-                findings.extend(evidence.into_iter().filter(|row| row.classification == "violation").map(|row| row.message));
+                findings.extend(
+                    evidence
+                        .into_iter()
+                        .filter(|row| row.classification == "violation")
+                        .map(|row| row.message),
+                );
                 let elapsed = start.elapsed().as_micros();
                 if reference
                     .as_ref()
@@ -231,13 +243,36 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
     let metadata = Metadata::load(&manifest)?;
     let (catalog, findings) = Catalog::build(&metadata);
-    if !findings.is_empty() { return Err(findings.join("\n")); }
+    if !findings.is_empty() {
+        return Err(findings.join("\n"));
+    }
     match command.as_str() {
-        "dependencies" => println!("{}", serde_json::to_string_pretty(&catalog.dependency_boundaries(&metadata)).map_err(|error| error.to_string())?),
-        "inventory" => println!("{}", serde_json::to_string_pretty(&catalog.inventory_report(&metadata,resource.as_deref())).map_err(|error| error.to_string())?),
-        "feature:context" => println!("{}", serde_json::to_string_pretty(&catalog.context(&metadata, resource.as_deref().ok_or("feature:context requires an exact workspace-relative path")?)?).map_err(|error| error.to_string())?),
+        "dependencies" => println!(
+            "{}",
+            serde_json::to_string_pretty(&catalog.dependency_boundaries(&metadata))
+                .map_err(|error| error.to_string())?
+        ),
+        "inventory" => println!(
+            "{}",
+            serde_json::to_string_pretty(&catalog.inventory_report(&metadata, resource.as_deref()))
+                .map_err(|error| error.to_string())?
+        ),
+        "feature:context" => println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &catalog.context(
+                    &metadata,
+                    resource
+                        .as_deref()
+                        .ok_or("feature:context requires an exact workspace-relative path")?
+                )?
+            )
+            .map_err(|error| error.to_string())?
+        ),
         "ci" => {
-            if diagnostics::gate(&manifest, false) != 0 { return Err("Dune check failed".into()); }
+            if diagnostics::gate(&manifest, false) != 0 {
+                return Err("Dune check failed".into());
+            }
             test_inventory::run(&metadata)?;
         }
         _ => return Err(format!("unknown command: {command}")),
@@ -247,10 +282,17 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
 
 /// Check the Laravel Rust structural boundaries without treating unknown evidence as a violation.
 pub fn check(manifest: &Path) -> Result<(), String> {
-    if diagnostics::gate(manifest, true) == 0 { Ok(()) } else { Err("Dune architecture checks failed".into()) }
+    if diagnostics::gate(manifest, true) == 0 {
+        Ok(())
+    } else {
+        Err("Dune architecture checks failed".into())
+    }
 }
 
-fn architecture_findings(metadata: &Metadata, catalog: &Catalog) -> (Vec<String>, Vec<ownership::Evidence>) {
+fn architecture_findings(
+    metadata: &Metadata,
+    catalog: &Catalog,
+) -> (Vec<String>, Vec<ownership::Evidence>) {
     let mut findings = catalog.edges(metadata);
     let (source, evidence) = source::check(metadata, catalog);
     findings.extend(source);
@@ -286,6 +328,5 @@ mod tests {
                     .as_str()
                     .is_some_and(|value| !value.is_empty())
         }));
-
     }
 }
