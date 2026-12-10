@@ -490,7 +490,9 @@ impl Context<'_> {
                         })
                         || !spans.iter().all(|span| {
                             span["is_primary"].is_boolean()
-                                && span["file_name"].as_str().is_some_and(|name| !name.is_empty())
+                                && span["file_name"]
+                                    .as_str()
+                                    .is_some_and(|name| !name.is_empty())
                                 && span["line_start"].as_u64().is_some_and(|line| line > 0)
                         })
                     {
@@ -765,8 +767,12 @@ mod tests {
             .to_vec(),
             &mut report,
         );
-        let options =
-            parse(["diagnose", "--feature=billing"].map(str::to_owned).into_iter()).unwrap();
+        let options = parse(
+            ["diagnose", "--feature=billing"]
+                .map(str::to_owned)
+                .into_iter(),
+        )
+        .unwrap();
         let (value, status) = report.finish(&options);
         assert_eq!(status, 1);
         assert_eq!(value["selected_findings"], 4);

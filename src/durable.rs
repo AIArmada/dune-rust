@@ -598,7 +598,10 @@ impl Checker<'_> {
                     terminal.method.to_string().as_str(),
                     "delete" | "delete_quietly" | "increment" | "decrement" | "update_values"
                 ) && preceding.first().is_some_and(|method| {
-                    matches!(method.method.to_string().as_str(), "first" | "first_or_fail" | "find" | "find_or_fail")
+                    matches!(
+                        method.method.to_string().as_str(),
+                        "first" | "first_or_fail" | "find" | "find_or_fail"
+                    )
                 }) && preceding[1..]
                     .iter()
                     .all(|method| modifier(Domain::Db, &method.method.to_string()));
@@ -1711,7 +1714,12 @@ mod tests {
                     .any(|finding| finding.contains("table:invoices"))
             );
         }
-        assert!(!check("async fn issue() { Invoice::find_or_fail(1).await?.tags().attach(ids).await?; }").is_empty());
+        assert!(
+            !check(
+                "async fn issue() { Invoice::find_or_fail(1).await?.tags().attach(ids).await?; }"
+            )
+            .is_empty()
+        );
         assert!(check("async fn issue(invoice: Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue(invoice: &Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue() { Invoice::destroy([1, 2]).await?; }").is_empty());

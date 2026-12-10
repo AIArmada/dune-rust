@@ -135,16 +135,16 @@ pub fn maps(root: &Path, required: bool) -> Result<(), MapError> {
         if path.extension().is_none_or(|ext| ext != "md") {
             continue;
         }
-        let meta = fs::symlink_metadata(&path)
-            .map_err(|error| MapError::Structural(error.to_string()))?;
+        let meta =
+            fs::symlink_metadata(&path).map_err(|error| MapError::Structural(error.to_string()))?;
         if !meta.is_file() || crate::paths::is_indirection(&meta) {
             return Err(MapError::Structural(format!(
                 "not a regular file: {}",
                 path.display()
             )));
         }
-        let source = fs::read_to_string(&path)
-            .map_err(|error| MapError::Structural(error.to_string()))?;
+        let source =
+            fs::read_to_string(&path).map_err(|error| MapError::Structural(error.to_string()))?;
         map_sections(&source)
             .map_err(|error| MapError::Content(format!("{}: {error}", path.display())))?;
         count += 1;

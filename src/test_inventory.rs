@@ -840,7 +840,11 @@ mod tests {
         assert!(list_output("arbitrary harness output", false).is_err());
         assert!(list_output("", false).is_err());
         assert!(list_output("a: test\n", false).is_err());
-        assert!(list_output("0 tests, 0 benchmarks\n", false).unwrap().is_empty());
+        assert!(
+            list_output("0 tests, 0 benchmarks\n", false)
+                .unwrap()
+                .is_empty()
+        );
         assert!(list_output("a: benchmark", false).is_err());
         assert!(rustdoc_timing(
             "all doctests ran in 0.27s; merged doctests compilation took 0.27s"

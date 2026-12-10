@@ -320,7 +320,10 @@ fn custom_modules(
             }
         }
         if candidates.len() != 1 {
-            return Err(format!("unresolved or ambiguous module {}", module.display()));
+            return Err(format!(
+                "unresolved or ambiguous module {}",
+                module.display()
+            ));
         }
         resolved.extend(candidates);
     }
@@ -667,9 +670,17 @@ mod tests {
     fn custom_target_modules_are_scanned_recursively() {
         let root = std::env::temp_dir().join(format!("dune-custom-modules-{}", std::process::id()));
         fs::create_dir_all(root.join("custom/nested")).unwrap();
-        fs::write(root.join("custom/lib.rs"), "mod child; mod nested { mod leaf; }").unwrap();
+        fs::write(
+            root.join("custom/lib.rs"),
+            "mod child; mod nested { mod leaf; }",
+        )
+        .unwrap();
         fs::write(root.join("custom/child.rs"), "pub fn good() {}").unwrap();
-        fs::write(root.join("custom/nested/leaf.rs"), "#[allow(dead_code)] fn bad() {}").unwrap();
+        fs::write(
+            root.join("custom/nested/leaf.rs"),
+            "#[allow(dead_code)] fn bad() {}",
+        )
+        .unwrap();
         let target = crate::policy::Target {
             name: "custom".into(),
             test: false,
