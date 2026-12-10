@@ -1,8 +1,7 @@
 
 [package.metadata.dune]
-schema = 1
+schema = 2
 role = "application"
-build_script = true
 generated_sources = ["party.rs", "cartridge_rules.rs"]
 
 [package.metadata.dune.features.catalog]
@@ -11,13 +10,3 @@ owns = []
 [package.metadata.dune.features.rooms]
 owns = ["redis-prefix:playroom"]
 
-[package.metadata.dune.dependencies]
-laravel-rust = "framework"
-mimalloc = "pure"
-serde = "pure"
-serde_json = "pure"
-sha2 = "pure"
-subtle = "pure"
-thiserror = "pure"
-tokio = "adapter"
-tracing = "adapter"

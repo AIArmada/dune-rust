@@ -16,7 +16,6 @@ const REMEDIATION: &str = include_str!("../resources/remediation.md");
 const VERIFICATION: &str = include_str!("../resources/verification.md");
 const STATE: &str = ".dune/managed.json";
 const CONFIG: &str = ".dune/config.json";
-const WORKFLOW: &str = ".github/workflows/dune.yml";
 const AGENT_TARGETS: [(&str, &str, &str); 3] = [
     (
         "claude_code",
@@ -31,9 +30,6 @@ const AGENT_TARGETS: [(&str, &str, &str); 3] = [
     ),
 ];
 const NATIVE_SKILL: &str = ".agents/skills/dune-development";
-const CI_TEMPLATE: &str = include_str!("../resources/ci.yml");
-const SERVICE_TEMPLATE: &str = include_str!("../resources/ci-services.yml");
-const SERVICE_CHECK: &str = include_str!("../resources/ci-service-check.yml");
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 pub fn scaffold(role: &str, feature: Option<&str>) -> Result<String, String> {
@@ -43,7 +39,7 @@ pub fn scaffold(role: &str, feature: Option<&str>) -> Result<String, String> {
         return Err(format!("invalid native feature identifier {name}"));
     }
     let mut files = BTreeMap::new();
-    let mut metadata = format!("[package.metadata.dune]\nschema = 1\nrole = \"{role}\"\n");
+    let mut metadata = format!("[package.metadata.dune]\nschema = 2\nrole = \"{role}\"\n");
     match (role, feature) {
         ("application" | "package", Some(name)) => {
             files.insert(
@@ -52,32 +48,22 @@ pub fn scaffold(role: &str, feature: Option<&str>) -> Result<String, String> {
             );
             files.insert(
                 format!("src/features/{name}/mod.rs"),
-                "pub(crate) mod api;\nmod actions;\n".to_owned(),
+                "pub(crate) mod api;\n".to_owned(),
             );
             files.insert(format!("src/features/{name}/api.rs"), String::new());
-            files.insert(format!("src/features/{name}/actions.rs"), String::new());
             metadata.push_str(&format!(
                 "\n[package.metadata.dune.features.{name}]\nowns = []\n"
             ));
         }
-        ("api" | "feature", Some(name)) => {
-            files.insert("src/lib.rs".to_owned(), String::new());
-            metadata.push_str(&format!("feature = \"{name}\"\n"));
-        }
-        ("application" | "package" | "composition" | "adapter" | "shared" | "tooling", None) => {}
-        ("api" | "feature", None) => {
-            return Err(format!("scaffold {role} requires a feature name"));
-        }
-        ("composition" | "adapter" | "shared" | "tooling", Some(_)) => {
-            return Err(format!("scaffold {role} does not accept a feature name"));
-        }
+        ("application" | "package" | "tooling", None) => {}
+        ("tooling", Some(_)) => return Err("tooling cannot declare a feature".into()),
         _ => return Err(format!("unknown scaffold role {role}")),
     }
     serde_json::to_string_pretty(&serde_json::json!({
         "role": role,
         "cargo_metadata": metadata,
         "files": files,
-        "instructions": "Preview only. Merge metadata into Cargo.toml and module declarations into existing files. For application/package features, add mod features; to src/lib.rs. Preserve Laravel's native app, handlers, model and provider wiring. Implement the feature's actual API and actions; do not leave empty placeholders."
+        "instructions": "Preview only. Merge metadata into Cargo.toml and module declarations into existing files. For application/package features, add mod features; to src/lib.rs. Preserve Laravel's native app, handlers, model and provider wiring. Implement only actual feature behavior; no required action or service shape."
     })).map(|json| json + "\n").map_err(|error| error.to_string())
 }
 
@@ -157,18 +143,6 @@ fn atomic_write(root: &Path, name: &str, content: &str) -> Result<(), String> {
 struct Config {
     #[serde(default)]
     agents: BTreeSet<String>,
-    ci: Option<CiConfig>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
-enum CiConfig {
-    External,
-    Managed {
-        revision: String,
-        #[serde(default)]
-        services: bool,
-    },
 }
 
 fn skill_files(prefix: &str, files: &mut BTreeMap<String, String>) {
@@ -190,7 +164,6 @@ fn known_files() -> BTreeMap<String, String> {
         }
         skill_files(skill, &mut files);
     }
-    files.insert(WORKFLOW.into(), String::new());
     files
 }
 
@@ -212,16 +185,6 @@ fn configured_templates(config: Config) -> Result<BTreeMap<String, String>, Stri
             files.insert((*guideline).into(), format!("{START}\n{GUIDANCE}{END}\n"));
         }
         skill_files(skill, &mut files);
-    }
-    if let Some(CiConfig::Managed { revision, services }) = config.ci {
-        if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("managed-file: CI requires an exact 40-character Git revision".into());
-        }
-        let content = CI_TEMPLATE
-            .replace("@REVISION@", &revision)
-            .replace("@SERVICES@", if services { SERVICE_TEMPLATE } else { "" })
-            .replace("@SERVICE_CHECK@", if services { SERVICE_CHECK } else { "" });
-        files.insert(WORKFLOW.into(), content);
     }
     Ok(files)
 }
@@ -283,12 +246,6 @@ pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
         {
             check_reserved_skill(root, prefix, &owned)?;
         }
-    }
-    if !desired.contains_key(WORKFLOW)
-        && !previous.files.contains_key(WORKFLOW)
-        && read(root, WORKFLOW)?.is_some()
-    {
-        return Err("managed-file: reserved dune.yml conflicts with external CI".into());
     }
     let mut changes = BTreeMap::new();
     let mut removals = BTreeSet::new();
@@ -405,51 +362,13 @@ mod tests {
     }
 
     #[test]
-    fn scaffold_previews_role_metadata_and_native_module_files() {
-        for role in [
-            "application",
-            "package",
-            "composition",
-            "adapter",
-            "shared",
-            "tooling",
-        ] {
-            let value: serde_json::Value =
-                serde_json::from_str(&scaffold(role, None).unwrap()).unwrap();
-            assert_eq!(value["role"], role);
-            assert!(value["cargo_metadata"].as_str().unwrap().contains(role));
-            assert!(value["files"].as_object().unwrap().is_empty());
-        }
-        for role in ["application", "package", "api", "feature"] {
-            let value: serde_json::Value =
-                serde_json::from_str(&scaffold(role, Some("orders_v2")).unwrap()).unwrap();
-            assert_eq!(value["role"], role);
-            assert!(
-                value["cargo_metadata"]
-                    .as_str()
-                    .unwrap()
-                    .contains("orders_v2")
-            );
-            assert!(
-                !value["cargo_metadata"]
-                    .as_str()
-                    .unwrap()
-                    .contains("billing")
-            );
-            if matches!(role, "application" | "package") {
-                assert_eq!(
-                    value["files"]["src/features/mod.rs"],
-                    "pub(crate) mod orders_v2;\n"
-                );
-                assert!(value["files"]["src/features/orders_v2/api.rs"].is_string());
-            }
-        }
-        for name in ["../escape", "type", "with-dash", "Upper", ""] {
-            assert!(scaffold("application", Some(name)).is_err());
-        }
-        assert!(scaffold("api", None).is_err());
-        assert!(scaffold("shared", Some("orders")).is_err());
-        assert!(scaffold("unknown", None).is_err());
+    fn scaffold_previews_native_locality_without_required_implementation_shape() {
+        let output: serde_json::Value = serde_json::from_str(&scaffold("application", Some("billing")).unwrap()).unwrap();
+        assert!(output["cargo_metadata"].as_str().unwrap().contains("schema = 2"));
+        assert!(output["files"]["src/features/billing/api.rs"].is_string());
+        assert!(output["files"]["src/features/billing/actions.rs"].is_null());
+        assert!(scaffold("feature", Some("billing")).is_err());
+        assert!(scaffold("package", None).is_ok());
     }
 
     #[test]
@@ -497,45 +416,21 @@ mod tests {
     }
 
     #[test]
-    fn managed_ci_and_optional_agents_sync_without_overwriting_consumer_content() {
+    fn consumer_ci_and_quality_files_are_never_managed() {
         let root = TestRoot::new();
-        fs::create_dir(root.0.join(".dune")).unwrap();
-        fs::write(root.0.join("CLAUDE.md"), "consumer text\n").unwrap();
-        let config = root.0.join(CONFIG);
-        let revision = "a".repeat(40);
-        let selected = serde_json::json!({
-            "agents": ["claude_code", "cursor", "copilot"],
-            "ci": {"mode": "managed", "revision": revision, "services": true}
-        });
-        fs::write(&config, selected.to_string()).unwrap();
+        fs::create_dir_all(root.0.join(".github/workflows")).unwrap();
+        fs::create_dir_all(root.0.join(".dune")).unwrap();
+        let workflow = root.0.join(".github/workflows/dune.yml");
+        let quality = root.0.join("clippy.toml");
+        fs::write(&workflow, "consumer workflow").unwrap();
+        fs::write(&quality, "consumer quality").unwrap();
+        fs::write(root.0.join(CONFIG), r#"{"agents":["claude_code","cursor"]}"#).unwrap();
         manage(&root.0, "install", true).unwrap();
-        assert!(!root.0.join(WORKFLOW).exists());
         manage(&root.0, "install", false).unwrap();
-        manage(&root.0, "doctor", false).unwrap();
-        let workflow = fs::read_to_string(root.0.join(WORKFLOW)).unwrap();
-        assert!(workflow.contains("postgres:19"));
-        assert!(workflow.contains("cargo dune ci"));
-        assert!(workflow.contains(&"a".repeat(40)));
-        for (_, _, skill) in AGENT_TARGETS {
-            assert!(root.0.join(skill).join("SKILL.md").is_file());
-        }
-        fs::write(root.0.join(WORKFLOW), "unowned edit").unwrap();
-        assert!(manage(&root.0, "sync", false).is_err());
-        fs::write(root.0.join(WORKFLOW), workflow).unwrap();
-        fs::write(&config, r#"{"ci":{"mode":"external"}}"#).unwrap();
-        assert!(manage(&root.0, "doctor", false).is_err());
         manage(&root.0, "sync", false).unwrap();
         manage(&root.0, "doctor", false).unwrap();
-        assert!(!root.0.join(WORKFLOW).exists());
-        assert_eq!(
-            fs::read_to_string(root.0.join("CLAUDE.md")).unwrap(),
-            "consumer text\n"
-        );
-        for (_, _, skill) in AGENT_TARGETS {
-            assert!(!root.0.join(skill).exists());
-        }
-        fs::write(&config, r#"{"ci":{"mode":"managed","revision":"main"}}"#).unwrap();
-        assert!(manage(&root.0, "sync", false).is_err());
+        assert_eq!(fs::read_to_string(workflow).unwrap(), "consumer workflow");
+        assert_eq!(fs::read_to_string(quality).unwrap(), "consumer quality");
     }
 
     #[test]

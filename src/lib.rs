@@ -26,25 +26,12 @@ use policy::{Catalog, Metadata};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 const RULES: &str = include_str!("../resources/rules.json");
 
 fn rules() -> Result<serde_json::Value, String> {
     serde_json::from_str(RULES).map_err(|error| error.to_string())
-}
-
-fn diagnostics_json(findings: &[String]) -> Result<String, String> {
-    let diagnostics: Vec<_> = findings
-        .iter()
-        .map(|finding| {
-            let (rule, message) = finding.split_once(": ").unwrap_or(("unknown", finding));
-            serde_json::json!({"rule": rule, "message": message})
-        })
-        .collect();
-    serde_json::to_string_pretty(&serde_json::json!({"schema": 1, "diagnostics": diagnostics}))
-        .map_err(|error| error.to_string())
 }
 
 /// Run the development CLI and preserve the structured diagnostic exit contract.
@@ -55,7 +42,7 @@ pub fn run_cli(arguments: impl Iterator<Item = String>) -> u8 {
     }
     if arguments
         .peek()
-        .is_some_and(|arg| matches!(arg.as_str(), "diagnose" | "explain"))
+        .is_some_and(|arg| matches!(arg.as_str(), "diagnose" | "explain" | "check" | "architecture"))
     {
         return diagnostics::run(arguments);
     }
@@ -75,7 +62,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         args.next();
     }
     let command = args.next().unwrap_or_else(|| "help".to_owned());
-    if matches!(command.as_str(), "diagnose" | "explain") {
+    if matches!(command.as_str(), "diagnose" | "explain" | "check" | "architecture") {
         return match diagnostics::run(std::iter::once(command).chain(args)) {
             0 => Ok(()),
             status => Err(format!("diagnostic command exited with status {status}")),
@@ -84,13 +71,11 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let mut manifest = PathBuf::from("Cargo.toml");
     let mut resource = None;
     let mut dry_run = false;
-    let mut json = false;
     let mut scaffold_role = None;
     let mut scaffold_feature = None;
     let mut positional = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--json" if command == "check" => json = true,
             "--dry-run" if matches!(command.as_str(), "install" | "sync" | "verify:run") => {
                 dry_run = true
             }
@@ -119,7 +104,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             _ if command == "scaffold" && scaffold_feature.is_none() && !arg.starts_with('-') => {
                 scaffold_feature = Some(arg);
             }
-            _ if command == "inventory" && resource.is_none() && !arg.starts_with('-') => {
+            _ if matches!(command.as_str(), "inventory" | "feature:context") && resource.is_none() && !arg.starts_with('-') => {
                 resource = Some(arg);
             }
             _ => return Err(format!("unexpected argument: {arg}")),
@@ -128,7 +113,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|diagnose|explain|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold [role] [feature]|verify:map|verify:run|routes:snapshot|routes:compare|commands:snapshot|commands:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
+                "cargo dune <architecture|check|diagnose|explain|inventory [resource]|feature:context <path>|rules|coverage|dependencies|ci|install|sync|doctor|scaffold [role] [feature]|verify:map|verify:run|routes:snapshot|routes:compare|commands:snapshot|commands:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
@@ -219,7 +204,12 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             let mut reference = None;
             for _ in 0..runs {
                 let start = std::time::Instant::now();
-                let (metadata, _, findings) = inspect(&manifest, true)?;
+                let absolute = fs::canonicalize(&manifest).map_err(|error| error.to_string())?;
+                let metadata = Metadata::load(&absolute)?;
+                let (catalog, mut findings) = Catalog::build(&metadata);
+                let (structural,evidence) = architecture_findings(&metadata,&catalog);
+                findings.extend(structural);
+                findings.extend(evidence.into_iter().filter(|row| row.classification == "violation").map(|row| row.message));
                 let elapsed = start.elapsed().as_micros();
                 if reference
                     .as_ref()
@@ -241,82 +231,29 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             }
             return Ok(());
         }
-        "check" | "inventory" | "dependencies" | "ci" => {}
+        "inventory" | "feature:context" | "dependencies" | "ci" => {}
         _ => return Err(format!("unknown command: {command}")),
     }
-    let (metadata, catalog, findings) = inspect(
-        &manifest,
-        !matches!(command.as_str(), "inventory" | "dependencies"),
-    )?;
-    if json {
-        println!("{}", diagnostics_json(&findings)?);
-    }
-    if !findings.is_empty() {
-        return Err(if json {
-            "Dune architecture checks failed.".to_owned()
-        } else {
-            findings.join("\n")
-        });
-    }
-    if command == "dependencies" {
-        let rows = catalog.dependency_boundaries(&metadata);
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&rows).map_err(|error| error.to_string())?
-        );
-    } else if command == "inventory" {
-        let rows = catalog.inventory(resource.as_deref());
-        if resource.is_some() && rows.is_empty() {
-            return Err("unknown resource".to_owned());
+    let manifest = fs::canonicalize(&manifest).map_err(|error| format!("manifest: {error}"))?;
+    let metadata = Metadata::load(&manifest)?;
+    let (catalog, findings) = Catalog::build(&metadata);
+    if !findings.is_empty() { return Err(findings.join("\n")); }
+    match command.as_str() {
+        "dependencies" => println!("{}", serde_json::to_string_pretty(&catalog.dependency_boundaries(&metadata)).map_err(|error| error.to_string())?),
+        "inventory" => println!("{}", serde_json::to_string_pretty(&catalog.inventory_report(&metadata,resource.as_deref())).map_err(|error| error.to_string())?),
+        "feature:context" => println!("{}", serde_json::to_string_pretty(&catalog.context(&metadata, resource.as_deref().ok_or("feature:context requires an exact workspace-relative path")?)?).map_err(|error| error.to_string())?),
+        "ci" => {
+            if diagnostics::gate(&manifest, false) != 0 { return Err("Dune check failed".into()); }
+            test_inventory::run(&metadata)?;
         }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&rows).map_err(|error| error.to_string())?
-        );
-    } else if !json {
-        println!("Dune architecture checks passed.");
-    }
-    if command == "ci" {
-        ci(&metadata.workspace_root, &metadata)?;
+        _ => return Err(format!("unknown command: {command}")),
     }
     Ok(())
 }
 
-/// Check a Laravel Rust project without booting its application.
+/// Check the Laravel Rust structural boundaries without treating unknown evidence as a violation.
 pub fn check(manifest: &Path) -> Result<(), String> {
-    let (_, _, findings) = inspect(manifest, true)?;
-    if findings.is_empty() {
-        Ok(())
-    } else {
-        Err(findings.join("\n"))
-    }
-}
-
-fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec<String>), String> {
-    let manifest = fs::canonicalize(manifest).map_err(|error| format!("manifest: {error}"))?;
-    let metadata = Metadata::load(&manifest)?;
-    let (catalog, mut findings) = Catalog::build(&metadata);
-    if scan_source {
-        let (structural, evidence) = architecture_findings(&metadata, &catalog);
-        findings.extend(structural);
-        findings.extend(evidence.into_iter().filter(|row| row.classification == "violation").map(|row| format!("{}: {}:{}: {}", row.rule, row.package, row.file, row.message)));
-        match verification::maps(&metadata.workspace_root, false) {
-            Ok(()) => {}
-            Err(verification::MapError::Structural(error)) => {
-                findings.push(format!("feature-map: {error}"))
-            }
-            Err(verification::MapError::Content(errors)) => findings.extend(
-                errors
-                    .into_iter()
-                    .map(|error| format!("feature-map: {error}")),
-            ),
-        }
-    } else {
-        findings.extend(catalog.edges(&metadata));
-    }
-    findings.sort();
-    findings.dedup();
-    Ok((metadata, catalog, findings))
+    if diagnostics::gate(manifest, true) == 0 { Ok(()) } else { Err("Dune architecture checks failed".into()) }
 }
 
 fn architecture_findings(metadata: &Metadata, catalog: &Catalog) -> (Vec<String>, Vec<ownership::Evidence>) {
@@ -327,39 +264,6 @@ fn architecture_findings(metadata: &Metadata, catalog: &Catalog) -> (Vec<String>
     findings.sort();
     findings.dedup();
     (findings, evidence)
-}
-
-fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {
-    let status = Command::new("cargo")
-        .args(args)
-        .current_dir(root)
-        .status()
-        .map_err(|error| format!("cargo: {error}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("cargo {} failed: {status}", args.join(" ")))
-    }
-}
-
-fn ci(root: &Path, metadata: &Metadata) -> Result<(), String> {
-    adoption::manage(root, "doctor", false)?;
-    cargo(root, &["fmt", "--all", "--", "--check"])?;
-    cargo(
-        root,
-        &[
-            "clippy",
-            "--locked",
-            "--workspace",
-            "--all-targets",
-            "--all-features",
-            "--",
-            "-D",
-            "warnings",
-        ],
-    )?;
-    test_inventory::run(metadata)?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -388,9 +292,6 @@ mod tests {
                     .as_str()
                     .is_some_and(|value| !value.is_empty())
         }));
-        let output: serde_json::Value =
-            serde_json::from_str(&diagnostics_json(&["manifest: invalid".into()]).unwrap())
-                .unwrap();
-        assert_eq!(output["diagnostics"][0]["rule"], "manifest");
+
     }
 }

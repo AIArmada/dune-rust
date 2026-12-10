@@ -358,6 +358,26 @@ impl Catalog {
         self.domains.get(&package.id).cloned().unwrap_or_default()
     }
 
+    pub fn inventory_report(&self, metadata: &Metadata, resource: Option<&str>) -> Value {
+        let members: Vec<_> = metadata.members().map(|package| serde_json::json!({
+            "package":package.name, "path":coordinate(metadata,package), "domains":self.domains(package),
+            "features":self.local_features(package), "targets":package.targets.iter().map(|target| &target.name).collect::<Vec<_>>()
+        })).collect();
+        let owners = self.inventory(resource);
+        serde_json::json!({"schema":2,"members":members,"resource":resource,"owners":owners,"status":if resource.is_some() && owners.is_empty() {"undeclared"} else {"declared"}})
+    }
+
+    pub fn context(&self, metadata: &Metadata, relative: &str) -> Result<Value,String> {
+        let path = crate::paths::within(&metadata.workspace_root, Path::new(relative))?;
+        let package = metadata.members().filter(|package| package.manifest_path.parent().is_some_and(|root| crate::paths::relative_to(root,&path).is_ok())).max_by_key(|package| package.manifest_path.components().count()).ok_or("no workspace member for path")?;
+        let feature = self.caller_feature(package,&path).ok_or("path does not identify a declared feature or focused package")?;
+        let manifest = self.manifests.get(&package.id).ok_or("missing member metadata")?;
+        let exports = manifest.features.get(&feature).map(|value| &value.exports);
+        let resources: Vec<_> = self.inventory(None).into_iter().filter(|owner| owner.package_id == package.id && owner.feature == feature).collect();
+        let dependencies: Vec<_> = self.dependency_boundaries(metadata).into_iter().filter(|edge| edge.package == package.name).collect();
+        Ok(serde_json::json!({"schema":2,"package":package.name,"member":coordinate(metadata,package),"feature":feature,"domains":self.domains(package),"resources":resources,"explicit_exports":exports,"dependencies":dependencies,"public_convention":"api.rs or api/ for modular features; normal crate exports for focused packages"}))
+    }
+
     pub fn dependency_boundaries(&self, metadata: &Metadata) -> Vec<DependencyBoundary> {
         let Some(resolve) = &metadata.resolve else { return Vec::new() };
         let mut rows = Vec::new();

@@ -38,13 +38,6 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 unsafe_code = "forbid"
 
 [package.metadata.dune]
-schema = 1
+schema = 2
 role = "tooling"
 
-[package.metadata.dune.dependencies]
-laravel-rust = "framework"
-clap = "pure"
-serde = "pure"
-serde_json = "pure"
-sha2 = "pure"
-syn = "pure"

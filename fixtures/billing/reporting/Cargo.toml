@@ -8,13 +8,10 @@ publish = false
 laravel = { package = "laravel-rust", version = "0.3", default-features = false }
 
 [package.metadata.dune]
-schema = 1
+schema = 2
 role = "package"
-build_script = true
 generated_sources = ["generated.rs"]
 
 [package.metadata.dune.features.reports]
 owns = ["store:reports"]
 
-[package.metadata.dune.dependencies]
-laravel-rust = "framework"

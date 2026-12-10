@@ -17,11 +17,9 @@ default = ["reports"]
 reports = ["dep:reporting"]
 
 [package.metadata.dune]
-schema = 1
+schema = 2
 role = "application"
 
 [package.metadata.dune.features.receipts]
 owns = ["table:receipts"]
 
-[package.metadata.dune.dependencies]
-laravel-rust = "framework"

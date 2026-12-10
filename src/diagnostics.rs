@@ -21,10 +21,11 @@ struct Options {
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
-    let explain = args.next().as_deref() == Some("explain");
+    let command = args.next().ok_or("missing command")?;
+    let explain = command == "explain";
     let mut options = Options {
         manifest: PathBuf::from("Cargo.toml"),
-        architecture_only: false,
+        architecture_only: command == "architecture",
         filters: Filters::default(),
     };
     if explain {
@@ -157,7 +158,7 @@ impl Report {
             1
         };
         let mut result = json!({
-            "schema": 1, "scope": if options.architecture_only { "architecture-only" } else { "architecture-and-clippy" },
+            "schema": 2, "scope": if options.architecture_only { "architecture-only" } else { "architecture-and-clippy" },
             "status": status, "checks": self.checks, "filters": options.filters,
             "total_findings": total, "total_violations":violations, "total_unknown":unknown, "selected_findings": selected, "blockers": self.blockers, "findings": self.findings,
         });
@@ -620,6 +621,16 @@ fn diagnose(options: &Options) -> Report {
     report
 }
 
+pub(crate) fn gate(manifest: &Path, architecture_only: bool) -> u8 {
+    emit(&Options { manifest:manifest.to_owned(), architecture_only, filters:Filters::default() })
+}
+
+fn emit(options: &Options) -> u8 {
+    let (result, status) = diagnose(options).finish(options);
+    println!("{}", serde_json::to_string_pretty(&result).expect("JSON report serializes"));
+    status
+}
+
 pub(crate) fn run(args: impl Iterator<Item = String>) -> u8 {
     let options = match parse(args) {
         Ok(options) => options,
@@ -630,12 +641,7 @@ pub(crate) fn run(args: impl Iterator<Item = String>) -> u8 {
             return 2;
         }
     };
-    let (result, status) = diagnose(&options).finish(&options);
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&result).expect("JSON report serializes")
-    );
-    status
+    emit(&options)
 }
 
 #[cfg(test)]
