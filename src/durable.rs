@@ -274,54 +274,6 @@ fn sql_method(operation: Operation, name: &str) -> bool {
     }
 }
 
-struct MutationField {
-    name: String,
-    value: Expr,
-    arithmetic: bool,
-}
-
-struct ModelMutation {
-    target: Expr,
-    fields: Vec<MutationField>,
-}
-
-impl syn::parse::Parse for ModelMutation {
-    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-        let target = input.call(Expr::parse_without_eager_brace)?;
-        let content;
-        syn::braced!(content in input);
-        let mut fields = Vec::new();
-        let mut names = BTreeSet::new();
-        while !content.is_empty() {
-            let name: syn::Ident = content.parse()?;
-            if !names.insert(name.to_string()) {
-                return Err(content.error("duplicate model mutation field"));
-            }
-            let (value, arithmetic) = if content.peek(syn::Token![:]) {
-                content.parse::<syn::Token![:]>()?;
-                (content.parse()?, false)
-            } else if content.peek(syn::Token![+=]) {
-                content.parse::<syn::Token![+=]>()?;
-                (content.parse()?, true)
-            } else if content.peek(syn::Token![-=]) {
-                content.parse::<syn::Token![-=]>()?;
-                (content.parse()?, true)
-            } else {
-                (syn::parse_quote!(#name), false)
-            };
-            fields.push(MutationField {
-                name: name.to_string(),
-                value,
-                arithmetic,
-            });
-            if !content.is_empty() {
-                content.parse::<syn::Token![,]>()?;
-            }
-        }
-        Ok(Self { target, fields })
-    }
-}
-
 #[derive(Default)]
 struct Findings {
     issues: BTreeSet<String>,
@@ -745,19 +697,26 @@ impl Checker<'_> {
         let root = chain(target, &mut methods);
         match root {
             Expr::Path(path) if path.qself.is_none() => {
-                let table = self.instances.table(&path.path.get_ident()?.to_string())??;
+                let table = self
+                    .instances
+                    .table(&path.path.get_ident()?.to_string())??;
                 if methods.is_empty() {
                     return (!create).then(|| (table.to_owned(), None));
                 }
                 let (relation, modifiers) = methods.split_last()?;
                 if !relation.args.is_empty()
                     || create && !modifiers.is_empty()
-                    || modifiers.iter().any(|method| !modifier(Domain::Db, &method.method.to_string()))
+                    || modifiers
+                        .iter()
+                        .any(|method| !modifier(Domain::Db, &method.method.to_string()))
                 {
                     return None;
                 }
                 let relation = self.models.relation(table, &relation.method.to_string())?;
-                Some((relation.related.clone(), if create { relation.pivot.clone() } else { None }))
+                Some((
+                    relation.related.clone(),
+                    if create { relation.pivot.clone() } else { None },
+                ))
             }
             Expr::Call(call) if !create && call.args.is_empty() => {
                 let Expr::Path(path) = &*call.func else {
@@ -766,20 +725,27 @@ impl Checker<'_> {
                 let mut model = path.path.clone();
                 if path.qself.is_some()
                     || model.segments.pop()?.into_value().ident != "query"
-                    || methods.iter().any(|method| !modifier(Domain::Db, &method.method.to_string()))
+                    || methods
+                        .iter()
+                        .any(|method| !modifier(Domain::Db, &method.method.to_string()))
                 {
                     return None;
                 }
-                Some((self.models.path_table(&model, &self.model_scope)??.to_owned(), None))
+                Some((
+                    self.models
+                        .path_table(&model, &self.model_scope)??
+                        .to_owned(),
+                    None,
+                ))
             }
             _ => None,
         }
     }
 
     fn explicit_model_mutation(&mut self, mac: &syn::Macro, create: bool) -> Result<(), String> {
-        let mutation = mac.parse_body::<ModelMutation>().map_err(|_| {
-            "opaque model mutation requires an explicit native receiver and field expressions"
-        })?;
+        let mutation = mac.parse_body::<crate::orm::ModelMutation>().map_err(
+            |_| "opaque model mutation requires an explicit native receiver and field expressions",
+        )?;
         if create && mutation.fields.iter().any(|field| field.arithmetic) {
             return Err("arithmetic model creation fields are unsupported".into());
         }
@@ -793,7 +759,10 @@ impl Checker<'_> {
         let resources = if create {
             self.models.create_fields(
                 &table,
-                mutation.fields.iter().map(|field| (field.name.as_str(), &field.value)),
+                mutation
+                    .fields
+                    .iter()
+                    .map(|field| (field.name.as_str(), &field.value)),
                 &self.model_scope,
             )?
         } else {
@@ -1464,7 +1433,12 @@ mod tests {
         assert!(check("async fn issue(invoice: Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue(invoice: &Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue() { Invoice::destroy([1, 2]).await?; }").is_empty());
-        assert!(check("async fn issue(mut invoice: Invoice) { update!(invoice { cents += 1 }).await?; }").is_empty());
+        assert!(
+            check(
+                "async fn issue(mut invoice: Invoice) { update!(invoice { cents += 1 }).await?; }"
+            )
+            .is_empty()
+        );
         assert!(check("async fn issue() { update!(Invoice::query().filter(condition) { cents: 1 }).await?; }").is_empty());
         assert!(!check("async fn issue() { update!(Invoice::query().connection(other) { cents: 1 }).await?; }").is_empty());
         assert!(!check("async fn handle() { Invoice::destroy([1, 2]).await?; }").is_empty());
@@ -1515,7 +1489,15 @@ mod tests {
         assert!(check("async fn issue(invoice: &Invoice) { update!(invoice.tags() { featured: true }).await?; }", "table:tags").is_empty());
         assert!(!check("async fn issue(invoice: &Invoice) { update!(invoice.tags() { featured: true }).await?; }", "table:invoice_tag").is_empty());
         assert!(check("async fn issue(invoice: &Invoice) { create!(invoice.lines() { cents: 1 }).await?; }", "table:lines").is_empty());
-        assert!(!check("async fn issue(invoice: &Invoice) { create!(invoice.tags() { id: 1 }).await?; }", "table:tags").is_empty());
+        assert!(check("async fn issue(invoice: &Invoice) { let line = create!(invoice.lines() { cents: 1 }).await?; line.delete().await?; }", "table:lines").is_empty());
+        assert!(!check("async fn issue(invoice: &Invoice) { let line = create!(invoice.lines() { cents: 1 }).await?; line.delete().await?; }", "table:invoices").is_empty());
+        assert!(
+            !check(
+                "async fn issue(invoice: &Invoice) { create!(invoice.tags() { id: 1 }).await?; }",
+                "table:tags"
+            )
+            .is_empty()
+        );
         let related_delete =
             "async fn issue(invoice: &Invoice) { invoice.tags().delete().await?; }";
         assert!(check(related_delete, "table:tags").is_empty());

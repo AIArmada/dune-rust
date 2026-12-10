@@ -3,6 +3,54 @@ use syn::{Expr, Item, Lit, Meta, Pat, Token, Type, punctuated::Punctuated, visit
 
 use crate::scope::{Scope, canonical_modules, module_path};
 
+pub struct MutationField {
+    pub name: String,
+    pub value: Expr,
+    pub arithmetic: bool,
+}
+
+pub struct ModelMutation {
+    pub target: Expr,
+    pub fields: Vec<MutationField>,
+}
+
+impl syn::parse::Parse for ModelMutation {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let target = input.call(Expr::parse_without_eager_brace)?;
+        let content;
+        syn::braced!(content in input);
+        let mut fields = Vec::new();
+        let mut names = BTreeSet::new();
+        while !content.is_empty() {
+            let name: syn::Ident = content.parse()?;
+            if !names.insert(name.to_string()) {
+                return Err(content.error("duplicate model mutation field"));
+            }
+            let (value, arithmetic) = if content.peek(syn::Token![:]) {
+                content.parse::<syn::Token![:]>()?;
+                (content.parse()?, false)
+            } else if content.peek(syn::Token![+=]) {
+                content.parse::<syn::Token![+=]>()?;
+                (content.parse()?, true)
+            } else if content.peek(syn::Token![-=]) {
+                content.parse::<syn::Token![-=]>()?;
+                (content.parse()?, true)
+            } else {
+                (syn::parse_quote!(#name), false)
+            };
+            fields.push(MutationField {
+                name: name.to_string(),
+                value,
+                arithmetic,
+            });
+            if !content.is_empty() {
+                content.parse::<syn::Token![,]>()?;
+            }
+        }
+        Ok(Self { target, fields })
+    }
+}
+
 #[derive(Clone)]
 pub struct Relationship {
     pub related: String,
@@ -283,21 +331,39 @@ impl Models {
         }
     }
 
-    fn local_origin(&self, expression: &Expr, scope: &Scope) -> Option<Option<String>> {
+    fn local_origin(
+        &self,
+        expression: &Expr,
+        scope: &Scope,
+        bindings: &BTreeMap<String, Option<String>>,
+    ) -> Option<Option<String>> {
         let expression = match expression {
-            Expr::Try(value) => return self.local_origin(&value.expr, scope),
-            Expr::Await(value) => return self.local_origin(&value.base, scope),
-            Expr::Paren(value) => return self.local_origin(&value.expr, scope),
+            Expr::Try(value) => return self.local_origin(&value.expr, scope, bindings),
+            Expr::Await(value) => return self.local_origin(&value.base, scope, bindings),
+            Expr::Paren(value) => return self.local_origin(&value.expr, scope, bindings),
             _ => expression,
         };
         match expression {
             Expr::Macro(value) if value.mac.path.segments.last()?.ident == "create" => {
-                let expression = value.mac.parse_body::<Expr>().ok()?;
-                let Expr::Struct(model) = expression else {
+                if let Ok(Expr::Struct(model)) = value.mac.parse_body::<Expr>() {
+                    return self.path_table(&model.path, scope)
+                        .map(|table| table.map(str::to_owned));
+                }
+                let mutation = value.mac.parse_body::<ModelMutation>().ok()?;
+                let Expr::MethodCall(method) = mutation.target else {
                     return None;
                 };
-                self.path_table(&model.path, scope)
-                    .map(|table| table.map(str::to_owned))
+                let Expr::Path(receiver) = *method.receiver else {
+                    return None;
+                };
+                let parent = bindings.get(&receiver.path.get_ident()?.to_string())?;
+                if !method.args.is_empty() || receiver.qself.is_some() {
+                    return Some(None);
+                }
+                Some(parent.as_deref().and_then(|table| {
+                    self.relation(table, &method.method.to_string())
+                        .map(|relation| relation.related.clone())
+                }))
             }
             Expr::Call(value) => {
                 let Expr::Path(path) = value.func.as_ref() else {
@@ -476,7 +542,7 @@ impl InstanceBindings {
                     let name = binding.ident.to_string();
                     let origin = local.init.as_ref().and_then(|init| {
                         self.models
-                            .local_origin(&init.expr, self.scope)
+                            .local_origin(&init.expr, self.scope, self.tables)
                             .or_else(|| {
                                 let expression = match &*init.expr {
                                     Expr::Reference(reference) => &*reference.expr,
