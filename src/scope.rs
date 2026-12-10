@@ -169,15 +169,28 @@ impl Scope {
     }
 
     pub fn external(&self, path: &syn::Path) -> Option<Vec<String>> {
-        let parts: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        let parts: Vec<_> = path
+            .segments
+            .iter()
+            .map(|part| part.ident.to_string())
+            .collect();
         let (first, rest) = parts.split_first()?;
-        if self.shadowed.contains(first) || self.modules.contains(first) || matches!(first.as_str(), "crate" | "super" | "self") { return None }
+        if self.shadowed.contains(first)
+            || self.modules.contains(first)
+            || matches!(first.as_str(), "crate" | "super" | "self")
+        {
+            return None;
+        }
         if let Some(import) = self.imports.get(first) {
             let import = import.as_ref()?;
-            if self.opaque || matches!(import.first()?.as_str(), "crate" | "super" | "self") { return None }
+            if self.opaque || matches!(import.first()?.as_str(), "crate" | "super" | "self") {
+                return None;
+            }
             return Some(import.iter().cloned().chain(rest.iter().cloned()).collect());
         }
-        if self.opaque && path.leading_colon.is_none() { return None }
+        if self.opaque && path.leading_colon.is_none() {
+            return None;
+        }
         Some(parts)
     }
 

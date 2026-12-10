@@ -100,10 +100,20 @@ impl Metadata {
     }
 
     pub fn dependency(&self, package: &Package, alias: &str) -> Option<&Package> {
-        let node = self.resolve.as_ref()?.nodes.iter().find(|node| node.id == package.id)?;
-        let mut edges = node.deps.iter().filter(|edge| edge.production() && edge.name == alias);
+        let node = self
+            .resolve
+            .as_ref()?
+            .nodes
+            .iter()
+            .find(|node| node.id == package.id)?;
+        let mut edges = node
+            .deps
+            .iter()
+            .filter(|edge| edge.production() && edge.name == alias);
         let edge = edges.next()?;
-        if edges.next().is_some() { return None }
+        if edges.next().is_some() {
+            return None;
+        }
         self.packages.iter().find(|target| target.id == edge.pkg)
     }
 
@@ -580,8 +590,15 @@ impl Catalog {
                     continue;
                 }
                 if id != package.id {
-                    if self.manifests.get(id).is_some_and(|manifest| manifest.role != Role::Tooling)
-                        && self.domains.get(&package.id).zip(self.domains.get(id)).is_some_and(|(from, to)| !from.is_subset(to))
+                    if self
+                        .manifests
+                        .get(id)
+                        .is_some_and(|manifest| manifest.role != Role::Tooling)
+                        && self
+                            .domains
+                            .get(&package.id)
+                            .zip(self.domains.get(id))
+                            .is_some_and(|(from, to)| !from.is_subset(to))
                     {
                         findings.push(format!("deployment-domain: {} reaches {id} outside a declared deployment domain", package.name));
                     }
@@ -679,15 +696,30 @@ mod tests {
         let mut metadata = workspace(json!({"domains":{"first":["a"],"second":["b"]}}));
         metadata.packages[1].metadata["dune"]["role"] = json!("package");
         metadata.packages[1].metadata["dune"]["owns"] = json!([]);
-        metadata.resolve.as_mut().unwrap().nodes[0].deps.push(Edge { pkg:"b".into(), name:"shared".into(), dep_kinds:vec![] });
+        metadata.resolve.as_mut().unwrap().nodes[0].deps.push(Edge {
+            pkg: "b".into(),
+            name: "shared".into(),
+            dep_kinds: vec![],
+        });
         let (catalog, _) = Catalog::build(&metadata);
-        assert!(catalog.edges(&metadata).iter().any(|finding| finding.starts_with("deployment-domain:")));
-        metadata.metadata["dune"]["domains"]["first"] = json!(["a","b"]);
+        assert!(
+            catalog
+                .edges(&metadata)
+                .iter()
+                .any(|finding| finding.starts_with("deployment-domain:"))
+        );
+        metadata.metadata["dune"]["domains"]["first"] = json!(["a", "b"]);
         let (catalog, findings) = Catalog::build(&metadata);
         assert!(findings.is_empty());
         assert!(catalog.edges(&metadata).is_empty());
         assert_eq!(catalog.domains(&metadata.packages[1]).len(), 2);
-        assert_eq!(metadata.dependency(&metadata.packages[0], "shared").unwrap().id, "b");
+        assert_eq!(
+            metadata
+                .dependency(&metadata.packages[0], "shared")
+                .unwrap()
+                .id,
+            "b"
+        );
     }
 
     #[test]
@@ -695,7 +727,11 @@ mod tests {
         let mut metadata = workspace(json!({}));
         metadata.packages[0].metadata["dune"]["writers"] = json!(["old"]);
         let (_, findings) = Catalog::build(&metadata);
-        assert!(findings.iter().any(|finding| finding.contains("unknown field")));
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.contains("unknown field"))
+        );
     }
 
     #[test]

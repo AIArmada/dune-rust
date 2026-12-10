@@ -569,10 +569,19 @@ pub fn check(
             inventories.insert(package.id.clone(), runtime_files);
         }
     }
-    let workspace_modules = inventories.iter().map(|(id, files)| (id.clone(), crate::scope::canonical_modules(files))).collect();
+    let workspace_modules = inventories
+        .iter()
+        .map(|(id, files)| (id.clone(), crate::scope::canonical_modules(files)))
+        .collect();
     for package in metadata.members() {
         if let Some(files) = inventories.get(&package.id) {
-            evidence.extend(crate::ownership::check(metadata, package, catalog, files, &workspace_modules));
+            evidence.extend(crate::ownership::check(
+                metadata,
+                package,
+                catalog,
+                files,
+                &workspace_modules,
+            ));
         }
     }
     (findings, evidence)

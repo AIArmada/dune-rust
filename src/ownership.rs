@@ -258,19 +258,35 @@ impl Checker<'_> {
     fn boundary(&mut self, path: &SynPath) {
         let resolved_local = self.scope.resolve(path);
         let external = self.scope.external(path);
-        let target = external.as_ref().and_then(|parts| parts.first()).and_then(|alias| self.metadata.dependency(self.package, alias));
+        let target = external
+            .as_ref()
+            .and_then(|parts| parts.first())
+            .and_then(|alias| self.metadata.dependency(self.package, alias));
         let (target, resolved, modules) = if let Some(target) = target {
-            let Some(modules) = self.workspace_modules.get(&target.id) else { return };
-            (target, external.unwrap_or_default().into_iter().skip(1).collect::<Vec<_>>(), modules)
+            let Some(modules) = self.workspace_modules.get(&target.id) else {
+                return;
+            };
+            (
+                target,
+                external
+                    .unwrap_or_default()
+                    .into_iter()
+                    .skip(1)
+                    .collect::<Vec<_>>(),
+                modules,
+            )
         } else if let Some(resolved) = resolved_local {
             (self.package, resolved, self.modules)
-        } else { return };
+        } else {
+            return;
+        };
         let [root, feature, rest @ ..] = resolved.as_slice() else {
             return;
         };
         if root != "features"
             || rest.is_empty()
-            || (target.id == self.package.id && self.feature.as_ref().is_none_or(|own| own == feature))
+            || (target.id == self.package.id
+                && self.feature.as_ref().is_none_or(|own| own == feature))
         {
             return;
         }
@@ -291,7 +307,11 @@ impl Checker<'_> {
                 self.report(
                     "module-boundary",
                     "violation",
-                    format!("private dependency on {}::{}", target.name, resolved.join("::")),
+                    format!(
+                        "private dependency on {}::{}",
+                        target.name,
+                        resolved.join("::")
+                    ),
                     None,
                     None,
                     None,
@@ -775,7 +795,13 @@ mod tests {
             ("src/features/billing/actions.rs", source),
         ]
         .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
-        check(&metadata, metadata.members().next().unwrap(), &catalog, &files, &BTreeMap::new())
+        check(
+            &metadata,
+            metadata.members().next().unwrap(),
+            &catalog,
+            &files,
+            &BTreeMap::new(),
+        )
     }
 
     #[test]
