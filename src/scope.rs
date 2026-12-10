@@ -29,7 +29,7 @@ impl Scope {
         }
     }
 
-    pub fn build(file: &syn::File, relative: &str) -> Self {
+    pub fn build(file: &syn::File, relative: &str, aliases: &BTreeSet<String>) -> Self {
         let Some(module) = module_path(relative) else {
             return Self {
                 opaque: true,
@@ -38,6 +38,7 @@ impl Scope {
         };
         let mut scope = Self {
             module,
+            native_aliases: aliases.clone(),
             ..Self::default()
         };
         for item in &file.items {
@@ -96,7 +97,10 @@ impl Scope {
                 }
                 self.record(rename.rename.to_string(), path);
             }
-            syn::UseTree::Glob(_) if prefix.as_slice() == ["laravel", "prelude"] => {}
+            syn::UseTree::Glob(_)
+                if prefix.len() == 2
+                    && self.native_aliases.contains(&prefix[0])
+                    && prefix[1] == "prelude" => {}
             syn::UseTree::Glob(_) => self.opaque = true,
         }
     }
@@ -193,11 +197,6 @@ impl Scope {
             return None;
         }
         Some(parts)
-    }
-
-    pub fn with_native_aliases(mut self, aliases: &BTreeSet<String>) -> Self {
-        self.native_aliases = aliases.clone();
-        self
     }
 
     pub fn native(&self, path: &syn::Path) -> Option<Vec<String>> {
