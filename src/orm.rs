@@ -6,8 +6,16 @@ use crate::scope::{Scope, canonical_modules, module_path};
 pub(crate) fn query_modifier(name: &str) -> bool {
     matches!(
         name,
-        "filter" | "select" | "add_select" | "order_by" | "oldest" | "latest"
-            | "limit" | "offset" | "distinct" | "group_by"
+        "filter"
+            | "select"
+            | "add_select"
+            | "order_by"
+            | "oldest"
+            | "latest"
+            | "limit"
+            | "offset"
+            | "distinct"
+            | "group_by"
     )
 }
 
@@ -404,7 +412,10 @@ impl Models {
                     return None;
                 };
                 let mut segments = path.path.segments.iter().rev();
-                if !matches!(segments.next()?.ident.to_string().as_str(), "find" | "find_or_fail" | "first_where") {
+                if !matches!(
+                    segments.next()?.ident.to_string().as_str(),
+                    "find" | "find_or_fail" | "first_where"
+                ) {
                     return None;
                 }
                 let mut model = path.path.clone();

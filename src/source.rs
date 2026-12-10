@@ -300,8 +300,7 @@ fn custom_modules(
     let directory = if context.targets.iter().any(|target| {
         let target = crate::paths::relative_to(context.package_root, &target.src_path);
         target.is_ok() && target == relative
-    })
-        || path.file_name().is_some_and(|name| name == "mod.rs")
+    }) || path.file_name().is_some_and(|name| name == "mod.rs")
     {
         parent.to_owned()
     } else {
@@ -417,7 +416,9 @@ fn scan(
                     if let Some((rule, message)) = attribute.split_once(": ") {
                         findings.push(format!("{rule}: {label}: {message}"));
                     } else {
-                        findings.push(format!("source-safety: {label}: malformed source diagnostic: {attribute}"));
+                        findings.push(format!(
+                            "source-safety: {label}: malformed source diagnostic: {attribute}"
+                        ));
                     }
                 }
             }
@@ -579,7 +580,10 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                 if let Some((rule, message)) = finding.split_once(": ") {
                     findings.push(format!("{rule}: {}:{relative}: {message}", package.name));
                 } else {
-                    findings.push(format!("source-safety: {}:{relative}: malformed durable diagnostic: {finding}", package.name));
+                    findings.push(format!(
+                        "source-safety: {}:{relative}: malformed durable diagnostic: {finding}",
+                        package.name
+                    ));
                 }
             }
         }

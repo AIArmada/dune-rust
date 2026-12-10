@@ -584,11 +584,12 @@ impl Checker<'_> {
                 let instance_write = matches!(
                     terminal.method.to_string().as_str(),
                     "delete" | "delete_quietly" | "increment" | "decrement" | "update_values"
-                ) && preceding.first().is_some_and(|method| {
-                    crate::orm::lookup_method(&method.method.to_string())
-                }) && preceding[1..]
-                    .iter()
-                    .all(|method| modifier(Domain::Db, &method.method.to_string()));
+                ) && preceding
+                    .first()
+                    .is_some_and(|method| crate::orm::lookup_method(&method.method.to_string()))
+                    && preceding[1..]
+                        .iter()
+                        .all(|method| modifier(Domain::Db, &method.method.to_string()));
                 if instance_write {
                     self.authorize(&table);
                 } else if preceding
@@ -632,7 +633,10 @@ impl Checker<'_> {
             } else {
                 self.authorize(&table);
             }
-        } else if matches!(operation.as_str(), "find" | "find_or_fail" | "first_where" | "all") {
+        } else if matches!(
+            operation.as_str(),
+            "find" | "find_or_fail" | "first_where" | "all"
+        ) {
             if methods.len() == 1
                 && operation != "all"
                 && matches!(
