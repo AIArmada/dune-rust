@@ -21,10 +21,10 @@ role = "application"
 owns = ["table:invoices", "table:invoice_lines", "table:invoice_links", "redis-prefix:billing", "redis-prefix:billing-local"]
 
 [package.metadata.dune.features.billing.writers]
-"table:invoices" = ["src/features/billing/actions.rs#issue", "src/features/billing/actions.rs#reject", "src/features/billing/actions.rs#revise", "src/features/billing/actions.rs#remove"]
+"table:invoices" = ["src/features/billing/actions.rs#issue", "src/features/billing/actions.rs#reject", "src/features/billing/actions.rs#revise", "src/features/billing/actions.rs#remove", "src/features/billing/actions.rs#create_linked", "src/features/billing/actions.rs#increase"]
 
 "table:invoice_lines" = ["src/features/billing/actions.rs#clear_lines"]
-"table:invoice_links" = ["src/features/billing/actions.rs#link", "src/features/billing/actions.rs#unlink"]
+"table:invoice_links" = ["src/features/billing/actions.rs#link", "src/features/billing/actions.rs#unlink", "src/features/billing/actions.rs#create_linked"]
 "redis-prefix:billing" = ["src/features/billing/actions.rs#reserve_key"]
 "redis-prefix:billing-local" = ["src/features/billing/actions.rs#reserve_key"]
 

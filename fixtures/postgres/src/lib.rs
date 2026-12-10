@@ -47,3 +47,11 @@ pub async fn unlink(id: i64, related: i64) -> Result<(), IssueError> {
 pub async fn clear(id: i64) -> Result<(), IssueError> {
     features::billing::api::clear(id).await
 }
+
+pub async fn create_linked(id: i64, cents: i64) -> Result<i64, IssueError> {
+    features::billing::api::create_linked(id, cents).await
+}
+
+pub async fn increase(id: i64, cents: i64) -> Result<(), IssueError> {
+    features::billing::api::increase(id, cents).await
+}

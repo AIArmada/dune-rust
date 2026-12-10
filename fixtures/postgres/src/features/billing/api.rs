@@ -38,3 +38,13 @@ pub async fn unlink(id: i64, related: i64) -> Result<(), IssueError> {
 pub async fn clear(id: i64) -> Result<(), IssueError> {
     super::actions::clear(id).await.map_err(|_| IssueError)
 }
+
+pub async fn create_linked(id: i64, cents: i64) -> Result<i64, IssueError> {
+    super::actions::create_linked(id, cents)
+        .await
+        .map_err(|_| IssueError)
+}
+
+pub async fn increase(id: i64, cents: i64) -> Result<(), IssueError> {
+    super::actions::increase(id, cents).await.map_err(|_| IssueError)
+}

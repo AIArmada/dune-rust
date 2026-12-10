@@ -104,8 +104,19 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     app.assert_database_count("invoice_lines", 1).await;
     app::clear(id).await.unwrap();
     app.assert_database_empty("invoice_lines").await;
+    let linked = app::create_linked(id, 125).await.unwrap();
+    app.assert_database_has("invoices", json!({ "id": linked, "cents": 125 }))
+        .await;
+    app.assert_database_has(
+        "invoice_links",
+        json!({ "invoice_id": id, "related_invoice_id": linked }),
+    )
+    .await;
+    app::unlink(id, linked).await.unwrap();
+    app::remove(linked).await.unwrap();
     app::revise(id, 750).await.unwrap();
-    app.assert_database_has("invoices", json!({ "id": id, "cents": 750 }))
+    app::increase(id, 25).await.unwrap();
+    app.assert_database_has("invoices", json!({ "id": id, "cents": 775 }))
         .await;
     app::remove(id).await.unwrap();
     app.assert_database_empty("invoices").await;

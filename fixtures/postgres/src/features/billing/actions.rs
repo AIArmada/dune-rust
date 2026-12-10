@@ -42,6 +42,17 @@ pub(super) async fn link(id: i64, related: i64) -> laravel::Result<()> {
     Ok(())
 }
 
+pub(super) async fn create_linked(id: i64, cents: i64) -> laravel::Result<i64> {
+    let invoice = Invoice::find_or_fail(id).await?;
+    let related = create!(invoice.related() { cents }).await?;
+    Ok(related.id)
+}
+
+pub(super) async fn increase(id: i64, cents: i64) -> laravel::Result<()> {
+    update!(Invoice::query().filter(Invoice::id.eq(id)) { cents += cents }).await?;
+    Ok(())
+}
+
 pub(super) async fn unlink(id: i64, related: i64) -> laravel::Result<()> {
     let invoice = Invoice::find_or_fail(id).await?;
     invoice.related().detach(related).await?;

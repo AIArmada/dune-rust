@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix="dune-postgres-negative-") as directory:
     manifest.write_text(original_manifest)
     subprocess.run([str(binary), "check"], cwd=root, check=True)
 
-    revoked = original_manifest.replace('"table:invoice_links" = ["src/features/billing/actions.rs#link", "src/features/billing/actions.rs#unlink"]', '"table:invoice_links" = ["src/features/billing/actions.rs#unlink"]')
+    revoked = original_manifest.replace('"table:invoice_links" = ["src/features/billing/actions.rs#link", "src/features/billing/actions.rs#unlink", "src/features/billing/actions.rs#create_linked"]', '"table:invoice_links" = ["src/features/billing/actions.rs#link", "src/features/billing/actions.rs#unlink"]')
     assert revoked != original_manifest
     manifest.write_text(revoked)
     result = subprocess.run([str(binary), "check", "--json"], cwd=root, capture_output=True, text=True)
