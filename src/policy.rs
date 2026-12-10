@@ -411,14 +411,15 @@ impl Catalog {
             }
             let mut authorized = BTreeSet::new();
             for writer in writers.get(resource).into_iter().flatten() {
+                if let Err(error) = validate_writer(package, feature, local, writer) {
+                    findings.push(format!("resource-owner: {resource}: {writer}: {error}"));
+                    continue;
+                }
                 if !authorized.insert(writer.clone()) {
                     findings.push(format!(
                         "resource-owner: {resource}: duplicate writer {writer}"
                     ));
                     continue;
-                }
-                if let Err(error) = validate_writer(package, feature, local, writer) {
-                    findings.push(format!("resource-owner: {resource}: {writer}: {error}"));
                 }
             }
             self.resources.insert(

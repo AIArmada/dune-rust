@@ -61,7 +61,7 @@ impl Executable {
 
     fn discover(&mut self) -> Result<(), String> {
         self.suite.tests = list_output(
-            &self.invoke(&["--list", "--format", "terse", "--color", "never"])?,
+            &self.invoke(&["--list", "--format", "pretty", "--color", "never"])?,
             self.suite.doctest,
         )?;
         let ignored = list_output(
@@ -69,7 +69,7 @@ impl Executable {
                 "--ignored",
                 "--list",
                 "--format",
-                "terse",
+                "pretty",
                 "--color",
                 "never",
             ])?,
@@ -158,7 +158,7 @@ fn list_output(output: &str, doctest: bool) -> Result<Vec<String>, String> {
             return Err(format!("unexpected libtest listing output: {line}"));
         }
     }
-    if summaries > 0 && total != tests.len() {
+    if summaries == 0 || total != tests.len() {
         return Err("test listing summary does not match discovered identities".into());
     }
     Ok(tests.into_iter().collect())
@@ -833,11 +833,14 @@ mod tests {
     #[test]
     fn parses_libtest_listing_and_rejects_custom_outputs() {
         assert_eq!(
-            list_output("b: test\na: test\n", false).unwrap(),
+            list_output("b: test\na: test\n2 tests, 0 benchmarks\n", false).unwrap(),
             ["a", "b"]
         );
         assert!(list_output("a: test\na: test\n", false).is_err());
         assert!(list_output("arbitrary harness output", false).is_err());
+        assert!(list_output("", false).is_err());
+        assert!(list_output("a: test\n", false).is_err());
+        assert!(list_output("0 tests, 0 benchmarks\n", false).unwrap().is_empty());
         assert!(list_output("a: benchmark", false).is_err());
         assert!(rustdoc_timing(
             "all doctests ran in 0.27s; merged doctests compilation took 0.27s"

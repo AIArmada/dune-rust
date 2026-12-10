@@ -53,16 +53,26 @@ fn unwrap(expr: &Expr) -> &Expr {
 }
 
 fn chain<'a>(expr: &'a Expr, methods: &mut Vec<&'a ExprMethodCall>) -> &'a Expr {
+    collect_chain(expr, methods, false)
+}
+
+fn collect_chain<'a>(
+    expr: &'a Expr,
+    methods: &mut Vec<&'a ExprMethodCall>,
+    across_await: bool,
+) -> &'a Expr {
     let expr = match expr {
-        Expr::Await(value) if methods.is_empty() => return chain(&value.base, methods),
-        Expr::Try(value) => return chain(&value.expr, methods),
-        Expr::Paren(value) => return chain(&value.expr, methods),
-        Expr::Group(value) => return chain(&value.expr, methods),
+        Expr::Await(value) if across_await || methods.is_empty() => {
+            return collect_chain(&value.base, methods, across_await);
+        }
+        Expr::Try(value) => return collect_chain(&value.expr, methods, across_await),
+        Expr::Paren(value) => return collect_chain(&value.expr, methods, across_await),
+        Expr::Group(value) => return collect_chain(&value.expr, methods, across_await),
         other => other,
     };
     if let Expr::MethodCall(method) = expr {
         methods.push(method);
-        chain(&method.receiver, methods)
+        collect_chain(&method.receiver, methods, across_await)
     } else {
         expr
     }
@@ -584,7 +594,17 @@ impl Checker<'_> {
         let operation = operation.ident.to_string();
         if operation == "query" {
             if let Some((terminal, preceding)) = methods.split_first() {
-                if preceding
+                let instance_write = matches!(
+                    terminal.method.to_string().as_str(),
+                    "delete" | "delete_quietly" | "increment" | "decrement" | "update_values"
+                ) && preceding.first().is_some_and(|method| {
+                    matches!(method.method.to_string().as_str(), "first" | "first_or_fail" | "find" | "find_or_fail")
+                }) && preceding[1..]
+                    .iter()
+                    .all(|method| modifier(Domain::Db, &method.method.to_string()));
+                if instance_write {
+                    self.authorize(&table);
+                } else if preceding
                     .iter()
                     .any(|method| !modifier(Domain::Db, &method.method.to_string()))
                 {
@@ -625,7 +645,20 @@ impl Checker<'_> {
             } else {
                 self.authorize(&table);
             }
-        } else if !matches!(operation.as_str(), "find" | "find_or_fail" | "all") {
+        } else if matches!(operation.as_str(), "find" | "find_or_fail" | "all") {
+            if methods.len() == 1
+                && operation != "all"
+                && matches!(
+                    methods[0].method.to_string().as_str(),
+                    "delete" | "delete_quietly" | "increment" | "decrement" | "update_values"
+                )
+            {
+                self.authorize(&table);
+            } else if !methods.is_empty() {
+                self.findings
+                    .add("model-owner", "unsupported chained native model lookup");
+            }
+        } else {
             self.findings.add(
                 "model-owner",
                 format!("unsupported native model operation {operation}"),
@@ -994,6 +1027,24 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_expr(&mut self, expr: &'ast Expr) {
         let mut methods = Vec::new();
         let root = chain(expr, &mut methods);
+        if matches!(root, Expr::Await(_)) {
+            let mut full = Vec::new();
+            let base = collect_chain(expr, &mut full, true);
+            if let Expr::Call(call) = base
+                && let Expr::Path(path) = unwrap(&call.func)
+                && self.model_call(&path.path, &full)
+            {
+                for arg in &call.args {
+                    self.visit_expr(arg);
+                }
+                for method in full {
+                    for arg in &method.args {
+                        self.visit_expr(arg);
+                    }
+                }
+                return;
+            }
+        }
         match root {
             Expr::Path(path) if self.model_instance(&path.path, &methods) => {
                 for method in methods {
@@ -1649,6 +1700,18 @@ mod tests {
         assert!(!check("async fn issue() { update!(invoice { id: 1 }).await; }").is_empty());
         assert!(check("async fn issue() { let mut invoice = create!(Invoice { id: 1 }).await?; update!(invoice { id: 2 }).await?; invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue() { let invoice = Invoice::find_or_fail(1).await?; invoice.delete().await?; }").is_empty());
+        for operation in [
+            "Invoice::find_or_fail(1).await?.delete().await?",
+            "Invoice::query().first().await?.update_values(v).await?",
+        ] {
+            assert!(check(&format!("async fn issue() {{ {operation}; }}")).is_empty());
+            assert!(
+                check(&format!("async fn handle() {{ ({operation}); }}"))
+                    .iter()
+                    .any(|finding| finding.contains("table:invoices"))
+            );
+        }
+        assert!(!check("async fn issue() { Invoice::find_or_fail(1).await?.tags().attach(ids).await?; }").is_empty());
         assert!(check("async fn issue(invoice: Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue(invoice: &Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue() { Invoice::destroy([1, 2]).await?; }").is_empty());

@@ -265,6 +265,66 @@ struct SourceContext<'a> {
     package_root: &'a Path,
     generated: Option<&'a Path>,
     declared: &'a [String],
+    targets: &'a [crate::policy::Target],
+}
+
+fn plain_modules(items: &[Item], directory: &Path, paths: &mut Vec<PathBuf>) {
+    for item in items {
+        if let Item::Mod(module) = item {
+            let name = module.ident.to_string();
+            let name = name.strip_prefix("r#").unwrap_or(&name);
+            let directory = directory.join(name);
+            if let Some((_, items)) = &module.content {
+                plain_modules(items, &directory, paths);
+            } else if !module.attrs.iter().any(|attr| attr.path().is_ident("path")) {
+                paths.push(directory);
+            }
+        }
+    }
+}
+
+fn custom_modules(
+    file: &syn::File,
+    path: &Path,
+    context: &SourceContext<'_>,
+) -> Result<Vec<PathBuf>, String> {
+    let relative = crate::paths::relative_to(context.package_root, path);
+    if relative.as_ref().is_ok_and(|path| {
+        ["src", "tests", "examples", "benches"]
+            .iter()
+            .any(|directory| path.starts_with(directory))
+    }) {
+        return Ok(Vec::new());
+    }
+    let parent = path.parent().ok_or("missing module parent")?;
+    let directory = if context.targets.iter().any(|target| target.src_path == path)
+        || path.file_name().is_some_and(|name| name == "mod.rs")
+    {
+        parent.to_owned()
+    } else {
+        parent.join(path.file_stem().ok_or("missing module name")?)
+    };
+    let mut modules = Vec::new();
+    plain_modules(&file.items, &directory, &mut modules);
+    let mut resolved = Vec::new();
+    for module in modules {
+        let mut candidates = Vec::new();
+        for candidate in [module.with_extension("rs"), module.join("mod.rs")] {
+            let relative = crate::paths::relative_to(context.package_root, &candidate)?;
+            let candidate = crate::paths::within(context.package_root, &relative)?;
+            match fs::symlink_metadata(&candidate) {
+                Ok(meta) if meta.is_file() => candidates.push(candidate),
+                Ok(_) => return Err(format!("invalid module file {}", candidate.display())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("{}: {error}", candidate.display())),
+            }
+        }
+        if candidates.len() != 1 {
+            return Err(format!("unresolved or ambiguous module {}", module.display()));
+        }
+        resolved.extend(candidates);
+    }
+    Ok(resolved)
 }
 
 fn scan(
@@ -324,6 +384,14 @@ fn scan(
                     if catalog.is_api(package) {
                         attributes.extend(crate::api::signatures(&file));
                     }
+                }
+                match custom_modules(&file, path, context) {
+                    Ok(modules) => {
+                        for module in modules {
+                            scan(&module, root, visited, findings, runtime_files, context);
+                        }
+                    }
+                    Err(error) => findings.push(format!("source-safety: {label}: {error}")),
                 }
                 for reference in references {
                     match resolve_reference(
@@ -399,6 +467,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                             package_root: root,
                             generated: out,
                             declared,
+                            targets: &package.targets,
                         },
                     );
                 }
@@ -437,6 +506,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                     package_root: root,
                     generated: out,
                     declared,
+                    targets: &package.targets,
                 },
             );
         }
@@ -462,6 +532,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                             package_root: root,
                             generated: out,
                             declared,
+                            targets: &package.targets,
                         },
                     ),
                     Err(error) => {
@@ -590,6 +661,41 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn custom_target_modules_are_scanned_recursively() {
+        let root = std::env::temp_dir().join(format!("dune-custom-modules-{}", std::process::id()));
+        fs::create_dir_all(root.join("custom/nested")).unwrap();
+        fs::write(root.join("custom/lib.rs"), "mod child; mod nested { mod leaf; }").unwrap();
+        fs::write(root.join("custom/child.rs"), "pub fn good() {}").unwrap();
+        fs::write(root.join("custom/nested/leaf.rs"), "#[allow(dead_code)] fn bad() {}").unwrap();
+        let target = crate::policy::Target {
+            name: "custom".into(),
+            test: false,
+            doctest: false,
+            kind: vec!["lib".into()],
+            src_path: root.join("custom/lib.rs"),
+        };
+        let context = SourceContext {
+            runtime: None,
+            package_root: &root,
+            generated: None,
+            declared: &[],
+            targets: &[target],
+        };
+        let mut findings = Vec::new();
+        scan(
+            &root.join("custom/lib.rs"),
+            &root,
+            &mut BTreeSet::new(),
+            &mut findings,
+            &mut Vec::new(),
+            &context,
+        );
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains("no-suppression"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

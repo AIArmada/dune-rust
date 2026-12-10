@@ -80,6 +80,12 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         args.next();
     }
     let command = args.next().unwrap_or_else(|| "help".to_owned());
+    if matches!(command.as_str(), "diagnose" | "explain") {
+        return match diagnostics::run(std::iter::once(command).chain(args)) {
+            0 => Ok(()),
+            status => Err(format!("diagnostic command exited with status {status}")),
+        };
+    }
     let mut manifest = PathBuf::from("Cargo.toml");
     let mut resource = None;
     let mut dry_run = false;
