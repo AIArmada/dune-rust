@@ -238,6 +238,23 @@
         "incorrect_example": "Claim safety or change native behavior without evidence.",
         "forbidden": "Do not invent proof, suppress evidence or rewrite native semantics."
       }
+    },
+    {
+      "id": "deployment-domain",
+      "summary": "Local production dependencies are included in Cargo workspace governance",
+      "proof": "Resolved Cargo graph with exact local package IDs",
+      "limits": "External crates are outside local feature proof",
+      "remediation": "Include the real local member; do not hide a dependency",
+      "fixtures": [
+        "policy::tests::a_production_dependency_must_share_each_deployment_domain"
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Include the real local member; do not hide a dependency",
+        "incorrect_example": "Change application behavior merely to satisfy the checker.",
+        "forbidden": "Do not invent ownership, weaken tests, suppress diagnostics or replace native Laravel Rust behavior."
+      },
+      "description": "Production dependencies must belong to each declared deployment domain of their caller"
     }
   ],
   "native_diagnostics": {

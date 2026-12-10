@@ -1,5 +1,5 @@
 use crate::{
-    policy::{Catalog, Ownership, Package},
+    policy::{Catalog, Metadata, Ownership, Package},
     scope::{Scope, canonical_modules},
     sql, syntax,
 };
@@ -172,6 +172,8 @@ fn models(files: &[(String, syn::File)]) -> Models {
 
 struct Checker<'a> {
     package: &'a Package,
+    metadata: &'a Metadata,
+    workspace_modules: &'a BTreeMap<String, BTreeMap<Vec<String>, String>>,
     catalog: &'a Catalog,
     file: &'a str,
     feature: Option<String>,
@@ -254,19 +256,25 @@ impl Checker<'_> {
     }
 
     fn boundary(&mut self, path: &SynPath) {
-        let Some(resolved) = self.scope.resolve(path) else {
-            return;
-        };
+        let resolved_local = self.scope.resolve(path);
+        let external = self.scope.external(path);
+        let target = external.as_ref().and_then(|parts| parts.first()).and_then(|alias| self.metadata.dependency(self.package, alias));
+        let (target, resolved, modules) = if let Some(target) = target {
+            let Some(modules) = self.workspace_modules.get(&target.id) else { return };
+            (target, external.unwrap_or_default().into_iter().skip(1).collect::<Vec<_>>(), modules)
+        } else if let Some(resolved) = resolved_local {
+            (self.package, resolved, self.modules)
+        } else { return };
         let [root, feature, rest @ ..] = resolved.as_slice() else {
             return;
         };
         if root != "features"
             || rest.is_empty()
-            || self.feature.as_ref().is_none_or(|own| own == feature)
+            || (target.id == self.package.id && self.feature.as_ref().is_none_or(|own| own == feature))
         {
             return;
         }
-        let Some(features) = self.catalog.local_features(self.package) else {
+        let Some(features) = self.catalog.local_features(target) else {
             return;
         };
         if !features.contains(&feature.as_str()) {
@@ -274,16 +282,16 @@ impl Checker<'_> {
         }
         let found = (3..=resolved.len())
             .rev()
-            .find_map(|length| self.modules.get(&resolved[..length]));
+            .find_map(|length| modules.get(&resolved[..length]));
         if let Some(file) = found {
             let prefix = format!("src/features/{feature}/");
             if let Some(relative) = file.strip_prefix(&prefix)
-                && !self.catalog.exported(self.package, feature, relative)
+                && !self.catalog.exported(target, feature, relative)
             {
                 self.report(
                     "module-boundary",
                     "violation",
-                    format!("private dependency on {}", resolved.join("::")),
+                    format!("private dependency on {}::{}", target.name, resolved.join("::")),
                     None,
                     None,
                     None,
@@ -703,7 +711,13 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 }
 
-pub fn check(package: &Package, catalog: &Catalog, files: &[(String, syn::File)]) -> Vec<Evidence> {
+pub fn check(
+    metadata: &Metadata,
+    package: &Package,
+    catalog: &Catalog,
+    files: &[(String, syn::File)],
+    workspace_modules: &BTreeMap<String, BTreeMap<Vec<String>, String>>,
+) -> Vec<Evidence> {
     let models = models(files);
     let modules = canonical_modules(files);
     let Some(root) = package.manifest_path.parent() else {
@@ -714,6 +728,8 @@ pub fn check(package: &Package, catalog: &Catalog, files: &[(String, syn::File)]
         let path = root.join(Path::new(relative));
         let mut checker = Checker {
             package,
+            metadata,
+            workspace_modules,
             catalog,
             file: relative,
             feature: catalog.caller_feature(package, &path),
@@ -732,7 +748,6 @@ pub fn check(package: &Package, catalog: &Catalog, files: &[(String, syn::File)]
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::Metadata;
     use serde_json::json;
 
     fn inspect(source: &str) -> Vec<Evidence> {
@@ -760,7 +775,7 @@ mod tests {
             ("src/features/billing/actions.rs", source),
         ]
         .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
-        check(metadata.members().next().unwrap(), &catalog, &files)
+        check(&metadata, metadata.members().next().unwrap(), &catalog, &files, &BTreeMap::new())
     }
 
     #[test]

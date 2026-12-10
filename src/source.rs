@@ -430,6 +430,7 @@ pub fn check(
 ) -> (Vec<String>, Vec<crate::ownership::Evidence>) {
     let mut findings = Vec::new();
     let mut evidence = Vec::new();
+    let mut inventories = BTreeMap::new();
     let generated = match generated_directories(metadata, catalog) {
         Ok(directories) => directories,
         Err(error) => {
@@ -565,7 +566,13 @@ pub fn check(
             }
         }
         if catalog.runtime_governed(package) {
-            evidence.extend(crate::ownership::check(package, catalog, &runtime_files));
+            inventories.insert(package.id.clone(), runtime_files);
+        }
+    }
+    let workspace_modules = inventories.iter().map(|(id, files)| (id.clone(), crate::scope::canonical_modules(files))).collect();
+    for package in metadata.members() {
+        if let Some(files) = inventories.get(&package.id) {
+            evidence.extend(crate::ownership::check(metadata, package, catalog, files, &workspace_modules));
         }
     }
     (findings, evidence)
