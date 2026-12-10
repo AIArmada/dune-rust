@@ -39,6 +39,41 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
             .await
             .is_err()
     );
+    laravel::db::query!("ALTER TABLE accounts ADD COLUMN invoice_id bigint REFERENCES invoices(id) ON DELETE CASCADE")
+        .statement()
+        .await
+        .unwrap();
+    let implicit = aiarmada_dune::verify_postgres(&manifest, "public")
+        .await
+        .unwrap_err();
+    assert!(implicit.contains("invoices has") && implicit.contains("implicit mutation"));
+    laravel::db::query!("ALTER TABLE accounts DROP COLUMN invoice_id")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("CREATE FUNCTION dune_fixture_trigger() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RETURN NEW; END; $")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("CREATE TRIGGER dune_fixture_trigger BEFORE UPDATE ON invoices FOR EACH ROW EXECUTE FUNCTION dune_fixture_trigger()")
+        .statement()
+        .await
+        .unwrap();
+    let implicit = aiarmada_dune::verify_postgres(&manifest, "public")
+        .await
+        .unwrap_err();
+    assert!(implicit.contains("invoices has") && implicit.contains("implicit mutation"));
+    laravel::db::query!("DROP TRIGGER dune_fixture_trigger ON invoices")
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::query!("DROP FUNCTION dune_fixture_trigger()")
+        .statement()
+        .await
+        .unwrap();
+    aiarmada_dune::verify_postgres(&manifest, "public")
+        .await
+        .unwrap();
     let id = app::issue(500).await.unwrap();
     app.assert_database_has("invoices", json!({ "id": id, "cents": 500 }))
         .await;

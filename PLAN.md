@@ -64,7 +64,8 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [ ] Extend migration proof to opaque/indirect calls, raw DDL and physical database identity.
 - [x] Author native Laravel PostgreSQL integration fixture with owned model creation, transaction rollback and negative cross-feature/retargeted query checks; lockfile committed in 0ec2de4; native insert/rollback and negative checks passed on d5174aa (CI 48393138746). Real native instance update/delete and custom migration path verified in CI 48395255391.
 - [x] Author native development-provider PostgreSQL physical relation snapshot, duplicate schema rejection and direct scoped connection escape checks; fixture lock and optional feature verified in CI 48398559963.
-- [ ] Extend physical proof to later runtime retargeting, triggers and external server identity.
+- [x] Author physical catalog checks for enabled user triggers, rewrite rules, cascading/setting foreign keys and non-table descendants, with native trigger/FK negative and recovery fixture; CI pending.
+- [ ] Extend physical proof to later runtime retargeting, external server identity and opaque database expressions.
 - [x] Optional PostgreSQL adapter, default CLI driver-free and consumer production isolation verified at e7503ec2.
 
 ## Wave 4 — verification and CI integrity
