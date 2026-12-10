@@ -188,7 +188,7 @@
     {
       "id": "model-owner",
       "summary": "Explicit owned native ORM tables and bounded model write forms",
-      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization; canonical unambiguous model reexports and callable capture rejection; related row versus pivot mutation distinction and nested creation side effects",
+      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization; canonical unambiguous model reexports and callable capture rejection; related row versus pivot mutation distinction and nested creation side effects; direct native related create! and typed model/related query update! receivers, including atomic arithmetic",
       "limits": "Opaque type aliases, arbitrary relationship builders, implicit model tables and compiler-expanded code remain outside the bounded proof.",
       "remediation": "Declare the native model table explicitly, use owning actions and report unsupported native forms for proof expansion",
       "fixtures": [

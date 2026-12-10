@@ -316,9 +316,9 @@ impl Models {
         }
     }
 
-    pub fn create_targets(
+    fn nested_targets<'a>(
         &self,
-        mac: &syn::Macro,
+        expressions: impl IntoIterator<Item = &'a Expr>,
         scope: &Scope,
     ) -> Result<BTreeSet<String>, String> {
         struct Targets<'a> {
@@ -357,23 +357,50 @@ impl Models {
                 self.unresolved = true;
             }
         }
-        let expression = mac
-            .parse_body::<Expr>()
-            .map_err(|_| "unsupported model creation syntax")?;
-        if !matches!(expression, Expr::Struct(_) | Expr::Array(_)) {
-            return Err("expected explicit native model struct creation".into());
-        }
         let mut targets = Targets {
             models: self,
             scope,
             resources: BTreeSet::new(),
             unresolved: false,
         };
-        syn::visit::Visit::visit_expr(&mut targets, &expression);
-        if targets.unresolved || targets.resources.is_empty() {
+        for expression in expressions {
+            syn::visit::Visit::visit_expr(&mut targets, expression);
+        }
+        if targets.unresolved {
             return Err("unresolved model creation target or opaque nested expression".into());
         }
         Ok(targets.resources)
+    }
+
+    pub fn create_fields<'a>(
+        &self,
+        table: &str,
+        fields: impl IntoIterator<Item = (&'a str, &'a Expr)>,
+        scope: &Scope,
+    ) -> Result<BTreeSet<String>, String> {
+        let fields: Vec<_> = fields.into_iter().collect();
+        let mut resources =
+            self.relationship_fields(table, fields.iter().map(|(name, _)| (*name).to_owned()))?;
+        resources.extend(self.nested_targets(fields.iter().map(|(_, value)| *value), scope)?);
+        Ok(resources)
+    }
+
+    pub fn create_targets(
+        &self,
+        mac: &syn::Macro,
+        scope: &Scope,
+    ) -> Result<BTreeSet<String>, String> {
+        let expression = mac
+            .parse_body::<Expr>()
+            .map_err(|_| "unsupported model creation syntax")?;
+        if !matches!(expression, Expr::Struct(_) | Expr::Array(_)) {
+            return Err("expected explicit native model struct creation".into());
+        }
+        let resources = self.nested_targets([&expression], scope)?;
+        if resources.is_empty() {
+            return Err("unresolved model creation target".into());
+        }
+        Ok(resources)
     }
 }
 

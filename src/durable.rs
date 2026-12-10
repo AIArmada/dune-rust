@@ -274,6 +274,54 @@ fn sql_method(operation: Operation, name: &str) -> bool {
     }
 }
 
+struct MutationField {
+    name: String,
+    value: Expr,
+    arithmetic: bool,
+}
+
+struct ModelMutation {
+    target: Expr,
+    fields: Vec<MutationField>,
+}
+
+impl syn::parse::Parse for ModelMutation {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let target = input.call(Expr::parse_without_eager_brace)?;
+        let content;
+        syn::braced!(content in input);
+        let mut fields = Vec::new();
+        let mut names = BTreeSet::new();
+        while !content.is_empty() {
+            let name: syn::Ident = content.parse()?;
+            if !names.insert(name.to_string()) {
+                return Err(content.error("duplicate model mutation field"));
+            }
+            let (value, arithmetic) = if content.peek(syn::Token![:]) {
+                content.parse::<syn::Token![:]>()?;
+                (content.parse()?, false)
+            } else if content.peek(syn::Token![+=]) {
+                content.parse::<syn::Token![+=]>()?;
+                (content.parse()?, true)
+            } else if content.peek(syn::Token![-=]) {
+                content.parse::<syn::Token![-=]>()?;
+                (content.parse()?, true)
+            } else {
+                (syn::parse_quote!(#name), false)
+            };
+            fields.push(MutationField {
+                name: name.to_string(),
+                value,
+                arithmetic,
+            });
+            if !content.is_empty() {
+                content.parse::<syn::Token![,]>()?;
+            }
+        }
+        Ok(Self { target, fields })
+    }
+}
+
 #[derive(Default)]
 struct Findings {
     issues: BTreeSet<String>,
@@ -692,6 +740,84 @@ impl Checker<'_> {
         true
     }
 
+    fn mutation_target(&self, target: &Expr, create: bool) -> Option<(String, Option<String>)> {
+        let mut methods = Vec::new();
+        let root = chain(target, &mut methods);
+        match root {
+            Expr::Path(path) if path.qself.is_none() => {
+                let table = self.instances.table(&path.path.get_ident()?.to_string())??;
+                if methods.is_empty() {
+                    return (!create).then(|| (table.to_owned(), None));
+                }
+                let (relation, modifiers) = methods.split_last()?;
+                if !relation.args.is_empty()
+                    || create && !modifiers.is_empty()
+                    || modifiers.iter().any(|method| !modifier(Domain::Db, &method.method.to_string()))
+                {
+                    return None;
+                }
+                let relation = self.models.relation(table, &relation.method.to_string())?;
+                Some((relation.related.clone(), if create { relation.pivot.clone() } else { None }))
+            }
+            Expr::Call(call) if !create && call.args.is_empty() => {
+                let Expr::Path(path) = &*call.func else {
+                    return None;
+                };
+                let mut model = path.path.clone();
+                if path.qself.is_some()
+                    || model.segments.pop()?.into_value().ident != "query"
+                    || methods.iter().any(|method| !modifier(Domain::Db, &method.method.to_string()))
+                {
+                    return None;
+                }
+                Some((self.models.path_table(&model, &self.model_scope)??.to_owned(), None))
+            }
+            _ => None,
+        }
+    }
+
+    fn explicit_model_mutation(&mut self, mac: &syn::Macro, create: bool) -> Result<(), String> {
+        let mutation = mac.parse_body::<ModelMutation>().map_err(|_| {
+            "opaque model mutation requires an explicit native receiver and field expressions"
+        })?;
+        if create && mutation.fields.iter().any(|field| field.arithmetic) {
+            return Err("arithmetic model creation fields are unsupported".into());
+        }
+        let (table, pivot) = self
+            .mutation_target(&mutation.target, create)
+            .ok_or("unresolved or retargeted native model mutation receiver")?;
+        self.authorize(&table);
+        if let Some(pivot) = pivot {
+            self.authorize(&pivot);
+        }
+        let resources = if create {
+            self.models.create_fields(
+                &table,
+                mutation.fields.iter().map(|field| (field.name.as_str(), &field.value)),
+                &self.model_scope,
+            )?
+        } else {
+            self.models.relationship_fields(
+                &table,
+                mutation.fields.iter().map(|field| field.name.clone()),
+            )?
+        };
+        for resource in resources {
+            self.authorize(&resource);
+        }
+        let mut methods = Vec::new();
+        chain(&mutation.target, &mut methods);
+        for method in methods {
+            for arg in &method.args {
+                self.visit_expr(arg);
+            }
+        }
+        for field in &mutation.fields {
+            self.visit_expr(&field.value);
+        }
+        Ok(())
+    }
+
     fn model_macro(&mut self, mac: &syn::Macro) -> bool {
         let names: Vec<_> = mac
             .path
@@ -703,46 +829,10 @@ impl Checker<'_> {
             && (names.len() == 1 || names.iter().any(|part| part == "model"))
         {
             if names.last().is_some_and(|name| name == "update") {
-                match mac.parse_body::<Expr>() {
-                    Ok(Expr::Struct(expression)) if expression.rest.is_none() => {
-                        let table = expression
-                            .path
-                            .get_ident()
-                            .and_then(|name| self.instances.table(&name.to_string()))
-                            .flatten()
-                            .map(str::to_owned);
-                        if let Some(table) = table {
-                            self.authorize(&table);
-                            let fields = expression.fields.iter().filter_map(|field| match &field
-                                .member
-                            {
-                                syn::Member::Named(name) => Some(name.to_string()),
-                                _ => None,
-                            });
-                            match self.models.relationship_fields(&table, fields) {
-                                Ok(resources) => {
-                                    for resource in resources {
-                                        self.authorize(&resource);
-                                    }
-                                }
-                                Err(error) => self.findings.add("model-owner", error),
-                            }
-                        } else {
-                            self.findings.add(
-                                "model-owner",
-                                "native instance update requires a proven concrete model identity",
-                            );
-                        }
-                        for field in &expression.fields {
-                            self.visit_expr(&field.expr);
-                        }
-                    }
-                    _ => self.findings.add(
-                        "model-owner",
-                        "opaque instance update requires explicit receiver and field expressions",
-                    ),
+                if let Err(error) = self.explicit_model_mutation(mac, false) {
+                    self.findings.add("model-owner", error);
                 }
-            } else {
+            } else if mac.parse_body::<Expr>().is_ok() {
                 match self.models.create_targets(mac, &self.model_scope) {
                     Ok(resources) => {
                         for resource in resources {
@@ -754,6 +844,8 @@ impl Checker<'_> {
                 if let Ok(expression) = mac.parse_body::<Expr>() {
                     self.visit_expr(&expression);
                 }
+            } else if let Err(error) = self.explicit_model_mutation(mac, true) {
+                self.findings.add("model-owner", error);
             }
             return true;
         }
@@ -1372,6 +1464,9 @@ mod tests {
         assert!(check("async fn issue(invoice: Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue(invoice: &Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue() { Invoice::destroy([1, 2]).await?; }").is_empty());
+        assert!(check("async fn issue(mut invoice: Invoice) { update!(invoice { cents += 1 }).await?; }").is_empty());
+        assert!(check("async fn issue() { update!(Invoice::query().filter(condition) { cents: 1 }).await?; }").is_empty());
+        assert!(!check("async fn issue() { update!(Invoice::query().connection(other) { cents: 1 }).await?; }").is_empty());
         assert!(!check("async fn handle() { Invoice::destroy([1, 2]).await?; }").is_empty());
         assert!(
             check("async fn issue(invoice: Invoice) { invoice.delete_quietly().await?; }")
@@ -1417,6 +1512,10 @@ mod tests {
         };
         let line = "async fn issue(invoice: &Invoice) { invoice.lines().delete().await?; }";
         let pivot = "async fn issue(invoice: &Invoice) { invoice.tags().attach(1).await?; }";
+        assert!(check("async fn issue(invoice: &Invoice) { update!(invoice.tags() { featured: true }).await?; }", "table:tags").is_empty());
+        assert!(!check("async fn issue(invoice: &Invoice) { update!(invoice.tags() { featured: true }).await?; }", "table:invoice_tag").is_empty());
+        assert!(check("async fn issue(invoice: &Invoice) { create!(invoice.lines() { cents: 1 }).await?; }", "table:lines").is_empty());
+        assert!(!check("async fn issue(invoice: &Invoice) { create!(invoice.tags() { id: 1 }).await?; }", "table:tags").is_empty());
         let related_delete =
             "async fn issue(invoice: &Invoice) { invoice.tags().delete().await?; }";
         assert!(check(related_delete, "table:tags").is_empty());
@@ -1465,6 +1564,19 @@ mod tests {
         };
         assert!(check("").is_empty());
         assert!(!check("table:invoices").is_empty());
+        assert!(!check("table:tags").is_empty());
+        assert!(!check("table:invoice_tag").is_empty());
+        let relation = syn::parse_file(r#"use crate::models::Invoice; async fn issue(invoice: &Invoice) { create!(invoice.tags() { id: 1 }).await?; }"#).unwrap();
+        let check = |missing: &str| {
+            inspect(
+                &relation,
+                "src/actions.rs",
+                &|target, writer| target != missing && writer == Some("src/actions.rs#issue"),
+                &|_| false,
+                &models,
+            )
+        };
+        assert!(check("").is_empty());
         assert!(!check("table:tags").is_empty());
         assert!(!check("table:invoice_tag").is_empty());
     }
