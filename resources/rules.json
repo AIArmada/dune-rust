@@ -215,13 +215,15 @@
     {
       "id": "redis-owner",
       "summary": "Recognized native Redis writes require exact owned resource keys",
-      "proof": "Direct single/multi-key writes, same-file literal script constants, bounded immutable key locals, and literal Lua KEYS grammar mapped to exact logical redis-key or fixed top-level redis-prefix writers; finite configured namespace alternatives, same-file expression helpers and immutable local aliases",
+      "proof": "Direct single/multi-key writes, same-file literal script constants, bounded immutable key locals, and literal Lua KEYS grammar mapped to exact logical redis-key or fixed top-level redis-prefix writers; finite configured namespace alternatives, same-file expression helpers and immutable local aliases; canonical cross-module helper returns, closed direct private string-parameter callsite inventory and lexical immutable bindings",
       "limits": "Unbounded configured strings, cross-module and general parameter flow, opaque helper control flow, named connections, raw commands, pipelines and arbitrary Lua or external runtime identity are not yet proven.",
       "remediation": "Use an owned literal resource or extend native key and script proof without sacrificing atomicity",
       "fixtures": [
         "durable::tests::native_redis_literal_keys_and_streams_require_owning_writers",
         "redis_lua::tests::proves_literal_atomic_key_access_and_branches",
-        "redis_lua::tests::rejects_dynamic_redis_targets_and_interpreter_escapes"
+        "redis_lua::tests::rejects_dynamic_redis_targets_and_interpreter_escapes",
+        "durable::tests::redis_helpers_resolve_canonical_modules_and_forward_proven_arguments",
+        "durable::tests::private_redis_writer_parameters_require_all_direct_callers"
       ]
     },
     {

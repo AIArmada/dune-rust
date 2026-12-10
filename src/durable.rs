@@ -842,6 +842,15 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         }
     }
 
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        let previous = self.redis_inputs.snapshot();
+        for statement in &block.stmts {
+            self.visit_stmt(statement);
+            self.redis_inputs.activate(statement);
+        }
+        self.redis_inputs.restore(previous);
+    }
+
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         let previous = self.writer.take();
         let redis_inputs = std::mem::take(&mut self.redis_inputs);
@@ -1045,6 +1054,10 @@ fn inspect_with_catalog(
     checker.findings.issues
 }
 
+pub fn redis_catalog(files: &[(String, syn::File)]) -> std::rc::Rc<crate::redis_inputs::Catalog> {
+    crate::redis_inputs::Catalog::build(files, Checker::redis_resource)
+}
+
 pub fn check(
     file: &syn::File,
     relative: &str,
@@ -1071,10 +1084,7 @@ fn inspect(
     transaction: &dyn Fn(Option<&str>) -> bool,
     models: &crate::orm::Models,
 ) -> BTreeSet<String> {
-    let catalog = std::rc::Rc::new(crate::redis_inputs::Catalog::build(&[(
-        relative.into(),
-        file.clone(),
-    )]));
+    let catalog = crate::redis_inputs::Catalog::build(&[(relative.into(), file.clone())], Checker::redis_resource);
     inspect_with_catalog(file, relative, allowed, transaction, models, &catalog)
 }
 
@@ -1162,6 +1172,37 @@ mod tests {
     }
 
     #[test]
+    fn private_redis_writer_parameters_require_all_direct_callers() {
+        let check = |source: &str| {
+            inspect(
+                &syn::parse_file(source).unwrap(),
+                "src/actions.rs",
+                &|target, writer| target == "redis-prefix:rooms" && writer == Some("src/actions.rs#write"),
+                &|_| false,
+                &crate::orm::Models::default(),
+            )
+        };
+        let writer = r#"async fn write(key: &str) { redis::del(key).await?; }"#;
+        for caller in [
+            r#"pub async fn issue() { let key = format!("rooms:{id}"); write(&key).await?; }"#,
+            r#"pub async fn issue() { if condition { let key = "rooms:one"; write(key).await?; } }"#,
+            r#"async fn forward(key: &str) { write(key).await?; } pub async fn issue() { forward("rooms:one").await?; }"#,
+        ] {
+            assert!(check(&format!("{writer} {caller}")).is_empty(), "{caller}");
+        }
+        for caller in [
+            r#"pub async fn issue(key: &str) { write(key).await?; }"#,
+            r#"pub async fn issue() { write("rooms:one").await?; write("foreign:one").await?; }"#,
+            r#"pub async fn issue() { write("rooms:one").await?; let callback = write; }"#,
+            r#"pub async fn issue() { write("rooms:one").await?; opaque!(write); }"#,
+            "",
+        ] {
+            assert!(!check(&format!("{writer} {caller}")).is_empty(), "{caller}");
+        }
+        assert!(!check(r#"pub async fn write(key: &str) { redis::del(key).await?; } fn caller() { write("rooms:one"); }"#).is_empty());
+    }
+
+    #[test]
     fn redis_helpers_resolve_canonical_modules_and_forward_proven_arguments() {
         let check = |keys: &str, actions: &str, root: &str| {
             let files = [
@@ -1169,7 +1210,7 @@ mod tests {
                 ("src/keys.rs".into(), syn::parse_file(keys).unwrap()),
                 ("src/actions.rs".into(), syn::parse_file(actions).unwrap()),
             ];
-            let catalog = std::rc::Rc::new(crate::redis_inputs::Catalog::build(&files));
+            let catalog = crate::redis_inputs::Catalog::build(&files, Checker::redis_resource);
             inspect_with_catalog(
                 &files[2].1,
                 "src/actions.rs",

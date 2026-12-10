@@ -484,7 +484,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                 .into_iter()
                 .map(|finding| format!("model-owner: {}: {finding}", package.name)),
         );
-        let redis_catalog = std::rc::Rc::new(crate::redis_inputs::Catalog::build(&runtime_files));
+        let redis_catalog = crate::durable::redis_catalog(&runtime_files);
         for (relative, file) in runtime_files {
             for finding in crate::native_policy::check(&file, &relative) {
                 findings.push(format!(

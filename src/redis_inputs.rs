@@ -236,17 +236,29 @@ fn string_type(ty: &syn::Type) -> bool {
 pub struct Catalog {
     files: BTreeMap<String, Constants>,
     modules: BTreeMap<Vec<String>, String>,
+    parameters: ParameterProofs,
 }
 
 impl Catalog {
-    pub fn build(files: &[(String, syn::File)]) -> Self {
-        Self {
+    pub fn build(files: &[(String, syn::File)], direct: fn(&Expr) -> Option<String>) -> Rc<Self> {
+        let mut catalog = Rc::new(Self {
             files: files
                 .iter()
                 .map(|(relative, file)| (relative.clone(), Constants::build(file, relative)))
                 .collect(),
             modules: canonical_modules(files),
+            parameters: BTreeMap::new(),
+        });
+        let candidates = candidates(files, &catalog);
+        for _ in 0..=candidates.len().min(32) {
+            let next = observe(files, &catalog, &candidates, direct);
+            if next == catalog.parameters {
+                return catalog;
+            }
+            Rc::get_mut(&mut catalog).expect("temporary observers released").parameters = next;
         }
+        Rc::get_mut(&mut catalog).expect("temporary observers released").parameters.clear();
+        catalog
     }
 
     fn helper<'a>(&'a self, relative: &str, path: &syn::Path) -> Option<(&'a str, &'a Helper)> {
@@ -269,6 +281,247 @@ impl Catalog {
 }
 
 type Resources = BTreeSet<String>;
+
+type ParameterProofs = BTreeMap<(String, String), BTreeMap<String, Resources>>;
+
+struct Candidate {
+    file: String,
+    name: String,
+    parameters: Vec<Option<String>>,
+}
+
+fn candidates(files: &[(String, syn::File)], catalog: &Catalog) -> BTreeMap<Vec<String>, Candidate> {
+    let mut result = BTreeMap::new();
+    for (relative, file) in files {
+        let Some(module) = module_path(relative) else { continue };
+        if !catalog.modules.is_empty() && catalog.modules.get(&module) != Some(relative) {
+            continue;
+        }
+        for item in &file.items {
+            let Item::Fn(function) = item else { continue };
+            if !matches!(function.vis, syn::Visibility::Inherited | syn::Visibility::Restricted(_))
+                || !function.attrs.is_empty()
+                || !function.sig.generics.params.is_empty()
+                || function.sig.unsafety.is_some()
+                || function.sig.abi.is_some()
+            {
+                continue;
+            }
+            let mut names = Names::default();
+            names.visit_item_fn(function);
+            let parameters: Vec<_> = function.sig.inputs.iter().map(|argument| {
+                let syn::FnArg::Typed(argument) = argument else { return None };
+                let Pat::Ident(binding) = &*argument.pat else { return None };
+                let name = binding.ident.to_string();
+                if binding.mutability.is_some() || binding.by_ref.is_some() || binding.subpat.is_some()
+                    || names.bindings.get(&name) != Some(&1) || names.imports.contains(&name)
+                    || !string_type(&argument.ty)
+                {
+                    return None;
+                }
+                Some(name)
+            }).collect();
+            if parameters.iter().all(Option::is_none) {
+                continue;
+            }
+            let name = function.sig.ident.to_string();
+            let mut path = module.clone();
+            path.push(name.clone());
+            result.insert(path, Candidate { file: relative.clone(), name, parameters });
+        }
+    }
+    result
+}
+
+#[derive(Default)]
+struct Observation {
+    calls: usize,
+    escaped: bool,
+    keys: BTreeMap<String, Option<Resources>>,
+}
+
+struct Calls<'a> {
+    scope: Scope,
+    inputs: Inputs,
+    candidates: &'a BTreeMap<Vec<String>, Candidate>,
+    observed: &'a mut BTreeMap<Vec<String>, Observation>,
+}
+
+impl Calls<'_> {
+    fn possible(&self, path: &syn::Path) -> Vec<Vec<String>> {
+        if let Some(resolved) = self.scope.resolve(path) {
+            if self.candidates.contains_key(&resolved) {
+                return vec![resolved];
+            }
+            return Vec::new();
+        }
+        let Some(name) = path.segments.last().map(|part| part.ident.to_string()) else {
+            return Vec::new();
+        };
+        self.candidates.keys().filter(|path| path.last() == Some(&name)).cloned().collect()
+    }
+
+    fn escape_name(&mut self, name: &str) {
+        for (path, candidate) in self.candidates {
+            if candidate.name == name {
+                self.observed.entry(path.clone()).or_default().escaped = true;
+            }
+        }
+        if let Ok(path) = syn::parse_str::<syn::Path>(name) {
+            for path in self.possible(&path) {
+                self.observed.entry(path).or_default().escaped = true;
+            }
+        }
+    }
+
+    fn escape_use(&mut self, tree: &UseTree) {
+        match tree {
+            UseTree::Path(path) => {
+                self.escape_name(&path.ident.to_string());
+                self.escape_use(&path.tree);
+            }
+            UseTree::Name(name) => self.escape_name(&name.ident.to_string()),
+            UseTree::Rename(rename) => self.escape_name(&rename.ident.to_string()),
+            UseTree::Group(group) => {
+                for item in &group.items {
+                    self.escape_use(item);
+                }
+            }
+            UseTree::Glob(_) => {
+                for path in self.candidates.keys() {
+                    self.observed.entry(path.clone()).or_default().escaped = true;
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Calls<'_> {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(path) = &*call.func {
+            let targets = self.possible(&path.path);
+            for target in targets {
+                let candidate = &self.candidates[&target];
+                let direct = self.scope.resolve(&path.path).as_ref() == Some(&target)
+                    && path.path.segments.first().is_some_and(|part| {
+                        let name = part.ident.to_string();
+                        !self.inputs.names.bindings.contains_key(&name)
+                            && !self.inputs.names.imports.contains(&name)
+                    });
+                let observation = self.observed.entry(target).or_default();
+                if !direct || call.args.len() != candidate.parameters.len() {
+                    observation.escaped = true;
+                    continue;
+                }
+                observation.calls += 1;
+                for (argument, parameter) in call.args.iter().zip(&candidate.parameters) {
+                    let Some(parameter) = parameter else { continue };
+                    let value = self.inputs.resource(argument);
+                    observation.keys.entry(parameter.clone()).and_modify(|previous| {
+                        match (previous.as_mut(), value.as_ref()) {
+                            (Some(previous), Some(value)) => previous.extend(value.iter().cloned()),
+                            _ => *previous = None,
+                        }
+                    }).or_insert(value);
+                }
+            }
+            for argument in &call.args {
+                self.visit_expr(argument);
+            }
+        } else {
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        for target in self.possible(&path.path) {
+            self.observed.entry(target).or_default().escaped = true;
+        }
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        for name in mac.tokens.to_string().split(|character: char| !character.is_alphanumeric() && character != '_') {
+            if !name.is_empty() {
+                self.escape_name(name);
+            }
+        }
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if !matches!(item.vis, syn::Visibility::Inherited) {
+            self.escape_use(&item.tree);
+        }
+    }
+
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if item.attrs.iter().any(|attr| attr.path().is_ident("cfg")
+            && attr.parse_args::<syn::Ident>().is_ok_and(|ident| ident == "test")) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, item);
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        let previous = self.inputs.snapshot();
+        for statement in &block.stmts {
+            self.visit_stmt(statement);
+            self.inputs.activate(statement);
+        }
+        self.inputs.restore(previous);
+    }
+}
+
+fn observe(
+    files: &[(String, syn::File)],
+    catalog: &Rc<Catalog>,
+    candidates: &BTreeMap<Vec<String>, Candidate>,
+    direct: fn(&Expr) -> Option<String>,
+) -> ParameterProofs {
+    if candidates.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut observed = BTreeMap::new();
+    for (relative, file) in files {
+        let scope = Scope::build(file, relative);
+        for item in &file.items {
+            if let Item::Fn(function) = item {
+                if function.attrs.iter().any(|attr| attr.path().is_ident("cfg")
+                    && attr.parse_args::<syn::Ident>().is_ok_and(|ident| ident == "test")) {
+                    continue;
+                }
+                let mut calls = Calls {
+                    scope: scope.for_function(function),
+                    inputs: Inputs::build(function, catalog, relative, direct),
+                    candidates,
+                    observed: &mut observed,
+                };
+                calls.visit_block(&function.block);
+            } else {
+                let mut calls = Calls {
+                    scope: scope.clone(),
+                    inputs: Inputs::default(),
+                    candidates,
+                    observed: &mut observed,
+                };
+                calls.visit_item(item);
+            }
+        }
+    }
+    let mut proofs = BTreeMap::new();
+    for (path, observation) in observed {
+        if observation.escaped || observation.calls == 0 {
+            continue;
+        }
+        let candidate = &candidates[&path];
+        let keys: BTreeMap<_, _> = observation.keys.into_iter().filter_map(|(name, resources)| resources.map(|resources| (name, resources))).collect();
+        if !keys.is_empty() {
+            proofs.insert((candidate.file.clone(), candidate.name.clone()), keys);
+        }
+    }
+    proofs
+}
+
+
 
 fn singleton(resource: String) -> Resources {
     BTreeSet::from([resource])
@@ -431,34 +684,43 @@ impl Inputs {
             })
             .map(|(name, script)| (name.clone(), script.clone()))
             .collect();
-        let mut candidates = BTreeSet::new();
-        for statement in &function.block.stmts {
-            let Stmt::Local(local) = statement else {
-                continue;
-            };
-            let Pat::Ident(binding) = &local.pat else {
-                continue;
-            };
-            let name = binding.ident.to_string();
-            if binding.mutability.is_none()
-                && binding.by_ref.is_none()
-                && binding.subpat.is_none()
-                && local.attrs.is_empty()
-                && names.bindings.get(&name) == Some(&1)
-                && !names.imports.contains(&name)
-            {
-                candidates.insert(name);
+        #[derive(Default)]
+        struct Locals(BTreeSet<String>);
+        impl<'ast> Visit<'ast> for Locals {
+            fn visit_local(&mut self, local: &'ast syn::Local) {
+                if let Pat::Ident(binding) = &local.pat
+                    && binding.mutability.is_none()
+                    && binding.by_ref.is_none()
+                    && binding.subpat.is_none()
+                    && local.attrs.is_empty()
+                {
+                    self.0.insert(binding.ident.to_string());
+                }
+                syn::visit::visit_local(self, local);
             }
+            fn visit_item_fn(&mut self, _: &'ast syn::ItemFn) {}
         }
+        let mut locals = Locals::default();
+        locals.visit_block(&function.block);
+        let candidates = locals.0.into_iter().filter(|name| names.bindings.get(name) == Some(&1) && !names.imports.contains(name)).collect();
+        let keys = catalog.parameters.get(&(relative.to_owned(), function.sig.ident.to_string())).cloned().unwrap_or_default();
         Self {
             scripts,
             candidates,
             catalog: Some(catalog.clone()),
             relative: relative.to_owned(),
             names,
-            keys: BTreeMap::new(),
+            keys,
             direct: Some(direct),
         }
+    }
+
+    pub fn snapshot(&self) -> BTreeMap<String, Resources> {
+        self.keys.clone()
+    }
+
+    pub fn restore(&mut self, previous: BTreeMap<String, Resources>) {
+        self.keys = previous;
     }
 
     pub fn activate(&mut self, statement: &Stmt) {
