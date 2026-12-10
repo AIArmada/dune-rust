@@ -106,6 +106,14 @@ fn modifier(name: &str) -> bool {
     )
 }
 
+fn read(name: &str) -> bool {
+    lookup(name)
+        || matches!(
+            name,
+            "get" | "all" | "count" | "exists" | "pluck" | "value" | "sum" | "avg" | "min" | "max" | "paginate"
+        )
+}
+
 fn lookup(name: &str) -> bool {
     matches!(
         name,
@@ -289,7 +297,7 @@ impl Checker<'_> {
         if root != "features"
             || rest.is_empty()
             || (target.id == self.package.id
-                && self.feature.as_ref().is_none_or(|own| own == feature))
+                && self.feature.as_deref() == Some(feature.as_str()))
         {
             return;
         }
@@ -409,6 +417,14 @@ impl Checker<'_> {
             .collect();
         let writes = mutation(&operation) || names.iter().any(|name| mutation(name));
         if !writes {
+            if (operation != "query" && !read(&operation))
+                || names.iter().any(|name| !modifier(name) && !read(name))
+            {
+                self.unknown(format!(
+                    "unresolved native model operation {}",
+                    parts(path).join("::")
+                ));
+            }
             return true;
         }
         let direct = if operation == "query" {
@@ -475,6 +491,9 @@ impl Checker<'_> {
                 } else {
                     self.unknown("unresolved native table mutation");
                 }
+            }
+            ("db", "table") if names.iter().any(|name| !modifier(name) && !read(name)) => {
+                self.unknown("unrecognized native table operation");
             }
             (
                 "redis",
@@ -564,7 +583,6 @@ impl Checker<'_> {
                     {
                         self.resource(format!("table:{}", query.table))
                     }
-                    Some(_) if methods.is_empty() => {}
                     _ => self.unknown("unresolved native SQL target or execution form"),
                 }
                 true
@@ -592,12 +610,12 @@ impl Checker<'_> {
                     let receiver = input.call(Expr::parse_without_eager_brace)?;
                     let content;
                     syn::braced!(content in input);
-                    let _ =
+                    let fields =
                         content.parse_terminated(|input| input.parse::<Expr>(), syn::Token![,])?;
-                    Ok(receiver)
+                    Ok((receiver, fields))
                 });
-                let table = target.ok().and_then(|receiver| {
-                    if let Expr::Path(path) = &receiver {
+                let table = target.as_ref().ok().and_then(|(receiver, _)| {
+                    if let Expr::Path(path) = receiver {
                         return path
                             .path
                             .get_ident()
@@ -606,7 +624,7 @@ impl Checker<'_> {
                             .flatten();
                     }
                     let mut methods = Vec::new();
-                    let Expr::Call(call) = chain(&receiver, &mut methods) else {
+                    let Expr::Call(call) = chain(receiver, &mut methods) else {
                         return None;
                     };
                     let Expr::Path(path) = unwrap(&call.func) else {
@@ -628,6 +646,12 @@ impl Checker<'_> {
                     self.resource(table);
                 } else {
                     self.unknown("native model update macro requires receiver/connection evidence");
+                }
+                if let Ok((receiver, fields)) = target {
+                    self.visit_expr(&receiver);
+                    for field in fields {
+                        self.visit_expr(&field);
+                    }
                 }
                 true
             }
@@ -698,11 +722,21 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             } else {
                 None
             };
-            let direct = if let syn::Stmt::Expr(expression, _) = statement {
+            let expression = match statement {
+                syn::Stmt::Expr(expression, _) => Some(expression),
+                syn::Stmt::Local(local) => local.init.as_ref().map(|init| init.expr.as_ref()),
+                _ => None,
+            };
+            let direct = if let Some(expression) = expression {
                 let mut methods = Vec::new();
-                matches!(chain(expression, &mut methods), Expr::Path(_))
-                    && methods.len() == 1
-                    && methods[0].args.is_empty()
+                match chain(expression, &mut methods) {
+                    Expr::Path(_) => methods.len() == 1,
+                    Expr::Macro(mac) => self
+                        .scope
+                        .native(&mac.mac.path)
+                        .is_some_and(|path| path == ["laravel", "model", "update"]),
+                    _ => false,
+                }
             } else if let syn::Stmt::Macro(statement) = statement {
                 self.scope
                     .native(&statement.mac.path)
@@ -902,6 +936,40 @@ mod tests {
         );
         assert!(findings.iter().any(|row| row.classification == "violation"
             && row.resource.as_deref() == Some("table:accounts")));
+    }
+
+    #[test]
+    fn direct_local_mutation_forms_preserve_foreign_ownership() {
+        for mutation in [
+            "update!(account { cents }).await?;",
+            "account.update(changes).await?;",
+            "account.increment(\"balance\", 1).await?;",
+            "let _ = account.delete().await?;",
+        ] {
+            let findings = inspect(&format!(
+                "use super::models::Account; use laravel::model::update; async fn process() {{ let account = Account::find_or_fail(1).await?; {mutation} }}"
+            ));
+            assert!(
+                findings.iter().any(|row| row.rule == "write-owner"
+                    && row.resource.as_deref() == Some("table:accounts")),
+                "{mutation}: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detached_sql_and_opaque_native_calls_are_not_silent() {
+        let findings = inspect(
+            r#"use laravel::db; async fn process() { let q = db::query!("DELETE FROM accounts WHERE id = {id}"); q.delete().await?; db::table("accounts").frobnicate().await?; laravel::redis::set(helper(), "value").await?; }"#,
+        );
+        assert!(
+            findings
+                .iter()
+                .filter(|row| row.rule == "ownership-unknown")
+                .count()
+                >= 3
+        );
+        assert!(findings.iter().all(|row| row.classification == "unknown"));
     }
 
     #[test]
