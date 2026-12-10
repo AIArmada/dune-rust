@@ -18,7 +18,11 @@ const STATE: &str = ".dune/managed.json";
 const CONFIG: &str = ".dune/config.json";
 const WORKFLOW: &str = ".github/workflows/dune.yml";
 const AGENT_TARGETS: [(&str, &str, &str); 3] = [
-    ("claude_code", "CLAUDE.md", ".claude/skills/dune-development"),
+    (
+        "claude_code",
+        "CLAUDE.md",
+        ".claude/skills/dune-development",
+    ),
     ("cursor", "", ".cursor/skills/dune-development"),
     (
         "copilot",
@@ -253,8 +257,7 @@ fn check_reserved_skill(
             let entry = entry.map_err(|error| error.to_string())?;
             let name = format!("{directory}/{}", entry.file_name().to_string_lossy());
             let kind = entry.file_type().map_err(|error| error.to_string())?;
-            if !(kind.is_file() && owned.contains_key(&name)
-                || kind.is_dir() && name == references)
+            if !(kind.is_file() && owned.contains_key(&name) || kind.is_dir() && name == references)
             {
                 return Err(format!(
                     "managed-file: unexpected reserved skill entry: {name}"
@@ -364,10 +367,7 @@ pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
         println!("{} {name}", if dry_run { "would update" } else { "update" });
     }
     for name in &removals {
-        println!(
-            "{} {name}",
-            if dry_run { "would remove" } else { "remove" }
-        );
+        println!("{} {name}", if dry_run { "would remove" } else { "remove" });
     }
     if command != "doctor" && !dry_run {
         for (name, content) in changes.iter().filter(|(name, _)| name.as_str() != STATE) {

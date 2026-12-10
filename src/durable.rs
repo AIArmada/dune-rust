@@ -745,7 +745,10 @@ impl Checker<'_> {
             }
             UseTree::Glob(_) => {
                 if prefix.iter().any(|name| {
-                    matches!(name.as_str(), "laravel" | "db" | "cache" | "storage" | "redis")
+                    matches!(
+                        name.as_str(),
+                        "laravel" | "db" | "cache" | "storage" | "redis"
+                    )
                 }) {
                     self.findings.add(
                         "write-owner",

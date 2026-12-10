@@ -557,9 +557,9 @@ impl Catalog {
                         | "fred"
                 );
                 let invalid = match class {
-                    _ if raw_durable_driver && manifest.role != Role::Tooling => {
-                        Some("direct raw durable driver has no supported ownership proof; use native Laravel APIs")
-                    }
+                    _ if raw_durable_driver && manifest.role != Role::Tooling => Some(
+                        "direct raw durable driver has no supported ownership proof; use native Laravel APIs",
+                    ),
                     None => Some("missing explicit classification"),
                     Some(DependencyClass::Framework) if dependency.name != "laravel-rust" => {
                         Some("framework classification is reserved for laravel-rust")
@@ -868,10 +868,13 @@ mod tests {
     #[test]
     fn rejects_direct_raw_driver_even_when_declared_as_pure_or_renamed() {
         let mut metadata = metadata();
-        metadata.packages.push(serde_json::from_value(json!({
-            "id":"raw","name":"sqlx","source":"registry+https://example.invalid/index",
-            "manifest_path":"/registry/sqlx/Cargo.toml","targets":[],"metadata":null
-        })).unwrap());
+        metadata.packages.push(
+            serde_json::from_value(json!({
+                "id":"raw","name":"sqlx","source":"registry+https://example.invalid/index",
+                "manifest_path":"/registry/sqlx/Cargo.toml","targets":[],"metadata":null
+            }))
+            .unwrap(),
+        );
         let resolve = metadata.resolve.as_mut().unwrap();
         resolve.nodes.push(Node {
             id: "raw".into(),
