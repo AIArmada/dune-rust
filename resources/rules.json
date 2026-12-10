@@ -10,7 +10,13 @@
       "fixtures": [
         "policy::tests::accepts_public_contract_and_resolves_owner",
         "policy::tests::native_application_and_package_own_resources_without_feature_crates"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Declare the existing role and feature in Cargo metadata.",
+        "incorrect_example": "Invent a feature identity.",
+        "forbidden": "Do not transfer ownership or broaden writer privileges."
+      }
     },
     {
       "id": "resource-owner",
@@ -20,7 +26,13 @@
       "remediation": "Declare a resource only under its owning feature",
       "fixtures": [
         "policy::tests::rejects_duplicate_resource"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Declare the existing resource under its unique owning feature.",
+        "incorrect_example": "Duplicate the same table in another feature.",
+        "forbidden": "Do not invent owners or transfer ownership to pass."
+      }
     },
     {
       "id": "layer-direction",
@@ -30,7 +42,13 @@
       "remediation": "Use public API crates and a composition root",
       "fixtures": [
         "policy::tests::rejects_private_feature_edge_even_through_dependency_alias"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Use a permitted API crate or shared contract.",
+        "incorrect_example": "Feature imports another concrete feature crate.",
+        "forbidden": "Do not hide forbidden edges behind dynamic lookup or wrappers."
+      }
     },
     {
       "id": "development-only",
@@ -40,7 +58,13 @@
       "remediation": "Move tooling to dev dependencies or separately installed commands",
       "fixtures": [
         "policy::tests::rejects_transitive_tooling_but_allows_dev_edge"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Dune is a separately installed CLI or dev-dependency.",
+        "incorrect_example": "Dune is a normal dependency.",
+        "forbidden": "Do not disguise runtime dependencies as dev dependencies."
+      }
     },
     {
       "id": "dependency-boundary",
@@ -50,7 +74,13 @@
       "remediation": "Add the local crate to the governed workspace",
       "fixtures": [
         "policy::tests::rejects_excluded_local_crate_on_production_path"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Include the real local crate in the governed workspace.",
+        "incorrect_example": "Exclude a local production crate from workspace governance.",
+        "forbidden": "Do not exclude source or invent dependency classifications."
+      }
     },
     {
       "id": "no-suppression",
@@ -62,7 +92,13 @@
         "source::tests::rejects_nested_conditional_suppression_and_ignored_tests",
         "source::tests::accepts_forbid_and_attributes_in_strings",
         "source::tests::rejects_recursively_nested_conditional_suppressions"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Correct the diagnostic or failing test.",
+        "incorrect_example": "#[allow(...)] or #[ignore].",
+        "forbidden": "Do not change test selection, assertions or analysis scope."
+      }
     },
     {
       "id": "source-safety",
@@ -75,7 +111,13 @@
         "source::tests::fails_on_unparseable_source",
         "source::tests::direct_source_references_and_declared_out_dir_are_discovered",
         "paths::tests::rejects_symlink_components_and_parent_traversal"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Declare the actual Cargo generated output or literal contained path.",
+        "incorrect_example": "An opaque include or escaped source path.",
+        "forbidden": "Do not exclude source or replace native generation merely to pass."
+      }
     },
     {
       "id": "managed-file",
@@ -89,7 +131,13 @@
         "adoption::tests::rejects_symlinked_agent_directory",
         "adoption::tests::rejects_unmanaged_entries_in_reserved_skill_without_touching_other_skills",
         "adoption::tests::managed_ci_and_optional_agents_sync_without_overwriting_consumer_content"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "structural",
+        "correct_example": "Review sync --dry-run and reconcile managed content.",
+        "incorrect_example": "Hand-edit reserved managed files.",
+        "forbidden": "Do not overwrite unrelated agent guidance."
+      }
     },
     {
       "id": "module-boundary",
@@ -102,7 +150,13 @@
         "modules::tests::rejects_public_reexports_and_opaque_api_items",
         "modules::tests::declared_feature_modules_match_metadata",
         "modules::tests::canonical_boundaries_cannot_be_retargeted_with_path_attributes"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Expose a narrow api.rs contract and preserve private implementation.",
+        "incorrect_example": "Expose an internal actions module.",
+        "forbidden": "Do not duplicate implementation or leak private types."
+      }
     },
     {
       "id": "write-owner",
@@ -115,7 +169,13 @@
         "durable::tests::rejects_foreign_targets_and_undeclared_writers",
         "durable::tests::rejects_opaque_handles_retargeting_aliases_and_nested_function_bypass",
         "durable::tests::canonical_native_prelude_and_local_storage_modules_are_not_durable_facades"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Existing declared owning action writes its literal owned table.",
+        "incorrect_example": "Foreign caller directly updates the table.",
+        "forbidden": "Do not invent owners, expand privileges, retarget builders or split atomic operations."
+      }
     },
     {
       "id": "transaction-owner",
@@ -126,7 +186,13 @@
       "fixtures": [
         "durable::tests::permits_literal_native_table_and_named_store_owned_writes",
         "durable::tests::rejects_opaque_handles_retargeting_aliases_and_nested_function_bypass"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Owning action uses native db::transaction.",
+        "incorrect_example": "Transaction in an unrelated handler.",
+        "forbidden": "Do not split atomic operations or change connection/rollback semantics."
+      }
     },
     {
       "id": "schema-sql",
@@ -137,7 +203,13 @@
       "fixtures": [
         "sql::tests::parses_parameterized_single_table_statements",
         "sql::tests::rejects_stacked_statements_ctes_functions_ddl_and_dynamic_identifiers"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Native bound SQL and explicit migration schema changes.",
+        "incorrect_example": "Interpolated or runtime DDL.",
+        "forbidden": "Do not disguise writes as reads or change schema contracts."
+      }
     },
     {
       "id": "feature-map",
@@ -147,7 +219,13 @@
       "remediation": "Use canonical feature map sections and executable user journeys",
       "fixtures": [
         "verification::tests::validates_canonical_feature_maps_without_counting_hidden_headings"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "structural",
+        "correct_example": "Actual executable journey with evidence.",
+        "incorrect_example": "Placeholder instructions or fabricated artifacts.",
+        "forbidden": "Do not fabricate verification evidence."
+      }
     },
     {
       "id": "test-integrity",
@@ -161,7 +239,13 @@
         "test_inventory::tests::parses_libtest_listing_and_rejects_custom_outputs",
         "test_inventory::tests::rustdoc_runs_as_an_atomic_suite_and_reconciles_multiple_groups",
         "test_inventory::tests::rejects_disabled_native_targets_and_undiscovered_integration_files"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Reconcile every native test and shard.",
+        "incorrect_example": "Ignore tests or omit targets.",
+        "forbidden": "Do not change test selection or weaken assertions."
+      }
     },
     {
       "id": "dependency-class",
@@ -172,7 +256,13 @@
       "fixtures": [
         "policy::tests::rejects_excluded_local_crate_on_production_path",
         "policy::tests::rejects_direct_raw_driver_even_when_declared_as_pure_or_renamed"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Declare actual dependencies and isolate external I/O.",
+        "incorrect_example": "Declare a raw durable driver pure.",
+        "forbidden": "Do not disguise runtime dependencies or raw drivers."
+      }
     },
     {
       "id": "api-leak",
@@ -184,7 +274,13 @@
         "api::tests::detects_direct_and_renamed_framework_or_private_boundary_types",
         "api::tests::native_api_may_call_implementation_without_leaking_it",
         "api::tests::rejects_chained_imports_conditional_aliases_and_public_reexports"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Return owned public value types and narrow contracts.",
+        "incorrect_example": "Return a framework request or private model.",
+        "forbidden": "Do not conceal leaked types behind opaque wrappers."
+      }
     },
     {
       "id": "model-owner",
@@ -201,7 +297,13 @@
         "orm::tests::canonical_model_reexports_preserve_the_actual_table",
         "durable::tests::nested_native_model_creation_requires_pivot_and_related_ownership",
         "durable::tests::native_factory_definitions_are_builders_not_authorized_runtime_writers"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Explicit owned model table with authorized native actions.",
+        "incorrect_example": "Dynamic model target or unrelated writer.",
+        "forbidden": "Do not change table identity or native lifecycle semantics."
+      }
     },
     {
       "id": "migration-owner",
@@ -216,7 +318,13 @@
         "migrations::tests::native_blueprint_relationships_require_explicit_owned_targets",
         "migrations::tests::native_framework_table_macros_require_every_expanded_table_owner",
         "migrations::tests::native_empty_schema_registration_is_safe_but_sql_dump_is_not_silently_authorized"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Native migration targets explicitly owned tables.",
+        "incorrect_example": "Migration creates an unowned table.",
+        "forbidden": "Do not retarget schema or move runtime writes into migrations."
+      }
     },
     {
       "id": "redis-owner",
@@ -233,7 +341,13 @@
         "durable::tests::public_writers_inside_private_modules_require_closed_callsites",
         "fixtures/postgres/tests/ownership.rs:configured_redis_alternative_reserves_only_the_owned_namespace",
         "fixtures/postgres/tests/ownership.rs:configured_redis_foreign_namespace_is_rejected_before_write"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Prove each literal or bounded configured namespace.",
+        "incorrect_example": "Unbounded namespace or opaque Lua key.",
+        "forbidden": "Do not split atomic scripts, weaken ownership or invent resource identities."
+      }
     },
     {
       "id": "physical-schema",
@@ -243,7 +357,13 @@
       "remediation": "Run dune:postgres with the intended schema in a migrated disposable development/test host; remove duplicate physical relations or correct the connection/schema configuration.",
       "fixtures": [
         "fixtures/postgres/tests/ownership.rs:owned_native_model_write_and_transaction_rollback"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Verify the intended disposable native PostgreSQL schema.",
+        "incorrect_example": "Ambiguous physical relations.",
+        "forbidden": "Do not change connection or schema identity merely to pass."
+      }
     },
     {
       "id": "native-policy",
@@ -253,7 +373,13 @@
       "remediation": "Use native configuration sections, pass collaborators explicitly and isolate OS process access in host/adapters",
       "fixtures": [
         "native_policy::tests::native_configuration_and_explicit_action_dependencies_are_canonical"
-      ]
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Typed native config and explicit collaborators.",
+        "incorrect_example": "Global service lookup inside actions.",
+        "forbidden": "Do not hide external I/O or inject a container instead of the dependency."
+      }
     }
   ]
 }

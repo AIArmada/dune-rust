@@ -87,7 +87,7 @@ impl Metadata {
             .output()
             .map_err(|error| format!("cargo metadata: {error}"))?;
         if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+            return Err(crate::diagnostics::process_detail("cargo metadata", &output));
         }
         let metadata: Self = serde_json::from_slice(&output.stdout)
             .map_err(|error| format!("cargo metadata: {error}"))?;
@@ -167,11 +167,11 @@ pub struct DependencyBoundary {
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Ownership {
-    resource: String,
-    feature: String,
-    package: String,
+    pub(crate) resource: String,
+    pub(crate) feature: String,
+    pub(crate) package: String,
     #[serde(skip)]
-    package_id: String,
+    pub(crate) package_id: String,
     writers: Vec<String>,
 }
 
@@ -645,6 +645,17 @@ impl Catalog {
             .keys()
             .filter_map(|resource| resource.strip_prefix("table:").map(str::to_owned))
             .collect()
+    }
+
+    pub(crate) fn caller_feature(&self, package: &Package, file: &Path) -> Option<String> {
+        let manifest = self.manifests.get(&package.id)?;
+        if manifest.role == Role::Feature {
+            return manifest.feature.clone();
+        }
+        let local = file.strip_prefix(package.manifest_path.parent()?).ok()?;
+        let rest = local.strip_prefix("src/features").ok()?;
+        let feature = rest.components().next()?.as_os_str().to_str()?;
+        manifest.features.contains_key(feature).then(|| feature.to_owned())
     }
 
     pub fn inventory(&self, resource: Option<&str>) -> Vec<&Ownership> {

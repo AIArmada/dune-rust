@@ -3,6 +3,7 @@
 mod adoption;
 mod api;
 mod durable;
+mod diagnostics;
 mod evaluation;
 mod evidence;
 mod migrations;
@@ -49,6 +50,24 @@ fn diagnostics_json(findings: &[String]) -> Result<String, String> {
         .collect();
     serde_json::to_string_pretty(&serde_json::json!({"schema": 1, "diagnostics": diagnostics}))
         .map_err(|error| error.to_string())
+}
+
+/// Run the development CLI and preserve the structured diagnostic exit contract.
+pub fn run_cli(arguments: impl Iterator<Item = String>) -> u8 {
+    let mut arguments = arguments.peekable();
+    if arguments.peek().is_some_and(|arg| arg == "dune") {
+        arguments.next();
+    }
+    if arguments.peek().is_some_and(|arg| matches!(arg.as_str(), "diagnose" | "explain")) {
+        return diagnostics::run(arguments);
+    }
+    match run(arguments) {
+        Ok(()) => 0,
+        Err(message) => {
+            eprintln!("{message}");
+            1
+        }
+    }
 }
 
 /// Run the development CLI using arguments after the executable name.
@@ -105,7 +124,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold [role] [feature]|verify:map|verify:run|routes:snapshot|routes:compare|commands:snapshot|commands:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
+                "cargo dune <check|diagnose|explain|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold [role] [feature]|verify:map|verify:run|routes:snapshot|routes:compare|commands:snapshot|commands:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
