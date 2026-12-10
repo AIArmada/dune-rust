@@ -4,7 +4,10 @@ use crate::{
     sql, syntax,
 };
 use serde::Serialize;
-use std::{collections::{BTreeMap, BTreeSet}, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 use syn::{Expr, Item, LitStr, Meta, Path as SynPath, visit::Visit};
 
 #[derive(Clone, Debug, Serialize)]
@@ -484,7 +487,10 @@ impl Checker<'_> {
                     self.unknown("dynamic native Redis key");
                 }
             }
-            ("redis", "script" | "eval" | "connection" | "pipeline" | "command") => self.unknown(
+            (
+                "redis",
+                "script" | "eval" | "connection" | "default_connection" | "pipeline" | "command",
+            ) => self.unknown(
                 "native Redis script, connection or pipeline requires behavioral evidence",
             ),
             ("cache", "store") | ("storage", "disk")
@@ -576,24 +582,42 @@ impl Checker<'_> {
                     let receiver = input.call(Expr::parse_without_eager_brace)?;
                     let content;
                     syn::braced!(content in input);
-                    let _ = content.parse_terminated(Expr::parse, syn::Token![,])?;
+                    let _ = content.parse_terminated(|input| input.parse::<Expr>(), syn::Token![,])?;
                     Ok(receiver)
                 });
                 let table = target.ok().and_then(|receiver| {
                     if let Expr::Path(path) = &receiver {
-                        return path.path.get_ident().and_then(|ident| self.locals.get(&ident.to_string())).cloned().flatten();
+                        return path
+                            .path
+                            .get_ident()
+                            .and_then(|ident| self.locals.get(&ident.to_string()))
+                            .cloned()
+                            .flatten();
                     }
                     let mut methods = Vec::new();
-                    let Expr::Call(call) = chain(&receiver, &mut methods) else { return None };
-                    let Expr::Path(path) = unwrap(&call.func) else { return None };
+                    let Expr::Call(call) = chain(&receiver, &mut methods) else {
+                        return None;
+                    };
+                    let Expr::Path(path) = unwrap(&call.func) else {
+                        return None;
+                    };
                     let mut model = path.path.clone();
                     let operation = model.segments.pop()?.into_value().ident.to_string();
-                    if operation == "query" && methods.iter().all(|method| modifier(&method.method.to_string())) {
+                    if operation == "query"
+                        && methods
+                            .iter()
+                            .all(|method| modifier(&method.method.to_string()))
+                    {
                         self.model(&model).flatten()
-                    } else { None }
+                    } else {
+                        None
+                    }
                 });
-                if let Some(table) = table { self.resource(table); }
-                else { self.unknown("native model update macro requires receiver/connection evidence"); }
+                if let Some(table) = table {
+                    self.resource(table);
+                } else {
+                    self.unknown("native model update macro requires receiver/connection evidence");
+                }
                 true
             }
             _ => false,
@@ -669,7 +693,9 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     && methods.len() == 1
                     && methods[0].args.is_empty()
             } else if let syn::Stmt::Macro(statement) = statement {
-                self.scope.native(&statement.mac.path).is_some_and(|path| path == ["laravel","model","update"])
+                self.scope
+                    .native(&statement.mac.path)
+                    .is_some_and(|path| path == ["laravel", "model", "update"])
             } else {
                 false
             };

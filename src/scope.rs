@@ -210,8 +210,15 @@ impl Scope {
         if self.shadowed.contains(first) {
             return None;
         }
-        if self.native_aliases.contains(first) && !self.imports.contains_key(first) && !self.modules.contains(first) {
-            return Some(std::iter::once("laravel".into()).chain(rest.iter().cloned()).collect());
+        if self.native_aliases.contains(first)
+            && !self.imports.contains_key(first)
+            && !self.modules.contains(first)
+        {
+            return Some(
+                std::iter::once("laravel".into())
+                    .chain(rest.iter().cloned())
+                    .collect(),
+            );
         }
         if self.opaque || path.leading_colon.is_some() {
             return None;
@@ -220,7 +227,12 @@ impl Scope {
         if !self.native_aliases.contains(imported.first()?) {
             return None;
         }
-        Some(std::iter::once("laravel".into()).chain(imported.iter().skip(1).cloned()).chain(rest.iter().cloned()).collect())
+        Some(
+            std::iter::once("laravel".into())
+                .chain(imported.iter().skip(1).cloned())
+                .chain(rest.iter().cloned())
+                .collect(),
+        )
     }
 
     pub fn for_function(&self, function: &syn::ItemFn) -> Self {
