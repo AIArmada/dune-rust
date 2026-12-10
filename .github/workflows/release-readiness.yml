@@ -17,7 +17,7 @@ jobs:
       matrix:
         toolchain: ["1.99.0", stable]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Install toolchain
         run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
       - name: Build archive and install from archive
@@ -58,7 +58,7 @@ jobs:
             flags: "--all-features"
             reports: "true"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Toolchain
         run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
       - name: Production graph and release build
@@ -80,7 +80,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Native CLI and consumer verification

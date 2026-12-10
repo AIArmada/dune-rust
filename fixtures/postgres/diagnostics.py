@@ -61,6 +61,15 @@ try:
     finding = ownership("table:invoices", "same_feature", "use_declared_writer", same)
     assert finding["resources"][0]["owner"]["writers"]
     manifest.write_text(original_manifest)
+    keys = root / "src/features/billing/keys.rs"
+    original_keys = keys.read_text()
+    try:
+        keys.write_text(original_keys.replace('Ok("billing-local")', 'Ok("foreign")'))
+        redis = invoke("diagnose", "--architecture-only", expected=1)
+        finding = ownership("redis-prefix:foreign", "unresolved", "ownership_proof_required", redis)
+        assert finding["resources"][0]["owner"] is None
+    finally:
+        keys.write_text(original_keys)
     lib.write_text(original_lib + '\npub async fn outside() -> laravel::Result<()> { laravel::db::table("invoices").delete().await?; Ok(()) }\n')
     outside = invoke("diagnose", "--architecture-only", expected=1)
     finding = ownership("table:invoices", "outside_feature", "delegate_via_public_api", outside)
@@ -139,6 +148,16 @@ try:
             invalid_map = invoke("diagnose", "--architecture-only", expected=1)
             assert invalid_map["status"] == "violations" and "feature-map" in invalid_map["checks"]
             assert any(f["rule"] == "feature-map" for f in invalid_map["findings"])
+            later = maps / "zzz.md"
+            later.symlink_to(document)
+            blocked_after_content = invoke("diagnose", "--architecture-only", expected=2)
+            assert "feature-map" not in blocked_after_content["checks"]
+            assert any(b["check"] == "feature-map" for b in blocked_after_content["blockers"])
+            later.unlink()
+            later.write_text("# Invalid second map")
+            multiple = invoke("diagnose", "--architecture-only", expected=1)
+            assert len([f for f in multiple["findings"] if f["rule"] == "feature-map"]) == 2, multiple
+            later.unlink()
             document.write_text("# Billing\n## Sub-features\nIssue invoice\n## How to get to it (user POV)\nOpen billing\n## Driving it with Browser\nPreconditions:\nStart app\n## Gotchas\nUse a test account\n")
             assert "feature-map" in invoke("diagnose", "--architecture-only")["checks"]
         finally:

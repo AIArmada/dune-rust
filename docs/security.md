@@ -17,3 +17,5 @@ Release readiness requires exact-head CI, locked install, reproducible package a
 - Adoption and release: use the native CLI outside production, use disposable test services, pin an approved revision, review generated configuration and run the canonical CI gate on each supported platform. Publishing, external downstream changes and acceptance of unproven deployment topology require separate approval.
 
 This is a bounded implementation review, not an independent penetration test or universal soundness certification. Concrete supported-pattern bypasses remain defects; report them with reproductions rather than suppressing diagnostics.
+
+Journey execution removes GitHub token variables (`GITHUB_TOKEN`, `GH_TOKEN`) like the evaluation harness, but otherwise retains the native Laravel Rust test environment. This is credential hygiene, not sandboxing; never run untrusted consumer code or supply production credentials. CI checkout is pinned to an immutable official revision. PostgreSQL 19 and Redis 8 image tags deliberately track patches within the required major series; deployments requiring immutable image digests should own an externally managed CI profile.

@@ -103,15 +103,14 @@ fn map_sections(source: &str) -> Result<(), String> {
 
 pub enum MapError {
     Structural(String),
-    Content(String),
+    Content(Vec<String>),
 }
 
 impl std::fmt::Display for MapError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Structural(message) | Self::Content(message) => {
-                write!(formatter, "feature-map: {message}")
-            }
+            Self::Structural(message) => write!(formatter, "feature-map: {message}"),
+            Self::Content(messages) => write!(formatter, "feature-map: {}", messages.join("\nfeature-map: ")),
         }
     }
 }
@@ -131,6 +130,7 @@ pub fn maps(root: &Path, required: bool) -> Result<(), MapError> {
         .map_err(|error| MapError::Structural(error.to_string()))?;
     paths.sort();
     let mut count = 0;
+    let mut violations = Vec::new();
     for path in paths {
         if path.extension().is_none_or(|ext| ext != "md") {
             continue;
@@ -145,14 +145,19 @@ pub fn maps(root: &Path, required: bool) -> Result<(), MapError> {
         }
         let source =
             fs::read_to_string(&path).map_err(|error| MapError::Structural(error.to_string()))?;
-        map_sections(&source)
-            .map_err(|error| MapError::Content(format!("{}: {error}", path.display())))?;
+        if let Err(error) = map_sections(&source) {
+            violations.push(format!("{}: {error}", path.display()));
+        }
         count += 1;
     }
     if count == 0 {
-        return Err(MapError::Content("no Markdown maps".into()));
+        violations.push("no Markdown maps".into());
     }
-    Ok(())
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(MapError::Content(violations))
+    }
 }
 
 #[derive(Deserialize)]
@@ -223,6 +228,8 @@ impl Journey {
 
 fn stage(root: &Path, name: &str, argv: &[String]) -> Result<(), String> {
     let status = Command::new(&argv[0])
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("GH_TOKEN")
         .args(&argv[1..])
         .current_dir(root)
         .status()
