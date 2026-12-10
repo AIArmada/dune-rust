@@ -994,10 +994,19 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             let operation = model.segments.pop().unwrap().into_value().ident.to_string();
             if matches!(
                 operation.as_str(),
-                "query" | "insert" | "upsert" | "create" | "update_or_create" | "first_or_create" | "delete"
+                "query"
+                    | "insert"
+                    | "upsert"
+                    | "create"
+                    | "update_or_create"
+                    | "first_or_create"
+                    | "delete"
             ) && self.models.path_table(&model, &self.model_scope).is_some()
             {
-                self.findings.add("model-owner", "native model callable capture is unsupported");
+                self.findings.add(
+                    "model-owner",
+                    "native model callable capture is unsupported",
+                );
             }
         }
         if domain_path(&path.path).is_some_and(|(domain, name)| {

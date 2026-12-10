@@ -493,8 +493,14 @@ mod tests {
     fn canonical_model_reexports_preserve_the_actual_table() {
         let files = [
             ("src/lib.rs", "mod models;"),
-            ("src/models/mod.rs", "mod invoice; pub use invoice::Invoice;"),
-            ("src/models/invoice.rs", r#"#[model(table = "invoices")] pub struct Invoice {}"#),
+            (
+                "src/models/mod.rs",
+                "mod invoice; pub use invoice::Invoice;",
+            ),
+            (
+                "src/models/invoice.rs",
+                r#"#[model(table = "invoices")] pub struct Invoice {}"#,
+            ),
         ]
         .map(|(path, source)| (path.to_owned(), syn::parse_file(source).unwrap()));
         let (models, findings) = Models::build(&files, |_| true);

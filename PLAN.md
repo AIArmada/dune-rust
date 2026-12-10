@@ -68,7 +68,8 @@ Do not port PHP-specific Platform classes, Composer scripts, PHPStan, Pest, Pint
 - [x] Author bounded native instance mutation proof for unique, non-reassigned model locals from create! and find_or_fail, with typed-parameter/retargeting/relationship negative cases; verified baseline e7503ec2.
 - [x] Author bounded literal Lua command/KEYS proof and fixed top-level Redis namespace writer mapping with bypass fixtures; core verified in CI 48395385283. Native Redis service integration passed in CI 48398559963.
 - [x] Author same-file literal Lua constants and immutable direct key-local proof; CI pending.
-- [x] Reject recognized raw driver dependency and durable import escapes; current CI required.\n- [ ] Extend practical native instance/relationship receivers, configured Redis namespaces and cross-function key propagation. Arbitrary compiler-semantic resolution remains outside scope; unsupported recognized inputs fail closed, with no waiver for Games.
+- [x] Reject recognized raw driver dependency and durable import escapes; current CI required.
+- [ ] Extend practical native instance/relationship receivers, configured Redis namespaces and cross-function key propagation. Arbitrary compiler-semantic resolution remains outside scope; unsupported recognized inputs fail closed, with no waiver for Games.
 - [x] Author exact file#function writer validation, named resource target checks and recognized connection escape rejection; verification pending.
 - Deployment verification boundary: arbitrary external server/connection identity is not statically proven. Supported direct connection escape forms fail closed.
 - [x] Author direct transaction boundary and strict tokenized single-table SQL grammar; reject modifying CTEs, function calls, DDL and stacked statements in recognized runtime raw queries; verification pending.
@@ -102,7 +103,8 @@ Do not port PHP-specific Platform classes, Composer scripts, PHPStan, Pest, Pint
 - [x] Inspect pinned AIArmada/games native source and author read-only adoption diagnostic trial in CI; verification pending.
 - [x] Representative application, focused native package, workspace, generated-source, native ORM and Redis fixtures and read-only Games diagnostic trial passed at aa9c2ba. Games runtime adoption is not claimed; configured namespaces and indirect keys are concrete unsupported inputs.
 - [x] Author non-publishing release readiness, minimum/stable Linux toolchain and packaged CLI installation checks; verified baseline e7503ec2.
-- [x] Record bounded security review in docs/security.md.\n- [ ] Verify intended supported development platforms (Linux, macOS and Windows where the native toolchain/framework supports them); investigate platform-specific failures. Registry release is a separate approval gate; publication remains disabled.
+- [x] Record bounded security review in docs/security.md.
+- [ ] Verify intended supported development platforms (Linux, macOS and Windows where the native toolchain/framework supports them); investigate platform-specific failures. Registry release is a separate approval gate; publication remains disabled.
 
 ## Verified checkpoints and current integration gate
 
@@ -146,11 +148,19 @@ The deferred research/deployment items above are explicit limits of the initial 
 
 Difficulty is not an exclusion. Common Laravel Rust native model receivers and relationship writes, configured Redis namespace ownership, cross-function key provenance, practical mutation detection, real Games read-only compatibility and supported host verification remain active. Only arbitrary whole-program compiler/macro analysis, general Lua interpretation, downstream repository edits and registry publication are outside PR #1. Keep explicit proof limits for genuinely unbounded patterns, not for missing common native patterns.
 
-- [ ] Redis finite configuration alternatives and same-file key helper/alias provenance: implementation and positive/negative fixtures authored; exact-head proof required. Every possible key owner must authorize the actual writer.
-- [ ] Native ORM relationship mutation and typed receiver proof: explicit related/pivot resource, no parent-ownership inheritance, native integration and bypass tests.
-- [ ] Extend cross-module helper/parameter provenance for practical Games patterns without changing Games or introducing a runtime resolver.
+- [x] Redis finite configuration alternatives and same-file key helper/alias provenance: core and real Redis integration passed at `1478985` (48485606887, 48485606873). Every possible key owner must authorize the actual writer. Unbounded configured top-level namespaces remain an active practical proof task, not an exclusion.
+- [x] Native ORM relationship mutation and typed receiver proof: explicit related/pivot resource, no parent-ownership inheritance, native integration and bypass tests. Core 48485606887 and native PostgreSQL/Redis 48485606873 passed at `1478985`; canonical reexport and callable-capture additions still require latest-head proof.
+- [ ] Extend cross-module helper/parameter provenance for practical Games patterns without changing Games or introducing a runtime resolver. Canonical module helpers, finite alternatives, closed direct caller propagation, lexical binding snapshots and real writer-parameter fixture are committed; final CI required. Guarded `Result<String>` constructors, generic/private-module callsites, and arbitrary environment-driven namespaces still need concrete safe proof or an explicit bounded native configuration contract.
 - [ ] Re-run read-only Games diagnostics; classify every remaining supported native pattern as implemented or concrete unresolved defect.
 - [ ] Reconcile exact-head core, native service, release and supported platform checks.
+
+## Current continuation evidence
+
+- `3883e267`: core 48483717590, native PostgreSQL/Redis 48483717499, release 48483717594 all passed before adding host gates.
+- `1478985`: core 48485606887 and native PostgreSQL/Redis 48485606873 passed, including real relationship and pivot mutations and finite configured Redis namespace checks. macOS job 148943588203 passed, and every Linux release job passed. Windows 148943588177 failed on Cargo generated-output containment; equivalent ordinary/verbatim drive normalization and reparse-point rejection are implemented at `42adac4`, Clippy correction at `d1a84fb`.
+- `adbe4a0` through `deddd5e`: shared canonical module scope, cross-file Redis key constructors, closed-callsite string parameter provenance, alias escape rejection, native Redis writer parameter and unauthorized alternate-key fixture.
+- `0fd1baa`: canonical model reexports and callable capture rejection. Formatting and collapsible-if CI findings corrected in the following revision without suppressions.
+- Exact-head CI and final pinned Games diagnostics remain mandatory. Continue unresolved common native forms; no completion or merge claim until they are closed.
 
 ## Definition of done
 

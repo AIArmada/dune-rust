@@ -380,10 +380,10 @@ struct Calls<'a> {
 
 impl Calls<'_> {
     fn possible(&self, path: &syn::Path) -> Vec<Vec<String>> {
-        if let Some(resolved) = self.scope.resolve(path) {
-            if self.candidates.contains_key(&resolved) {
-                return vec![resolved];
-            }
+        if let Some(resolved) = self.scope.resolve(path)
+            && self.candidates.contains_key(&resolved)
+        {
+            return vec![resolved];
         }
         let Some(name) = path.segments.last().map(|part| part.ident.to_string()) else {
             return Vec::new();
