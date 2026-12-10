@@ -626,22 +626,38 @@ impl Checker<'_> {
             && let Some((relation_call, chain)) = methods.split_last()
             && !chain.is_empty()
             && relation_call.args.is_empty()
-            && let Some(relation) = self.models.relation(table, &relation_call.method.to_string()).cloned()
+            && let Some(relation) = self
+                .models
+                .relation(table, &relation_call.method.to_string())
+                .cloned()
         {
             let terminal = &chain[0];
             let operation = terminal.method.to_string();
             let preceding = &chain[1..];
-            let valid_chain = preceding.iter().all(|method| modifier(Domain::Db, &method.method.to_string()));
+            let valid_chain = preceding
+                .iter()
+                .all(|method| modifier(Domain::Db, &method.method.to_string()));
             if relation.pivot {
-                if preceding.is_empty() && matches!(operation.as_str(), "attach" | "detach" | "sync" | "toggle" | "update_join_row") {
+                if preceding.is_empty()
+                    && matches!(
+                        operation.as_str(),
+                        "attach" | "detach" | "sync" | "toggle" | "update_join_row"
+                    )
+                {
                     self.authorize(&relation.resource);
                 } else if !preceding.is_empty() || !read_method(Domain::Db, &operation) {
-                    self.findings.add("model-owner", "unsupported many-to-many relationship operation");
+                    self.findings.add(
+                        "model-owner",
+                        "unsupported many-to-many relationship operation",
+                    );
                 }
             } else if valid_chain && write_method(Domain::Db, &operation) {
                 self.authorize(&relation.resource);
             } else if !valid_chain || !read_method(Domain::Db, &operation) {
-                self.findings.add("model-owner", "unsupported or retargeted native relationship query");
+                self.findings.add(
+                    "model-owner",
+                    "unsupported or retargeted native relationship query",
+                );
             }
             return true;
         }
@@ -1006,7 +1022,8 @@ fn inspect(
             checker.writer = Some(format!("{relative}#{}", function.sig.ident));
             let scope = checker.model_scope.for_function(function);
             let previous_scope = std::mem::replace(&mut checker.model_scope, scope);
-            checker.instances = crate::orm::InstanceBindings::build(function, models, &checker.model_scope);
+            checker.instances =
+                crate::orm::InstanceBindings::build(function, models, &checker.model_scope);
             checker.redis_inputs =
                 crate::redis_inputs::Inputs::build(function, &constants, Checker::redis_resource);
             for statement in &function.block.stmts {
@@ -1200,9 +1217,21 @@ mod tests {
         assert!(!check(line, "table:invoices").is_empty());
         assert!(!check(pivot, "table:invoices").is_empty());
         assert!(!check(pivot, "table:tags").is_empty());
-        assert!(!check("async fn issue(invoice: &Invoice) { invoice.unresolved().sync(ids).await?; }", "table:invoice_tag").is_empty());
+        assert!(
+            !check(
+                "async fn issue(invoice: &Invoice) { invoice.unresolved().sync(ids).await?; }",
+                "table:invoice_tag"
+            )
+            .is_empty()
+        );
         assert!(!check("async fn issue(invoice: &Invoice) { invoice.lines().connection(\"other\").delete().await?; }", "table:lines").is_empty());
-        assert!(!check("async fn issue<Invoice>(invoice: &Invoice) { invoice.tags().attach(1).await?; }", "table:invoice_tag").is_empty());
+        assert!(
+            !check(
+                "async fn issue<Invoice>(invoice: &Invoice) { invoice.tags().attach(1).await?; }",
+                "table:invoice_tag"
+            )
+            .is_empty()
+        );
     }
 
     #[test]

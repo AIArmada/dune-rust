@@ -21,9 +21,15 @@ fn module_path(relative: &str) -> Option<Vec<String>> {
 impl Scope {
     pub fn build(file: &syn::File, relative: &str) -> Self {
         let Some(module) = module_path(relative) else {
-            return Self { opaque: true, ..Self::default() };
+            return Self {
+                opaque: true,
+                ..Self::default()
+            };
         };
-        let mut scope = Self { module, ..Self::default() };
+        let mut scope = Self {
+            module,
+            ..Self::default()
+        };
         for item in &file.items {
             if let Item::Use(item) = item {
                 scope.import(&item.tree, &mut Vec::new());
@@ -79,11 +85,26 @@ impl Scope {
         let (first, rest) = parts.split_first()?;
         match first.as_str() {
             "crate" => Some(rest.to_vec()),
-            "self" => Some(self.module.iter().cloned().chain(rest.iter().cloned()).collect()),
+            "self" => Some(
+                self.module
+                    .iter()
+                    .cloned()
+                    .chain(rest.iter().cloned())
+                    .collect(),
+            ),
             "super" => {
-                let up = parts.iter().take_while(|part| part.as_str() == "super").count();
+                let up = parts
+                    .iter()
+                    .take_while(|part| part.as_str() == "super")
+                    .count();
                 let parent = self.module.len().checked_sub(up)?;
-                Some(self.module[..parent].iter().cloned().chain(parts[up..].iter().cloned()).collect())
+                Some(
+                    self.module[..parent]
+                        .iter()
+                        .cloned()
+                        .chain(parts[up..].iter().cloned())
+                        .collect(),
+                )
             }
             _ => None,
         }
@@ -93,7 +114,11 @@ impl Scope {
         if self.opaque || path.leading_colon.is_some() {
             return None;
         }
-        let parts: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        let parts: Vec<_> = path
+            .segments
+            .iter()
+            .map(|part| part.ident.to_string())
+            .collect();
         if let Some(qualified) = self.qualified(&parts) {
             return Some(qualified);
         }
@@ -213,7 +238,12 @@ impl Models {
                     continue;
                 };
                 let parent = parent.to_owned();
-                if !item.attrs.iter().any(|attr| attr.path().segments.last().is_some_and(|part| part.ident == "model")) {
+                if !item.attrs.iter().any(|attr| {
+                    attr.path()
+                        .segments
+                        .last()
+                        .is_some_and(|part| part.ident == "model")
+                }) {
                     continue;
                 }
                 for field in &item.fields {
@@ -277,29 +307,51 @@ impl Models {
         };
         let target = self.type_table(target, scope)??;
         if kind != "belongs_to_many" {
-            return Some(Relationship { resource: target.to_owned(), pivot: false });
+            return Some(Relationship {
+                resource: target.to_owned(),
+                pivot: false,
+            });
         }
-        let arguments = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated).ok()?;
+        let arguments = attr
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .ok()?;
         let mut table = None;
         for argument in arguments {
             if argument.path().is_ident("table") {
-                let Meta::NameValue(value) = argument else { return None };
-                let Expr::Lit(value) = value.value else { return None };
-                let Lit::Str(value) = value.lit else { return None };
+                let Meta::NameValue(value) = argument else {
+                    return None;
+                };
+                let Expr::Lit(value) = value.value else {
+                    return None;
+                };
+                let Lit::Str(value) = value.lit else {
+                    return None;
+                };
                 if table.replace(value.value()).is_some() {
                     return None;
                 }
             }
         }
         let table = table?;
-        Some(Relationship { resource: format!("table:{table}"), pivot: true })
+        Some(Relationship {
+            resource: format!("table:{table}"),
+            pivot: true,
+        })
     }
 
     pub fn relation(&self, table: &str, name: &str) -> Option<&Relationship> {
-        if self.tables.values().filter(|value| value.as_deref() == Some(table)).count() != 1 {
+        if self
+            .tables
+            .values()
+            .filter(|value| value.as_deref() == Some(table))
+            .count()
+            != 1
+        {
             return None;
         }
-        self.relationships.get(&(table.to_owned(), name.to_owned()))?.as_ref()
+        self.relationships
+            .get(&(table.to_owned(), name.to_owned()))?
+            .as_ref()
     }
 
     pub fn path_table(&self, path: &syn::Path, scope: &Scope) -> Option<Option<&str>> {
@@ -318,9 +370,7 @@ impl Models {
 
     pub fn type_table(&self, ty: &Type, scope: &Scope) -> Option<Option<&str>> {
         match ty {
-            Type::Path(ty) if ty.qself.is_none() => {
-                self.path_table(&ty.path, scope)
-            }
+            Type::Path(ty) if ty.qself.is_none() => self.path_table(&ty.path, scope),
             Type::Reference(ty) => self.type_table(&ty.elem, scope),
             Type::Paren(ty) => self.type_table(&ty.elem),
             _ => None,
@@ -353,13 +403,18 @@ impl Models {
                 }
                 let mut model = path.path.clone();
                 model.segments.pop();
-                self.path_table(&model, scope).map(|table| table.map(str::to_owned))
+                self.path_table(&model, scope)
+                    .map(|table| table.map(str::to_owned))
             }
             _ => None,
         }
     }
 
-    pub fn create_targets(&self, mac: &syn::Macro, scope: &Scope) -> Result<BTreeSet<String>, String> {
+    pub fn create_targets(
+        &self,
+        mac: &syn::Macro,
+        scope: &Scope,
+    ) -> Result<BTreeSet<String>, String> {
         struct Targets<'a> {
             models: &'a Models,
             scope: &'a Scope,
@@ -475,18 +530,20 @@ impl InstanceBindings {
                 if let Some(binding) = binding {
                     let name = binding.ident.to_string();
                     let origin = local.init.as_ref().and_then(|init| {
-                        self.models.local_origin(&init.expr, self.scope).or_else(|| {
-                            let expression = match &*init.expr {
-                                Expr::Reference(reference) => &*reference.expr,
-                                other => other,
-                            };
-                            let Expr::Path(path) = expression else {
-                                return None;
-                            };
-                            self.tables
-                                .contains_key(&path.path.get_ident()?.to_string())
-                                .then_some(None)
-                        })
+                        self.models
+                            .local_origin(&init.expr, self.scope)
+                            .or_else(|| {
+                                let expression = match &*init.expr {
+                                    Expr::Reference(reference) => &*reference.expr,
+                                    other => other,
+                                };
+                                let Expr::Path(path) = expression else {
+                                    return None;
+                                };
+                                self.tables
+                                    .contains_key(&path.path.get_ident()?.to_string())
+                                    .then_some(None)
+                            })
                     });
                     if declared.is_some() || origin.is_some() {
                         let table = match (declared, origin) {
@@ -602,7 +659,10 @@ mod tests {
         );
         assert!(
             models
-                .create_targets(&parse("create!(Invoice { customer: Customer { id: 1 } })"), &scope)
+                .create_targets(
+                    &parse("create!(Invoice { customer: Customer { id: 1 } })"),
+                    &scope
+                )
                 .is_err()
         );
         assert!(

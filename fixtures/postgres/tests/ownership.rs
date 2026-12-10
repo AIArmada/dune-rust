@@ -86,6 +86,23 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     let value: Option<String> = laravel::redis::get(&key).await.unwrap();
     assert_eq!(value.as_deref(), Some("reserved"));
     laravel::redis::del(&key).await.unwrap();
+    let related = app::issue(100).await.unwrap();
+    app::link(id, related).await.unwrap();
+    app.assert_database_has(
+        "invoice_links",
+        json!({ "invoice_id": id, "related_invoice_id": related }),
+    )
+    .await;
+    app::unlink(id, related).await.unwrap();
+    app.assert_database_empty("invoice_links").await;
+    app::remove(related).await.unwrap();
+    laravel::db::query!("INSERT INTO invoice_lines (invoice_id) VALUES ({id})")
+        .insert()
+        .await
+        .unwrap();
+    app.assert_database_count("invoice_lines", 1).await;
+    app::clear(id).await.unwrap();
+    app.assert_database_empty("invoice_lines").await;
     app::revise(id, 750).await.unwrap();
     app.assert_database_has("invoices", json!({ "id": id, "cents": 750 }))
         .await;

@@ -35,3 +35,15 @@ pub async fn remove(id: i64) -> Result<(), IssueError> {
 pub async fn reserve(id: i64) -> Result<bool, IssueError> {
     features::billing::api::reserve(id).await
 }
+
+pub async fn link(id: i64, related: i64) -> Result<(), IssueError> {
+    features::billing::api::link(id, related).await
+}
+
+pub async fn unlink(id: i64, related: i64) -> Result<(), IssueError> {
+    features::billing::api::unlink(id, related).await
+}
+
+pub async fn clear(id: i64) -> Result<(), IssueError> {
+    features::billing::api::clear(id).await
+}

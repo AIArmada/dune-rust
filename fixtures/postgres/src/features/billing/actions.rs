@@ -36,10 +36,44 @@ pub(super) async fn remove(id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
+pub(super) async fn link(id: i64, related: i64) -> laravel::Result<()> {
+    let invoice = Invoice::find_or_fail(id).await?;
+    invoice.related().attach(related).await?;
+    Ok(())
+}
+
+pub(super) async fn unlink(id: i64, related: i64) -> laravel::Result<()> {
+    let invoice = Invoice::find_or_fail(id).await?;
+    invoice.related().detach(related).await?;
+    Ok(())
+}
+
+async fn clear_lines(invoice: &Invoice) -> laravel::Result<()> {
+    invoice.lines().delete().await?;
+    Ok(())
+}
+
+pub(super) async fn clear(id: i64) -> laravel::Result<()> {
+    let invoice = Invoice::find_or_fail(id).await?;
+    clear_lines(&invoice).await
+}
+
+fn namespace() -> &'static str {
+    if laravel::config().app.env.is_local() {
+        "billing-local"
+    } else {
+        "billing"
+    }
+}
+
+fn reservation_key(id: i64) -> String {
+    format!("{}:{id}", namespace())
+}
+
 const RESERVE: &str = "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end redis.call('SET', KEYS[1], ARGV[1]) return 1";
 
 pub(super) async fn reserve(id: i64) -> laravel::Result<bool> {
-    let key = format!("billing:{id}");
+    let key = reservation_key(id);
     let reserved: i64 = redis::default_connection()?
         .eval(RESERVE)
         .key(key)
