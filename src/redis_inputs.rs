@@ -62,8 +62,43 @@ impl<'ast> Visit<'ast> for Names {
         self.imports.insert(item.ident.to_string());
     }
 
+    fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        self.imports.insert(item.ident.to_string());
+    }
+
     fn visit_item_macro(&mut self, _: &'ast syn::ItemMacro) {
         self.opaque = true;
+    }
+}
+
+#[derive(Default)]
+struct HelperControl {
+    opaque: bool,
+}
+
+impl<'ast> Visit<'ast> for HelperControl {
+    fn visit_expr_return(&mut self, _: &'ast syn::ExprReturn) {
+        self.opaque = true;
+    }
+
+    fn visit_expr_try(&mut self, _: &'ast syn::ExprTry) {
+        self.opaque = true;
+    }
+
+    fn visit_macro(&mut self, value: &'ast syn::Macro) {
+        use syn::{Token, punctuated::Punctuated};
+        if !value.path.is_ident("format") {
+            self.opaque = true;
+            return;
+        }
+        match value.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
+            Ok(args) => {
+                for arg in &args {
+                    self.visit_expr(arg);
+                }
+            }
+            Err(_) => self.opaque = true,
+        }
     }
 }
 
@@ -91,6 +126,8 @@ impl Constants {
                         if scripts.insert(name.clone(), script).is_some() {
                             names.imports.insert(name);
                         }
+                    } else {
+                        names.imports.insert(value.ident.to_string());
                     }
                 }
                 Item::Fn(function) => {
@@ -105,8 +142,17 @@ impl Constants {
                     {
                         let mut local = Names::default();
                         local.visit_item_fn(function);
+                        let mut control = HelperControl::default();
+                        control.visit_expr(expression);
+                        if control.opaque {
+                            names.imports.insert(name);
+                            continue;
+                        }
                         if helpers
-                            .insert(name.clone(), (function.sig.inputs.len(), expression.clone(), local))
+                            .insert(
+                                name.clone(),
+                                (function.sig.inputs.len(), expression.clone(), local),
+                            )
                             .is_some()
                         {
                             names.imports.insert(name);
@@ -115,6 +161,11 @@ impl Constants {
                         names.imports.insert(name);
                     }
                 }
+                Item::Const(value) => {
+                    names.imports.insert(value.ident.to_string());
+                }
+                Item::Static(value) => names.visit_item_static(value),
+                Item::Struct(value) => names.visit_item_struct(value),
                 Item::Use(value) => names.visit_item_use(value),
                 Item::Macro(_) => names.opaque = true,
                 _ => {}
@@ -214,7 +265,10 @@ fn resolve(
                 .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
                 .ok()?;
             let template = literal(arguments.first()?)?;
-            if !template.strip_prefix("{}:").is_some_and(|suffix| !suffix.is_empty()) {
+            if !template
+                .strip_prefix("{}:")
+                .is_some_and(|suffix| !suffix.is_empty())
+            {
                 return None;
             }
             let mut resources = BTreeSet::new();
@@ -233,7 +287,7 @@ fn resolve(
 pub struct Inputs {
     scripts: BTreeMap<String, String>,
     candidates: BTreeSet<String>,
-    constants: Constants,
+    constants: Option<std::rc::Rc<Constants>>,
     names: Names,
     keys: BTreeMap<String, Resources>,
     direct: Option<fn(&Expr) -> Option<String>>,
@@ -242,7 +296,7 @@ pub struct Inputs {
 impl Inputs {
     pub fn build(
         function: &syn::ItemFn,
-        constants: &Constants,
+        constants: &std::rc::Rc<Constants>,
         direct: fn(&Expr) -> Option<String>,
     ) -> Self {
         let mut names = Names::default();
@@ -279,7 +333,7 @@ impl Inputs {
         Self {
             scripts,
             candidates,
-            constants: constants.clone(),
+            constants: Some(constants.clone()),
             names,
             keys: BTreeMap::new(),
             direct: Some(direct),
@@ -303,11 +357,20 @@ impl Inputs {
             let Expr::Path(path) = expression else {
                 return None;
             };
-            self.scripts.get(&path.path.get_ident()?.to_string()).cloned()
+            self.scripts
+                .get(&path.path.get_ident()?.to_string())
+                .cloned()
         })
     }
 
     pub fn resource(&self, expression: &Expr) -> Option<Resources> {
-        resolve(expression, &self.constants, &self.names, &self.keys, self.direct?, 16)
+        resolve(
+            expression,
+            self.constants.as_deref()?,
+            &self.names,
+            &self.keys,
+            self.direct?,
+            16,
+        )
     }
 }

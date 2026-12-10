@@ -973,7 +973,7 @@ fn inspect(
         transaction_allowed: transaction,
         findings: Findings::default(),
     };
-    let constants = crate::redis_inputs::Constants::build(file);
+    let constants = std::rc::Rc::new(crate::redis_inputs::Constants::build(file));
     for item in &file.items {
         if let Item::Fn(function) = item {
             checker.writer = Some(format!("{relative}#{}", function.sig.ident));
@@ -1067,6 +1067,8 @@ mod tests {
             r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn issue() { let room = other; redis::del(room(1)).await?; }"#,
             r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn handle() { redis::del(room(1)).await?; }"#,
             r#"fn room() -> String { room() } async fn issue() { redis::del(room()).await?; }"#,
+            r#"fn room() -> &'static str { match { return "foreign"; } { _ => "rooms" } } async fn issue() { redis::del(room()).await?; }"#,
+            r#"fn room() -> String { format!("rooms:{}", hidden!()) } async fn issue() { redis::del(room()).await?; }"#,
             r#"async fn issue() { let key = if condition { "counter" } else { "foreign" }; redis::del(key).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', KEYS[1])").key("foreign").await?; }"#,
             r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', ARGV[1])").key("counter").arg("foreign").await?; }"#,
