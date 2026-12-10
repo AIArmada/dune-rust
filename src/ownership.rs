@@ -155,9 +155,9 @@ fn model_table(item: &syn::ItemStruct, scope: &Scope) -> Option<Option<String>> 
     )
 }
 
-type Models = BTreeMap<Vec<String>, Option<String>>;
+pub(crate) type Models = BTreeMap<Vec<String>, Option<String>>;
 
-fn models(files: &[(String, syn::File)], aliases: &BTreeSet<String>) -> Models {
+pub(crate) fn models(files: &[(String, syn::File)], aliases: &BTreeSet<String>) -> Models {
     let by_path: BTreeMap<_, _> = files
         .iter()
         .map(|(path, file)| (path.as_str(), file))
@@ -167,7 +167,7 @@ fn models(files: &[(String, syn::File)], aliases: &BTreeSet<String>) -> Models {
         let Some(file) = by_path.get(path.as_str()) else {
             continue;
         };
-        let scope = Scope::build(file, &path).with_native_aliases(aliases);
+        let scope = Scope::build(file, &path, aliases);
         for item in &file.items {
             if let Item::Struct(item) = item
                 && let Some(table) = model_table(item, &scope)
@@ -189,7 +189,7 @@ struct Checker<'a> {
     file: &'a str,
     feature: Option<String>,
     scope: Scope,
-    models: &'a Models,
+    workspace_models: &'a BTreeMap<String, Models>,
     modules: &'a BTreeMap<Vec<String>, String>,
     findings: Vec<Evidence>,
     locals: BTreeMap<String, Option<String>>,
@@ -344,8 +344,22 @@ impl Checker<'_> {
     }
 
     fn model(&self, path: &SynPath) -> Option<Option<String>> {
+        if let Some(external) = self.scope.external(path)
+            && let Some(target) = external
+                .first()
+                .and_then(|alias| self.metadata.dependency(self.package, alias))
+        {
+            return self
+                .workspace_models
+                .get(&target.id)?
+                .get(&external[1..])
+                .cloned();
+        }
         let resolved = self.scope.resolve(path)?;
-        self.models.get(&resolved).cloned()
+        self.workspace_models
+            .get(&self.package.id)?
+            .get(&resolved)
+            .cloned()
     }
 
     fn lookup_resource(&self, expression: &Expr) -> Option<Option<String>> {
@@ -831,9 +845,9 @@ pub fn check(
     catalog: &Catalog,
     files: &[(String, syn::File)],
     workspace_modules: &BTreeMap<String, BTreeMap<Vec<String>, String>>,
+    workspace_models: &BTreeMap<String, Models>,
 ) -> Vec<Evidence> {
     let aliases = metadata.native_aliases(package);
-    let models = models(files, &aliases);
     let modules = canonical_modules(files);
     let Some(root) = package.manifest_path.parent() else {
         return Vec::new();
@@ -848,8 +862,8 @@ pub fn check(
             catalog,
             file: relative,
             feature: catalog.caller_feature(package, &path),
-            scope: Scope::build(file, relative).with_native_aliases(&aliases),
-            models: &models,
+            scope: Scope::build(file, relative, &aliases),
+            workspace_models,
             modules: &modules,
             findings: Vec::new(),
             locals: BTreeMap::new(),
@@ -890,13 +904,71 @@ mod tests {
             ("src/features/billing/actions.rs", source),
         ]
         .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
+        let package = metadata.members().next().unwrap();
+        let workspace_models = BTreeMap::from([(
+            package.id.clone(),
+            models(&files, &metadata.native_aliases(package)),
+        )]);
         check(
             &metadata,
-            metadata.members().next().unwrap(),
+            package,
             &catalog,
             &files,
             &BTreeMap::new(),
+            &workspace_models,
         )
+    }
+
+    #[test]
+    fn cross_crate_models_follow_cargo_dependency_aliases() {
+        let root = std::env::temp_dir();
+        let metadata: Metadata = serde_json::from_value(json!({
+            "workspace_root":root, "build_directory":root.join("target"),
+            "workspace_members":["app","billing"],
+            "packages":[
+                {"id":"app","name":"app","manifest_path":root.join("app/Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":2,"role":"application","owns":[]}}},
+                {"id":"billing","name":"billing","manifest_path":root.join("billing/Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":2,"role":"package","owns":["table:invoices"]}}},
+                {"id":"framework","name":"laravel-rust","source":"registry","manifest_path":root.join("framework/Cargo.toml"),"targets":[],"metadata":{}}
+            ],
+            "resolve":{"nodes":[
+                {"id":"app","deps":[{"pkg":"billing","name":"shared","dep_kinds":[{"kind":null}]}]},
+                {"id":"billing","deps":[{"pkg":"framework","name":"framework","dep_kinds":[{"kind":null}]}]},
+                {"id":"framework","deps":[]}
+            ]}
+        })).unwrap();
+        let (catalog, findings) = Catalog::build(&metadata);
+        assert!(findings.is_empty(), "{findings:?}");
+        let app = metadata.members().find(|package| package.id == "app").unwrap();
+        let billing = metadata.members().find(|package| package.id == "billing").unwrap();
+        let billing_files = [(
+            "src/lib.rs".into(),
+            syn::parse_file(r#"use framework::prelude::*; use framework::model::model; #[model(table = "invoices")] pub struct Invoice {}"#).unwrap(),
+        )];
+        let files = [(
+            "src/lib.rs".into(),
+            syn::parse_file("use shared::Invoice; async fn process() { Invoice::find_or_fail(1).await?.delete().await?; shared::Invoice::query().delete().await?; }").unwrap(),
+        )];
+        let workspace_models = BTreeMap::from([(
+            billing.id.clone(),
+            models(&billing_files, &metadata.native_aliases(billing)),
+        )]);
+        let findings = check(
+            &metadata,
+            app,
+            &catalog,
+            &files,
+            &BTreeMap::new(),
+            &workspace_models,
+        );
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|row| row.rule == "write-owner"
+                    && row.resource.as_deref() == Some("table:invoices"))
+                .count(),
+            2,
+            "{findings:?}"
+        );
     }
 
     #[test]
