@@ -111,3 +111,45 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     app.assert_database_empty("invoices").await;
     app.assert_database_empty("accounts").await;
 }
+
+fn local_namespace_app() -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("REDIS_URL", "redis://127.0.0.1:6379")
+        .with_env("BILLING_REDIS_NAMESPACE", "billing-local")
+        .create()
+}
+
+fn invalid_namespace_app() -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("REDIS_URL", "redis://127.0.0.1:6379")
+        .with_env("BILLING_REDIS_NAMESPACE", "foreign")
+        .create()
+}
+
+#[laravel::test(app = local_namespace_app)]
+async fn configured_redis_alternative_reserves_only_the_owned_namespace() {
+    let id = 920_001;
+    let key = format!("billing-local:{id}");
+    let default = format!("billing:{id}");
+    laravel::redis::del(&key).await.unwrap();
+    laravel::redis::del(&default).await.unwrap();
+    assert!(app::reserve(id).await.unwrap());
+    assert!(!app::reserve(id).await.unwrap());
+    let value: Option<String> = laravel::redis::get(&key).await.unwrap();
+    assert_eq!(value.as_deref(), Some("reserved"));
+    let value: Option<String> = laravel::redis::get(&default).await.unwrap();
+    assert!(value.is_none());
+    laravel::redis::del(&key).await.unwrap();
+}
+
+#[laravel::test(app = invalid_namespace_app)]
+async fn configured_redis_foreign_namespace_is_rejected_before_write() {
+    let id = 920_002;
+    let key = format!("foreign:{id}");
+    laravel::redis::del(&key).await.unwrap();
+    assert!(app::reserve(id).await.is_err());
+    let value: Option<String> = laravel::redis::get(&key).await.unwrap();
+    assert!(value.is_none());
+}

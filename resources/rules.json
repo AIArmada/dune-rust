@@ -188,15 +188,16 @@
     {
       "id": "model-owner",
       "summary": "Explicit owned native ORM tables and bounded model write forms",
-      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization",
-      "limits": "Bounded direct module paths and imports, concrete model types and direct supported relationship chains; public model re-export resolution, opaque type aliases, arbitrary relationship builders and compiler-expanded code remain incomplete.",
+      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization; canonical unambiguous model reexports and callable capture rejection",
+      "limits": "Opaque type aliases, arbitrary relationship builders, implicit model tables and compiler-expanded code remain outside the bounded proof.",
       "remediation": "Declare the native model table explicitly, use owning actions and report unsupported native forms for proof expansion",
       "fixtures": [
         "orm::tests::native_models_require_owned_explicit_table_and_default_connection",
         "orm::tests::creation_rejects_unresolved_related_models_and_opaque_spreads",
         "durable::tests::native_model_queries_and_creation_use_the_same_writer_catalog",
         "orm::tests::instance_origins_require_unique_unretargeted_native_local_bindings",
-        "durable::tests::relationship_mutations_require_the_related_or_explicit_pivot_writer"
+        "durable::tests::relationship_mutations_require_the_related_or_explicit_pivot_writer",
+        "orm::tests::canonical_model_reexports_preserve_the_actual_table"
       ]
     },
     {
@@ -215,15 +216,18 @@
     {
       "id": "redis-owner",
       "summary": "Recognized native Redis writes require exact owned resource keys",
-      "proof": "Direct single/multi-key writes, same-file literal script constants, bounded immutable key locals, and literal Lua KEYS grammar mapped to exact logical redis-key or fixed top-level redis-prefix writers; finite configured namespace alternatives, same-file expression helpers and immutable local aliases; canonical cross-module helper returns, closed direct private string-parameter callsite inventory and lexical immutable bindings",
-      "limits": "Unbounded configured strings, cross-module and general parameter flow, opaque helper control flow, named connections, raw commands, pipelines and arbitrary Lua or external runtime identity are not yet proven.",
+      "proof": "Direct single/multi-key writes, same-file literal script constants, bounded immutable key locals, and literal Lua KEYS grammar mapped to exact logical redis-key or fixed top-level redis-prefix writers; finite configured namespace alternatives, same-file expression helpers and immutable local aliases; canonical cross-module helper returns, closed direct private string-parameter callsite inventory and lexical immutable bindings; guarded native Result constructors, finite environment-configured successful alternatives, generic/internal-module direct callers and reexport escape checks",
+      "limits": "Unbounded configuration strings, indirect/opaque call dispatch, named connections, raw commands, pipelines, arbitrary Lua and external runtime identity are not proven.",
       "remediation": "Use an owned literal resource or extend native key and script proof without sacrificing atomicity",
       "fixtures": [
         "durable::tests::native_redis_literal_keys_and_streams_require_owning_writers",
         "redis_lua::tests::proves_literal_atomic_key_access_and_branches",
         "redis_lua::tests::rejects_dynamic_redis_targets_and_interpreter_escapes",
         "durable::tests::redis_helpers_resolve_canonical_modules_and_forward_proven_arguments",
-        "durable::tests::private_redis_writer_parameters_require_all_direct_callers"
+        "durable::tests::private_redis_writer_parameters_require_all_direct_callers",
+        "durable::tests::public_writers_inside_private_modules_require_closed_callsites",
+        "fixtures/postgres/tests/ownership.rs:configured_redis_alternative_reserves_only_the_owned_namespace",
+        "fixtures/postgres/tests/ownership.rs:configured_redis_foreign_namespace_is_rejected_before_write"
       ]
     },
     {

@@ -221,7 +221,11 @@ fn verify_conventional_tests(root: &Path, targets: &[crate::policy::Target]) -> 
     }
     for path in candidates {
         if !targets.iter().any(|target| {
-            target.test && target.kind.iter().any(|kind| kind == "test") && target.src_path == path
+            target.test
+                && target.kind.iter().any(|kind| kind == "test")
+                && crate::paths::relative_to(root, &target.src_path).ok()
+                    == crate::paths::relative_to(root, &path).ok()
+                && crate::paths::relative_to(root, &path).is_ok()
         }) {
             return Err(format!(
                 "test-integrity: conventional integration test is not enabled: {}",

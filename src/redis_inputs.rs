@@ -535,8 +535,13 @@ impl Calls<'_> {
 
     fn escape_export(&mut self, name: &str) {
         self.escape_name(name);
+        let resolved = syn::parse_str::<syn::Path>(name)
+            .ok()
+            .and_then(|path| self.scope.resolve(&path));
         for path in self.candidates.keys() {
-            if path.iter().any(|part| part == name) {
+            if path.iter().any(|part| part == name)
+                || resolved.as_ref().is_some_and(|target| path.starts_with(target))
+            {
                 self.observed.entry(path.clone()).or_default().escaped = true;
             }
         }
