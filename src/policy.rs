@@ -822,6 +822,18 @@ mod tests {
     }
 
     #[test]
+    fn invalid_writer_is_never_authorized() {
+        let mut metadata = metadata();
+        let writer = "src/foreign.rs#write";
+        metadata.packages[1].metadata["dune"]["writers"] =
+            json!({"table:invoices": [writer]});
+        let (catalog, findings) = Catalog::build(&metadata);
+        assert!(!findings.is_empty());
+        assert!(!catalog.writer_allowed(&metadata.packages[1], "table:invoices", Some(writer)));
+        assert!(catalog.inventory(Some("table:invoices"))[0].writers.is_empty());
+    }
+
+    #[test]
     fn rejects_duplicate_resource() {
         let mut metadata = metadata();
         metadata.packages[2].metadata["dune"]["owns"] = json!(["table:invoices"]);

@@ -25,7 +25,8 @@
       "limits": "Not write-site or physical resource authorization",
       "remediation": "Declare a resource only under its owning feature",
       "fixtures": [
-        "policy::tests::rejects_duplicate_resource"
+        "policy::tests::rejects_duplicate_resource",
+        "policy::tests::invalid_writer_is_never_authorized"
       ],
       "diagnostics": {
         "risk": "semantic",
@@ -110,7 +111,8 @@
         "source::tests::rejects_custom_paths_and_includes_without_rejecting_embedded_docs",
         "source::tests::fails_on_unparseable_source",
         "source::tests::direct_source_references_and_declared_out_dir_are_discovered",
-        "paths::tests::rejects_symlink_components_and_parent_traversal"
+        "paths::tests::rejects_symlink_components_and_parent_traversal",
+        "source::tests::custom_target_modules_are_scanned_recursively"
       ],
       "diagnostics": {
         "risk": "semantic",
@@ -381,5 +383,27 @@
         "forbidden": "Do not hide external I/O or inject a container instead of the dependency."
       }
     }
-  ]
+  ],
+  "native_diagnostics": {
+    "E0308": {
+      "summary": "Preserve the native type contract at the reported expression.",
+      "remediation": "Inspect the expected and actual Rust types. Correct the producer or conversion at the owning boundary; do not change the public type merely to silence the compiler.",
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "fn cents() -> u32 { 100 }",
+        "incorrect_example": "fn cents() -> u32 { \"100\" }",
+        "forbidden": "Do not erase types, insert unchecked casts, or change the public contract merely to compile."
+      }
+    },
+    "clippy::needless_return": {
+      "summary": "Use the native Rust expression form when behavior is identical.",
+      "remediation": "Remove only a redundant terminal return, preserving early returns, error propagation and control flow.",
+      "diagnostics": {
+        "risk": "mechanical",
+        "correct_example": "fn cents() -> u32 { 100 }",
+        "incorrect_example": "fn cents() -> u32 { return 100; }",
+        "forbidden": "Do not suppress the lint or remove a meaningful early return."
+      }
+    }
+  }
 }

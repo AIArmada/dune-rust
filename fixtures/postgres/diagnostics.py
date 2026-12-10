@@ -81,7 +81,7 @@ try:
     lib.write_text(original_lib + '\npub fn invalid_native_type() -> u32 { "wrong" }\n')
     compiler = invoke("diagnose", expected=1)
     errors = [f for f in compiler["findings"] if f["engine"] == "clippy"]
-    assert errors and any(f["rule"] == "E0308" and f["line"] > 0 and f["file"] == "src/lib.rs" for f in errors), compiler
+    assert errors and any(f["rule"] == "E0308" and f["line"] > 0 and f["file"] == "src/lib.rs" and f["correct_example"] and f["incorrect_example"] for f in errors), compiler
     lib.write_text(original_lib)
     real_cargo = shutil.which("cargo")
     assert real_cargo
@@ -93,6 +93,29 @@ try:
         abnormal = invoke("diagnose", expected=2, env=env)
         assert abnormal["status"] == "blocked" and "clippy" not in abnormal["checks"]
         assert any("42" in b["message"] and "simulated cargo crash" in b["message"] for b in abnormal["blockers"]), abnormal
+    metadata = json.loads(subprocess.check_output([real_cargo, "metadata", "--locked", "--all-features", "--format-version", "1"], cwd=root))
+    package = metadata["workspace_members"][0]
+    artifact = {"reason": "compiler-artifact", "package_id": package, "target": {"name": "app", "kind": ["lib"]}, "filenames": []}
+    finished = {"reason": "build-finished", "success": True}
+    def cargo_stream(records):
+        return ("\n".join(json.dumps(record) for record in records) + "\n").encode()
+    with tempfile.TemporaryDirectory(prefix="dune-cargo-protocol-") as temporary:
+        wrapper = Path(temporary) / "cargo"
+        report_file = Path(temporary) / "report"
+        wrapper.write_text("#!/bin/sh\nif [ \"$1\" = clippy ]; then cat \"$DUNE_TEST_REPORT\"; exit \"$DUNE_TEST_EXIT\"; fi\nexec " + "'" + real_cargo.replace("'", "'\\''") + "'" + ' "$@"\n')
+        wrapper.chmod(0o755)
+        env = dict(os.environ, PATH=temporary + os.pathsep + os.environ["PATH"], DUNE_TEST_REPORT=str(report_file), DUNE_TEST_EXIT="0")
+        report_file.write_bytes(cargo_stream([artifact, finished]))
+        assert invoke("diagnose", env=env)["status"] == "clean"
+        error_record = {"reason": "compiler-message", "package_id": package, "message": {"level": "error", "message": "fixture error", "code": {"code": "E0308"}, "spans": [{"is_primary": True, "file_name": "src/lib.rs", "line_start": 1}]}}
+        invalid_span = json.loads(json.dumps(error_record))
+        invalid_span["message"]["spans"].append({"is_primary": False, "file_name": "src/lib.rs", "line_start": 0})
+        missing_code = json.loads(json.dumps(error_record))
+        del missing_code["message"]["code"]
+        for data in [b"invalid JSON\n", b"\xff\n", cargo_stream([artifact]), cargo_stream([artifact, finished, artifact]), cargo_stream([invalid_span, finished]), cargo_stream([missing_code, finished])]:
+            report_file.write_bytes(data)
+            result = invoke("diagnose", expected=2, env=env)
+            assert result["status"] == "blocked" and "clippy" not in result["checks"], result
     assert invoke("diagnose")["status"] == "clean"
     with tempfile.TemporaryDirectory(prefix="dune-map-") as temporary:
         verify = root / "verify"

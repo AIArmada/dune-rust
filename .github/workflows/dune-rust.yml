@@ -78,7 +78,8 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- install --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- doctor --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- diagnose --json --manifest-path fixtures/billing/Cargo.toml > target/billing-diagnose.json
-          python3 -c 'import json; r=json.load(open("target/billing-diagnose.json")); assert r["status"] == "clean" and {"catalog", "architecture", "feature-map", "doctor", "clippy"} <= set(r["checks"])'
+          python3 -c 'import json; r=json.load(open("target/billing-diagnose.json")); assert r["status"] == "clean" and {"catalog", "architecture", "doctor", "clippy"} <= set(r["checks"])'
+          python3 fixtures/billing/diagnostics.py target/debug/cargo-dune
           cargo +stable run --locked --bin cargo-dune -- check --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- inventory table:invoices --manifest-path fixtures/billing/Cargo.toml
           printf '%s\n' 'obsolete skill' > fixtures/billing/.agents/skills/dune-development/references/obsolete.md

@@ -359,7 +359,12 @@ impl Context<'_> {
         );
         let policy = self.registry["rules"]
             .as_array()
-            .and_then(|rules| rules.iter().find(|entry| entry["id"] == rule));
+            .and_then(|rules| rules.iter().find(|entry| entry["id"] == rule))
+            .or_else(|| {
+                (engine == "clippy")
+                    .then(|| self.registry["native_diagnostics"].get(rule))
+                    .flatten()
+            });
         let guidance = policy
             .map(|entry| &entry["diagnostics"])
             .unwrap_or(&Value::Null);
