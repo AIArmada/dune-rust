@@ -311,26 +311,50 @@ impl Checker<'_> {
 
     fn lookup_resource(&self, expression: &Expr) -> Option<Option<String>> {
         let mut methods = Vec::new();
-        let Expr::Call(call) = chain(expression, &mut methods) else { return None };
-        let Expr::Path(path) = unwrap(&call.func) else { return None };
+        let Expr::Call(call) = chain(expression, &mut methods) else {
+            return None;
+        };
+        let Expr::Path(path) = unwrap(&call.func) else {
+            return None;
+        };
         let mut model = path.path.clone();
         let operation = model.segments.pop()?.into_value().ident.to_string();
         let table = self.model(&model)?;
-        let names: Vec<_> = methods.iter().rev().map(|method| method.method.to_string()).collect();
+        let names: Vec<_> = methods
+            .iter()
+            .rev()
+            .map(|method| method.method.to_string())
+            .collect();
         let direct = if operation == "query" {
-            names.last().is_some_and(|name| lookup(name)) && names[..names.len()-1].iter().all(|name| modifier(name))
-        } else { lookup(&operation) && names.is_empty() };
+            names.last().is_some_and(|name| lookup(name))
+                && names[..names.len() - 1].iter().all(|name| modifier(name))
+        } else {
+            lookup(&operation) && names.is_empty()
+        };
         Some(table.filter(|_| direct))
     }
 
     fn local_call(&mut self, path: &SynPath, methods: &[&syn::ExprMethodCall]) -> bool {
-        let Some(name) = path.get_ident().map(ToString::to_string) else { return false };
-        let Some(table) = self.locals.get(&name).cloned() else { return false };
-        if !methods.iter().any(|method| mutation(&method.method.to_string())) { return false }
-        if methods.len() == 1 && let Some(table) = table {
+        let Some(name) = path.get_ident().map(ToString::to_string) else {
+            return false;
+        };
+        let Some(table) = self.locals.get(&name).cloned() else {
+            return false;
+        };
+        if !methods
+            .iter()
+            .any(|method| mutation(&method.method.to_string()))
+        {
+            return false;
+        }
+        if methods.len() == 1
+            && let Some(table) = table
+        {
             self.resource(table);
         } else {
-            self.unknown(format!("native model mutation through unresolved local {name}"));
+            self.unknown(format!(
+                "native model mutation through unresolved local {name}"
+            ));
         }
         true
     }
@@ -582,11 +606,31 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 && pattern.subpat.is_none()
             {
                 let name = pattern.ident.to_string();
-                let table = local.init.as_ref().and_then(|init| self.lookup_resource(&init.expr));
+                let table = local
+                    .init
+                    .as_ref()
+                    .and_then(|init| self.lookup_resource(&init.expr));
                 Some((name, table))
-            } else { None };
+            } else {
+                None
+            };
+            let direct = if let syn::Stmt::Expr(expression, _) = statement {
+                let mut methods = Vec::new();
+                matches!(chain(expression, &mut methods), Expr::Path(_))
+                    && methods.len() == 1
+                    && methods[0].args.is_empty()
+            } else {
+                false
+            };
+            if !direct {
+                for table in self.locals.values_mut() {
+                    *table = None;
+                }
+            }
             self.visit_stmt(statement);
-            for table in self.locals.values_mut() { *table = None; }
+            for table in self.locals.values_mut() {
+                *table = None;
+            }
             if let Some((name, table)) = binding {
                 if let Some(table) = table {
                     self.locals.insert(name, table);
@@ -709,7 +753,10 @@ mod tests {
                 "pub(crate) fn secret() {}",
             ),
             ("src/features/billing/mod.rs", "mod actions; mod models;"),
-            ("src/features/billing/models.rs", r#"use laravel::model::model; #[model(table = "accounts")] struct Account {}"#),
+            (
+                "src/features/billing/models.rs",
+                r#"use laravel::model::model; #[model(table = "accounts")] struct Account {}"#,
+            ),
             ("src/features/billing/actions.rs", source),
         ]
         .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
@@ -744,10 +791,15 @@ mod tests {
 
     #[test]
     fn direct_model_lookup_writes_are_not_lost_in_local_bindings() {
-        let findings = inspect("use super::models::Account; async fn process() { let account = Account::find_or_fail(1).await.unwrap(); account.delete().await; }");
+        let findings = inspect(
+            "use super::models::Account; async fn process() { let account = Account::find_or_fail(1).await.unwrap(); account.delete().await; }",
+        );
         assert!(findings.iter().any(|row| row.classification == "unknown"));
-        let findings = inspect("use super::models::Account; async fn process() { let account = Account::find_or_fail(1).await; account.delete().await; }");
-        assert!(findings.iter().any(|row| row.classification == "violation" && row.resource.as_deref() == Some("table:accounts")));
+        let findings = inspect(
+            "use super::models::Account; async fn process() { let account = Account::find_or_fail(1).await?; account.delete().await?; }",
+        );
+        assert!(findings.iter().any(|row| row.classification == "violation"
+            && row.resource.as_deref() == Some("table:accounts")));
     }
 
     #[test]

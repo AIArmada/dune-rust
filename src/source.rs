@@ -465,7 +465,15 @@ pub fn check(
         let mut runtime_files = Vec::new();
         let out = generated.get(&package.id).map(PathBuf::as_path);
         let declared = catalog.generated_sources(package);
-        for directory in ["src", "tests", "examples", "benches", "database/migrations", "database/factories", "database/seeders"] {
+        for directory in [
+            "src",
+            "tests",
+            "examples",
+            "benches",
+            "database/migrations",
+            "database/factories",
+            "database/seeders",
+        ] {
             let path = root.join(directory);
             match fs::symlink_metadata(&path) {
                 Ok(_) => {

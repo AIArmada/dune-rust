@@ -473,8 +473,13 @@ impl Catalog {
     }
 
     pub fn context(&self, metadata: &Metadata, relative: &str) -> Result<Value, String> {
-        let path = crate::paths::within(&metadata.workspace_root, Path::new(if relative == "." { "" } else { relative }))?;
-        if !path.exists() { return Err("context path does not exist".into()); }
+        let path = crate::paths::within(
+            &metadata.workspace_root,
+            Path::new(if relative == "." { "" } else { relative }),
+        )?;
+        if !path.exists() {
+            return Err("context path does not exist".into());
+        }
         let package = metadata
             .members()
             .filter(|package| {
