@@ -67,9 +67,11 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- doctor --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- check --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- inventory table:invoices --manifest-path fixtures/billing/Cargo.toml
-          cargo +stable fmt --manifest-path fixtures/billing/Cargo.toml --all -- --check
-          cargo +stable clippy --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-targets --all-features -- -D warnings
-          cargo +stable test --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-features
+          printf '%s\n' 'obsolete skill' > fixtures/billing/.agents/skills/dune-development/references/obsolete.md
+          if cargo +stable run --locked --bin cargo-dune -- ci --manifest-path fixtures/billing/Cargo.toml > target/consumer-drift.log 2>&1; then exit 1; fi
+          grep -F 'unexpected reserved skill entry' target/consumer-drift.log
+          rm fixtures/billing/.agents/skills/dune-development/references/obsolete.md
+          cargo +stable run --locked --bin cargo-dune -- ci --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- routes:snapshot target/routes-before.json --manifest-path fixtures/billing/app/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- routes:snapshot target/routes-after.json --manifest-path fixtures/billing/app/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- routes:compare target/routes-before.json target/routes-after.json --manifest-path fixtures/billing/app/Cargo.toml
