@@ -110,7 +110,17 @@ fn read(name: &str) -> bool {
     lookup(name)
         || matches!(
             name,
-            "get" | "all" | "count" | "exists" | "pluck" | "value" | "sum" | "avg" | "min" | "max" | "paginate"
+            "get"
+                | "all"
+                | "count"
+                | "exists"
+                | "pluck"
+                | "value"
+                | "sum"
+                | "avg"
+                | "min"
+                | "max"
+                | "paginate"
         )
 }
 
@@ -296,8 +306,7 @@ impl Checker<'_> {
         };
         if root != "features"
             || rest.is_empty()
-            || (target.id == self.package.id
-                && self.feature.as_deref() == Some(feature.as_str()))
+            || (target.id == self.package.id && self.feature.as_deref() == Some(feature.as_str()))
         {
             return;
         }
@@ -938,8 +947,14 @@ mod tests {
         })).unwrap();
         let (catalog, findings) = Catalog::build(&metadata);
         assert!(findings.is_empty(), "{findings:?}");
-        let app = metadata.members().find(|package| package.id == "app").unwrap();
-        let billing = metadata.members().find(|package| package.id == "billing").unwrap();
+        let app = metadata
+            .members()
+            .find(|package| package.id == "app")
+            .unwrap();
+        let billing = metadata
+            .members()
+            .find(|package| package.id == "billing")
+            .unwrap();
         let billing_files = [(
             "src/lib.rs".into(),
             syn::parse_file(r#"use framework::prelude::*; use framework::model::model; #[model(table = "invoices")] pub struct Invoice {}"#).unwrap(),
