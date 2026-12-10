@@ -1,5 +1,8 @@
 use crate::scope::{Scope, canonical_modules, module_path};
-use std::{collections::{BTreeMap, BTreeSet}, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 use syn::{Expr, Item, Lit, Pat, Stmt, UseTree, visit::Visit};
 
 fn literal(expression: &Expr) -> Option<String> {
@@ -160,15 +163,30 @@ impl Constants {
                             .insert(
                                 name.clone(),
                                 Helper {
-                                    parameters: function.sig.inputs.iter().map(|argument| {
-                                        let syn::FnArg::Typed(argument) = argument else { return None };
-                                        let Pat::Ident(binding) = &*argument.pat else { return None };
-                                        let name = binding.ident.to_string();
-                                        if binding.mutability.is_some() || binding.by_ref.is_some() || binding.subpat.is_some() || local.bindings.get(&name) != Some(&1) || local.imports.contains(&name) || !string_type(&argument.ty) {
-                                            return None;
-                                        }
-                                        Some(name)
-                                    }).collect(),
+                                    parameters: function
+                                        .sig
+                                        .inputs
+                                        .iter()
+                                        .map(|argument| {
+                                            let syn::FnArg::Typed(argument) = argument else {
+                                                return None;
+                                            };
+                                            let Pat::Ident(binding) = &*argument.pat else {
+                                                return None;
+                                            };
+                                            let name = binding.ident.to_string();
+                                            if binding.mutability.is_some()
+                                                || binding.by_ref.is_some()
+                                                || binding.subpat.is_some()
+                                                || local.bindings.get(&name) != Some(&1)
+                                                || local.imports.contains(&name)
+                                                || !string_type(&argument.ty)
+                                            {
+                                                return None;
+                                            }
+                                            Some(name)
+                                        })
+                                        .collect(),
                                     body: expression.clone(),
                                     names: local,
                                 },
@@ -204,8 +222,12 @@ impl Constants {
 
 fn string_type(ty: &syn::Type) -> bool {
     match ty {
-        syn::Type::Reference(reference) if reference.mutability.is_none() => string_type(&reference.elem),
-        syn::Type::Path(path) if path.qself.is_none() => path.path.is_ident("str") || path.path.is_ident("String"),
+        syn::Type::Reference(reference) if reference.mutability.is_none() => {
+            string_type(&reference.elem)
+        }
+        syn::Type::Path(path) if path.qself.is_none() => {
+            path.path.is_ident("str") || path.path.is_ident("String")
+        }
         _ => false,
     }
 }
@@ -219,7 +241,10 @@ pub struct Catalog {
 impl Catalog {
     pub fn build(files: &[(String, syn::File)]) -> Self {
         Self {
-            files: files.iter().map(|(relative, file)| (relative.clone(), Constants::build(file, relative))).collect(),
+            files: files
+                .iter()
+                .map(|(relative, file)| (relative.clone(), Constants::build(file, relative)))
+                .collect(),
             modules: canonical_modules(files),
         }
     }
@@ -262,7 +287,17 @@ fn resolve(
         return None;
     }
     let constants = catalog.files.get(relative)?;
-    let next = |expression: &Expr| resolve(expression, catalog, relative, names, keys, direct, depth - 1);
+    let next = |expression: &Expr| {
+        resolve(
+            expression,
+            catalog,
+            relative,
+            names,
+            keys,
+            direct,
+            depth - 1,
+        )
+    };
     match expression {
         Expr::Paren(value) => return next(&value.expr),
         Expr::Group(value) => return next(&value.expr),
@@ -319,7 +354,15 @@ fn resolve(
                     bindings.insert(parameter.clone(), resources);
                 }
             }
-            return resolve(&helper.body, catalog, target, &helper.names, &bindings, direct, depth - 1);
+            return resolve(
+                &helper.body,
+                catalog,
+                target,
+                &helper.names,
+                &bindings,
+                direct,
+                depth - 1,
+            );
         }
         Expr::Macro(value) => {
             if names.opaque || constants.opaque || names.imports.contains("format") {

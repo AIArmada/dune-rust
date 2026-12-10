@@ -131,7 +131,11 @@ impl Scope {
             let import = import.as_ref()?;
             let mut resolved = self.qualified(import).or_else(|| {
                 self.modules.contains(import.first()?).then(|| {
-                    self.module.iter().cloned().chain(import.iter().cloned()).collect()
+                    self.module
+                        .iter()
+                        .cloned()
+                        .chain(import.iter().cloned())
+                        .collect()
                 })
             })?;
             resolved.extend(rest.iter().cloned());
@@ -166,7 +170,10 @@ impl Scope {
 }
 
 pub fn canonical_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>, String> {
-    let by_path: BTreeMap<_, _> = files.iter().map(|(path, file)| (path.as_str(), file)).collect();
+    let by_path: BTreeMap<_, _> = files
+        .iter()
+        .map(|(path, file)| (path.as_str(), file))
+        .collect();
     let mut modules = BTreeMap::new();
     let root = if by_path.contains_key("src/lib.rs") {
         "src/lib.rs"
@@ -184,20 +191,29 @@ pub fn canonical_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>,
         let mut children = BTreeMap::<String, Option<&syn::ItemMod>>::new();
         for item in &file.items {
             let Item::Mod(item) = item else { continue };
-            children.entry(item.ident.to_string()).and_modify(|entry| *entry = None).or_insert(Some(item));
+            children
+                .entry(item.ident.to_string())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(item));
         }
         for (name, item) in children {
             let Some(item) = item else { continue };
-            if item.content.is_some() || item.attrs.iter().any(|attr| {
-                attr.path().is_ident("path") || attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr")
-            }) {
+            if item.content.is_some()
+                || item.attrs.iter().any(|attr| {
+                    attr.path().is_ident("path")
+                        || attr.path().is_ident("cfg")
+                        || attr.path().is_ident("cfg_attr")
+                })
+            {
                 continue;
             }
             let mut child = module.clone();
             child.push(name);
             let stem = format!("src/{}", child.join("/"));
             let candidates = [format!("{stem}.rs"), format!("{stem}/mod.rs")];
-            let mut found = candidates.into_iter().filter(|candidate| by_path.contains_key(candidate.as_str()));
+            let mut found = candidates
+                .into_iter()
+                .filter(|candidate| by_path.contains_key(candidate.as_str()));
             if let Some(path) = found.next()
                 && found.next().is_none()
             {

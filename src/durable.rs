@@ -1024,8 +1024,12 @@ fn inspect_with_catalog(
             let previous_scope = std::mem::replace(&mut checker.model_scope, scope);
             checker.instances =
                 crate::orm::InstanceBindings::build(function, models, &checker.model_scope);
-            checker.redis_inputs =
-                crate::redis_inputs::Inputs::build(function, redis_catalog, relative, Checker::redis_resource);
+            checker.redis_inputs = crate::redis_inputs::Inputs::build(
+                function,
+                redis_catalog,
+                relative,
+                Checker::redis_resource,
+            );
             for statement in &function.block.stmts {
                 checker.visit_stmt(statement);
                 checker.redis_inputs.activate(statement);
@@ -1067,7 +1071,10 @@ fn inspect(
     transaction: &dyn Fn(Option<&str>) -> bool,
     models: &crate::orm::Models,
 ) -> BTreeSet<String> {
-    let catalog = std::rc::Rc::new(crate::redis_inputs::Catalog::build(&[(relative.into(), file.clone())]));
+    let catalog = std::rc::Rc::new(crate::redis_inputs::Catalog::build(&[(
+        relative.into(),
+        file.clone(),
+    )]));
     inspect_with_catalog(file, relative, allowed, transaction, models, &catalog)
 }
 
@@ -1166,7 +1173,9 @@ mod tests {
             inspect_with_catalog(
                 &files[2].1,
                 "src/actions.rs",
-                &|target, writer| target == "redis-prefix:rooms" && writer == Some("src/actions.rs#issue"),
+                &|target, writer| {
+                    target == "redis-prefix:rooms" && writer == Some("src/actions.rs#issue")
+                },
                 &|_| false,
                 &crate::orm::Models::default(),
                 &catalog,
@@ -1176,7 +1185,14 @@ mod tests {
         let writer = r#"use crate::keys; async fn issue() { let key = keys::identity(format!("{}:party:1", keys::namespace())); redis::del(key).await?; }"#;
         assert!(check(helper, writer, "mod keys; mod actions;").is_empty());
         assert!(!check(helper, writer, "mod actions;").is_empty());
-        assert!(!check(helper, writer, "#[path = \"different.rs\"] mod keys; mod actions;").is_empty());
+        assert!(
+            !check(
+                helper,
+                writer,
+                "#[path = \"different.rs\"] mod keys; mod actions;"
+            )
+            .is_empty()
+        );
         assert!(!check(helper, writer, "#[cfg(any())] mod keys; mod actions;").is_empty());
         let shadow = r#"use crate::keys; async fn issue() { let keys = other; redis::del(keys::namespace()).await?; }"#;
         assert!(!check(helper, shadow, "mod keys; mod actions;").is_empty());

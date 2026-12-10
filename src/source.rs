@@ -496,7 +496,9 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                     package.name
                 ));
             }
-            for finding in crate::durable::check(&file, &relative, package, catalog, &models, &redis_catalog) {
+            for finding in
+                crate::durable::check(&file, &relative, package, catalog, &models, &redis_catalog)
+            {
                 if let Some((rule, message)) = finding.split_once(": ") {
                     findings.push(format!("{rule}: {}:{relative}: {message}", package.name));
                 }
