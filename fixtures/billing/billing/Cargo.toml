@@ -7,7 +7,6 @@ edition = "2024"
 billing-api = { path = "../billing-api" }
 
 [package.metadata.dune]
-schema = 1
-role = "feature"
-feature = "billing"
+schema = 2
+role = "package"
 owns = ["table:invoices"]

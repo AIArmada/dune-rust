@@ -379,16 +379,13 @@ fn scan(
             .and_then(|source| syn::parse_file(&source).map_err(|error| error.to_string()))
         {
             Ok(file) => {
-                let (mut attributes, references) = inspect_file(&file);
-                if let Some((package, catalog, package_root)) = context.runtime {
+                let (attributes, references) = inspect_file(&file);
+                if let Some((_, _, package_root)) = context.runtime {
                     let relative = crate::paths::relative_to(package_root, path)
                         .unwrap_or_else(|_| path.to_owned())
                         .to_string_lossy()
                         .replace('\\', "/");
                     runtime_files.push((relative, file.clone()));
-                    if catalog.is_api(package) {
-                        attributes.extend(crate::api::signatures(&file));
-                    }
                 }
                 match custom_modules(&file, path, context) {
                     Ok(modules) => {
@@ -427,11 +424,21 @@ fn scan(
     }
 }
 
-pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
+pub fn check(
+    metadata: &Metadata,
+    catalog: &Catalog,
+) -> (Vec<String>, Vec<crate::ownership::Evidence>) {
     let mut findings = Vec::new();
+    let mut evidence = Vec::new();
+    let mut inventories = BTreeMap::new();
     let generated = match generated_directories(metadata, catalog) {
         Ok(directories) => directories,
-        Err(error) => return vec![format!("source-safety: generated Cargo output: {error}")],
+        Err(error) => {
+            return (
+                vec![format!("source-safety: generated Cargo output: {error}")],
+                evidence,
+            );
+        }
     };
     for package in metadata.members() {
         let mut visited = BTreeSet::new();
@@ -459,7 +466,15 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
         let mut runtime_files = Vec::new();
         let out = generated.get(&package.id).map(PathBuf::as_path);
         let declared = catalog.generated_sources(package);
-        for directory in ["src", "tests", "examples", "benches"] {
+        for directory in [
+            "src",
+            "tests",
+            "examples",
+            "benches",
+            "database/migrations",
+            "database/factories",
+            "database/seeders",
+        ] {
             let path = root.join(directory);
             match fs::symlink_metadata(&path) {
                 Ok(_) => {
@@ -551,44 +566,37 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             }
         }
         if catalog.runtime_governed(package) {
-            findings.extend(crate::migrations::check(
-                root,
-                package,
-                catalog,
-                &runtime_files,
-            ));
-        }
-        let (models, model_findings) = crate::orm::Models::build(&runtime_files, |resource| {
-            catalog.owns_resource(package, resource)
-        });
-        findings.extend(
-            model_findings
-                .into_iter()
-                .map(|finding| format!("model-owner: {}: {finding}", package.name)),
-        );
-        let redis_catalog = crate::durable::redis_catalog(&runtime_files);
-        for (relative, file) in runtime_files {
-            for finding in crate::native_policy::check(&file, &relative) {
-                findings.push(format!(
-                    "native-policy: {}:{relative}: {finding}",
-                    package.name
-                ));
-            }
-            for finding in
-                crate::durable::check(&file, &relative, package, catalog, &models, &redis_catalog)
-            {
-                if let Some((rule, message)) = finding.split_once(": ") {
-                    findings.push(format!("{rule}: {}:{relative}: {message}", package.name));
-                } else {
-                    findings.push(format!(
-                        "source-safety: {}:{relative}: malformed durable diagnostic: {finding}",
-                        package.name
-                    ));
-                }
-            }
+            inventories.insert(package.id.clone(), runtime_files);
         }
     }
-    findings
+    let workspace_modules = inventories
+        .iter()
+        .map(|(id, files)| (id.clone(), crate::scope::boundary_modules(files)))
+        .collect();
+    let workspace_models = metadata
+        .members()
+        .filter_map(|package| {
+            inventories.get(&package.id).map(|files| {
+                (
+                    package.id.clone(),
+                    crate::ownership::models(files, &metadata.native_aliases(package)),
+                )
+            })
+        })
+        .collect();
+    for package in metadata.members() {
+        if let Some(files) = inventories.get(&package.id) {
+            evidence.extend(crate::ownership::check(
+                metadata,
+                package,
+                catalog,
+                files,
+                &workspace_modules,
+                &workspace_models,
+            ));
+        }
+    }
+    (findings, evidence)
 }
 
 #[cfg(test)]

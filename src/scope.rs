@@ -8,6 +8,7 @@ pub struct Scope {
     modules: BTreeSet<String>,
     shadowed: BTreeSet<String>,
     opaque: bool,
+    native_aliases: BTreeSet<String>,
 }
 
 pub fn module_path(relative: &str) -> Option<Vec<String>> {
@@ -28,15 +29,17 @@ impl Scope {
         }
     }
 
-    pub fn build(file: &syn::File, relative: &str) -> Self {
+    pub fn build(file: &syn::File, relative: &str, aliases: &BTreeSet<String>) -> Self {
         let Some(module) = module_path(relative) else {
             return Self {
                 opaque: true,
+                native_aliases: aliases.clone(),
                 ..Self::default()
             };
         };
         let mut scope = Self {
             module,
+            native_aliases: aliases.clone(),
             ..Self::default()
         };
         for item in &file.items {
@@ -95,7 +98,10 @@ impl Scope {
                 }
                 self.record(rename.rename.to_string(), path);
             }
-            syn::UseTree::Glob(_) if prefix.as_slice() == ["laravel", "prelude"] => {}
+            syn::UseTree::Glob(_)
+                if prefix.len() == 2
+                    && self.native_aliases.contains(&prefix[0])
+                    && prefix[1] == "prelude" => {}
             syn::UseTree::Glob(_) => self.opaque = true,
         }
     }
@@ -130,7 +136,7 @@ impl Scope {
     }
 
     pub fn resolve(&self, path: &syn::Path) -> Option<Vec<String>> {
-        if self.opaque || path.leading_colon.is_some() {
+        if path.leading_colon.is_some() {
             return None;
         }
         let parts: Vec<_> = path
@@ -143,6 +149,9 @@ impl Scope {
         }
         if let Some(qualified) = self.qualified(&parts) {
             return Some(qualified);
+        }
+        if self.opaque {
+            return None;
         }
         let (first, rest) = parts.split_first()?;
         if let Some(import) = self.imports.get(first) {
@@ -165,44 +174,65 @@ impl Scope {
         Some(self.module.iter().cloned().chain(parts).collect())
     }
 
-    pub fn native_model_member(&self, path: &syn::Path, name: &str) -> bool {
-        if self.opaque {
-            return false;
-        }
+    pub fn external(&self, path: &syn::Path) -> Option<Vec<String>> {
         let parts: Vec<_> = path
             .segments
             .iter()
             .map(|part| part.ident.to_string())
             .collect();
-        let Some((first, rest)) = parts.split_first() else {
-            return false;
-        };
-        if self.shadowed.contains(first) {
-            return false;
+        let (first, rest) = parts.split_first()?;
+        if self.shadowed.contains(first)
+            || self.modules.contains(first)
+            || matches!(first.as_str(), "crate" | "super" | "self")
+        {
+            return None;
         }
-        if parts == ["laravel", "model", name] {
-            return !self.imports.contains_key(first) && !self.modules.contains(first);
+        if let Some(import) = self.imports.get(first) {
+            let import = import.as_ref()?;
+            if self.opaque || matches!(import.first()?.as_str(), "crate" | "super" | "self") {
+                return None;
+            }
+            return Some(import.iter().cloned().chain(rest.iter().cloned()).collect());
         }
-        let Some(Some(imported)) = self.imports.get(first) else {
-            return false;
-        };
-        imported
-            .iter()
-            .chain(rest)
-            .map(String::as_str)
-            .eq(["laravel", "model", name])
+        if self.opaque && path.leading_colon.is_none() {
+            return None;
+        }
+        Some(parts)
     }
 
-    pub fn direct_imports(&self) -> Vec<(Vec<String>, Vec<String>)> {
-        self.imports
-            .keys()
-            .filter_map(|name| {
-                let target = self.resolve(&syn::parse_str(name).ok()?)?;
-                let mut alias = self.module.clone();
-                alias.push(name.clone());
-                (alias != target).then_some((alias, target))
-            })
-            .collect()
+    pub fn native(&self, path: &syn::Path) -> Option<Vec<String>> {
+        let parts: Vec<_> = path
+            .segments
+            .iter()
+            .map(|part| part.ident.to_string())
+            .collect();
+        let (first, rest) = parts.split_first()?;
+        if self.shadowed.contains(first) {
+            return None;
+        }
+        if self.native_aliases.contains(first)
+            && !self.imports.contains_key(first)
+            && !self.modules.contains(first)
+        {
+            return Some(
+                std::iter::once("laravel".into())
+                    .chain(rest.iter().cloned())
+                    .collect(),
+            );
+        }
+        if self.opaque || path.leading_colon.is_some() {
+            return None;
+        }
+        let imported = self.imports.get(first)?.as_ref()?;
+        if !self.native_aliases.contains(imported.first()?) {
+            return None;
+        }
+        Some(
+            std::iter::once("laravel".into())
+                .chain(imported.iter().skip(1).cloned())
+                .chain(rest.iter().cloned())
+                .collect(),
+        )
     }
 
     pub fn for_function(&self, function: &syn::ItemFn) -> Self {
@@ -284,4 +314,80 @@ pub fn canonical_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>,
         }
     }
     modules
+}
+
+pub fn boundary_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>, String> {
+    let mut modules = canonical_modules(files);
+    let by_path: BTreeMap<_, _> = files
+        .iter()
+        .map(|(path, file)| (path.as_str(), file))
+        .collect();
+    let roots: Vec<_> = modules
+        .iter()
+        .filter(|(module, _)| module.len() == 2 && module[0] == "features")
+        .map(|(module, path)| (module.clone(), path.clone()))
+        .collect();
+    for (module, path) in roots {
+        let Some(file) = by_path.get(path.as_str()) else {
+            continue;
+        };
+        for item in &file.items {
+            let (name, attrs) = match item {
+                Item::Fn(item) => (&item.sig.ident, &item.attrs),
+                Item::Struct(item) => (&item.ident, &item.attrs),
+                Item::Enum(item) => (&item.ident, &item.attrs),
+                Item::Trait(item) => (&item.ident, &item.attrs),
+                Item::Type(item) => (&item.ident, &item.attrs),
+                Item::Const(item) => (&item.ident, &item.attrs),
+                Item::Static(item) => (&item.ident, &item.attrs),
+                _ => continue,
+            };
+            if attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
+            {
+                continue;
+            }
+            let mut identity = module.clone();
+            identity.push(name.to_string());
+            modules.entry(identity).or_insert_with(|| path.clone());
+        }
+    }
+    modules
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_target_preserves_explicit_native_aliases() {
+        let file = syn::parse_file("").unwrap();
+        let aliases = BTreeSet::from(["framework".to_owned()]);
+        let scope = Scope::build(&file, "app/main.rs", &aliases);
+        let path = syn::parse_str("framework::db::table").unwrap();
+        assert_eq!(scope.native(&path).unwrap(), ["laravel", "db", "table"]);
+    }
+
+    #[test]
+    fn feature_root_items_are_resolved_without_guessing_missing_modules() {
+        let files = [
+            ("src/lib.rs", "mod features;"),
+            ("src/features/mod.rs", "mod catalog;"),
+            ("src/features/catalog/mod.rs", "pub fn games() {}"),
+        ]
+        .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
+        let modules = boundary_modules(&files);
+        assert_eq!(
+            modules
+                .get(&vec!["features".into(), "catalog".into(), "games".into()])
+                .map(String::as_str),
+            Some("src/features/catalog/mod.rs")
+        );
+        assert!(!modules.contains_key(&vec![
+            "features".into(),
+            "catalog".into(),
+            "missing".into()
+        ]));
+    }
 }

@@ -91,7 +91,7 @@ jobs:
           cargo +stable fmt --all -- --check
           cargo +stable clippy --locked --all-targets --all-features -- -D warnings
           cargo +stable test --locked --all-features
-          cargo +stable run --locked --bin cargo-dune -- check --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- architecture --manifest-path fixtures/billing/Cargo.toml
           cargo +stable test --locked --manifest-path fixtures/billing/Cargo.toml --workspace --all-features
           cargo +stable install --locked --path . --root target/platform-install
           $binary = if ($IsWindows) { "target/platform-install/bin/cargo-dune.exe" } else { "target/platform-install/bin/cargo-dune" }

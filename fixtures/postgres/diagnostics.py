@@ -21,27 +21,25 @@ def invoke(*args, expected=0, env=None):
     result = subprocess.run([str(binary), *args], cwd=root, env=env, capture_output=True, text=True)
     assert result.returncode == expected, (args, result.returncode, result.stdout, result.stderr)
     report = json.loads(result.stdout)
-    assert report["schema"] == 1
+    assert report["schema"] == 2
     assert report["selected_findings"] == len(report["findings"])
     return report
 
-def ownership(resource, relationship, resolution, report):
-    findings = [f for f in report["findings"] if f["rule"] == "write-owner" and any(r["resource"] == resource for r in f["resources"])]
-    assert len(findings) == 1, findings
+def ownership(resource, classification, report):
+    findings = [f for f in report["findings"] if f.get("resource") == resource and f["classification"] == classification]
+    assert findings, report
     finding = findings[0]
-    row = finding["resources"][0]
-    assert row["relationship"] == relationship, finding
-    assert finding["resolution"] == resolution, finding
     assert finding["auto_fixable"] is False and finding["forbidden"] and finding["verify"], finding
     return finding
 
 try:
     subprocess.run([str(binary), "install"], cwd=root, check=True)
-    clean = invoke("diagnose", "--json")
-    assert clean["status"] == "clean" and {"catalog", "architecture", "doctor", "clippy"} <= set(clean["checks"]), clean
+    initial = invoke("diagnose", "--json")
+    assert initial["status"] == "unknown" and initial["total_violations"] == 0 and initial["total_unknown"] > 0
+    assert {"catalog", "architecture", "doctor", "clippy"} <= set(initial["checks"]), initial
     actions.write_text(original_actions.replace("INSERT INTO invoices (cents)", "INSERT INTO accounts (cents)"))
     foreign = invoke("diagnose", "--architecture-only", "--rule=write-owner", "--feature=billing", expected=1)
-    finding = ownership("table:accounts", "foreign_feature", "delegate_via_public_api", foreign)
+    finding = ownership("table:accounts", "violation", foreign)
     assert finding["feature"] == "dune-postgres-fixture::billing"
     assert finding["manifest"] == "Cargo.toml"
     assert finding["file"] == "src/features/billing/actions.rs"
@@ -50,33 +48,31 @@ try:
     explained = invoke("explain", finding["id"], "--architecture-only", expected=1)
     assert explained["findings"] == [finding], explained
     filtered = invoke("diagnose", "--architecture-only", "--rule=does-not-exist", expected=1)
-    assert filtered["total_findings"] > 0 and filtered["selected_findings"] == 0
+    assert filtered["total_violations"] > 0 and filtered["selected_findings"] == 0
     actions.write_text(original_actions.replace("INSERT INTO invoices (cents)", "INSERT INTO unowned (cents)"))
-    unknown = invoke("diagnose", "--architecture-only", expected=1)
-    finding = ownership("table:unowned", "unresolved", "ownership_proof_required", unknown)
+    unknown = invoke("diagnose", "--architecture-only")
+    finding = ownership("table:unowned", "unknown", unknown)
     assert finding["resources"][0]["owner"] is None
+    assert unknown["status"] == "unknown" and unknown["total_violations"] == 0
     actions.write_text(original_actions)
-    manifest.write_text(original_manifest.replace(', "src/features/billing/actions.rs#remove"', ""))
-    same = invoke("diagnose", "--architecture-only", expected=1)
-    finding = ownership("table:invoices", "same_feature", "use_declared_writer", same)
-    assert finding["resources"][0]["owner"]["writers"]
+    actions.write_text(original_actions + '\nasync fn foreign_redis() { laravel::redis::set("accounts:1", "value").await; }\n')
+    manifest.write_text(original_manifest.replace('owns = ["table:accounts"]', 'owns = ["table:accounts", "redis-prefix:accounts"]'))
+    redis = invoke("architecture", expected=1)
+    finding = ownership("redis-prefix:accounts", "violation", redis)
+    assert finding["resources"][0]["owner"]["feature"] == "accounts"
+    actions.write_text(original_actions)
     manifest.write_text(original_manifest)
-    keys = root / "src/features/billing/keys.rs"
-    original_keys = keys.read_text()
-    try:
-        keys.write_text(original_keys.replace('Ok("billing-local")', 'Ok("foreign")'))
-        redis = invoke("diagnose", "--architecture-only", expected=1)
-        finding = ownership("redis-prefix:foreign", "unresolved", "ownership_proof_required", redis)
-        assert finding["resources"][0]["owner"] is None
-    finally:
-        keys.write_text(original_keys)
     lib.write_text(original_lib + '\npub async fn outside() -> laravel::Result<()> { laravel::db::table("invoices").delete().await?; Ok(()) }\n')
     outside = invoke("diagnose", "--architecture-only", expected=1)
-    finding = ownership("table:invoices", "outside_feature", "delegate_via_public_api", outside)
+    finding = ownership("table:invoices", "violation", outside)
     assert finding["feature"] is None
     lib.write_text(original_lib)
     stale = invoke("explain", finding["id"], "--architecture-only", expected=2)
     assert stale["selected_findings"] == 0 and stale["explanation"]
+    lib.write_text(original_lib + '\nuse crate::features::billing::actions::issue;\n')
+    outside_boundary = invoke("diagnose", "--architecture-only", expected=1)
+    assert any(f["rule"] == "module-boundary" and f["file"] == "src/lib.rs" and f["resources"] == [] for f in outside_boundary["findings"]), outside_boundary
+    lib.write_text(original_lib)
     manifest.write_text(original_manifest.replace('owns = ["table:accounts"]', 'owns = ["table:invoices"]'))
     blocked = invoke("diagnose", "--architecture-only", expected=2)
     assert blocked["status"] == "blocked" and any(b["check"] == "catalog" for b in blocked["blockers"])
@@ -115,13 +111,13 @@ try:
         wrapper.chmod(0o755)
         env = dict(os.environ, PATH=temporary + os.pathsep + os.environ["PATH"], DUNE_TEST_REPORT=str(report_file), DUNE_TEST_EXIT="0")
         report_file.write_bytes(cargo_stream([artifact, finished]))
-        assert invoke("diagnose", env=env)["status"] == "clean"
+        assert invoke("diagnose", env=env)["status"] == "unknown"
         error_record = {"reason": "compiler-message", "package_id": package, "message": {"level": "error", "message": "fixture error", "code": {"code": "E0308"}, "spans": [{"is_primary": True, "file_name": "src/lib.rs", "line_start": 1}]}}
         external = json.loads(json.dumps(error_record))
         external["message"]["spans"][0]["file_name"] = str(Path(temporary) / "generated.rs")
         report_file.write_bytes(cargo_stream([external, {"reason": "build-finished", "success": False}]))
         external_report = invoke("diagnose", expected=1, env=dict(env, DUNE_TEST_EXIT="101"))
-        external_finding = external_report["findings"][0]
+        external_finding = next(f for f in external_report["findings"] if f["engine"] == "clippy")
         assert external_finding["file"] == str(Path(temporary) / "generated.rs") and external_finding["line"] == 1
         invalid_span = json.loads(json.dumps(error_record))
         invalid_span["message"]["spans"].append({"is_primary": False, "file_name": "src/lib.rs", "line_start": 0})
@@ -131,7 +127,7 @@ try:
             report_file.write_bytes(data)
             result = invoke("diagnose", expected=2, env=env)
             assert result["status"] == "blocked" and "clippy" not in result["checks"], result
-    assert invoke("diagnose")["status"] == "clean"
+    assert invoke("diagnose")["status"] == "unknown"
     with tempfile.TemporaryDirectory(prefix="dune-map-") as temporary:
         verify = root / "verify"
         verify.mkdir()

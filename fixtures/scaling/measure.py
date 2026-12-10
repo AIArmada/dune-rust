@@ -29,7 +29,7 @@ def make_workspace(root, count):
         (package / "Cargo.toml").write_text(
             f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2024"\n'
             + dependency
-            + '\n[package.metadata.dune]\nschema = 1\nrole = "package"\n'
+            + '\n[package.metadata.dune]\nschema = 2\nrole = "package"\n'
             + f'\n[package.metadata.dune.features.billing]\nowns = ["table:{name}"]\n'
         )
         (package / "src/lib.rs").write_text("mod features;\n")
@@ -55,12 +55,12 @@ with tempfile.TemporaryDirectory(prefix="dune-scale-") as temporary:
             manifest = root / names[-1] / "Cargo.toml"
             original = manifest.read_text()
             manifest.write_text(original.replace(f"table:{names[-1]}", f"table:{names[0]}"))
-            invalid = invoke([str(binary), "check", "--json"], root, check=False)
+            invalid = invoke([str(binary), "architecture", "--json"], root, check=False)
             assert invalid.returncode != 0
-            diagnostics = json.loads(invalid.stdout)["diagnostics"]
-            assert any(d["rule"] == "resource-owner" for d in diagnostics)
+            report = json.loads(invalid.stdout)
+            assert any("resource-owner:" in b["message"] for b in report["blockers"])
             manifest.write_text(original)
-            restored = invoke([str(binary), "check", "--json"], root)
-            assert json.loads(restored.stdout)["diagnostics"] == []
+            restored = invoke([str(binary), "architecture", "--json"], root)
+            assert json.loads(restored.stdout)["findings"] == []
         results.append({"members": count, "samples": samples})
     print(json.dumps({"revision": os.environ.get("GITHUB_SHA"), "scope": "synthetic local Cargo workspace; fresh source tree then repeated full checks; OS caches not controlled", "results": results}, indent=2))

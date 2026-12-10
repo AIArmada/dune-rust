@@ -17,11 +17,11 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Format
         run: cargo +stable fmt --all -- --check
-      - name: Minimal feature build
+      - name: Development CLI dependency isolation
         run: |
-          cargo +stable check --locked --no-default-features
-          cargo +stable tree --locked --no-default-features --edges normal,build > target/minimal-graph.txt
-          if grep -q 'tokio-postgres v' target/minimal-graph.txt; then exit 1; fi
+          cargo +stable check --locked
+          cargo +stable tree --locked --edges normal,build > target/tooling-graph.txt
+          if grep -Eq 'laravel-rust v|tokio-postgres v' target/tooling-graph.txt; then exit 1; fi
       - name: Clippy
         run: cargo +stable clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Test
@@ -44,7 +44,7 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- tests:shard target/dune/inventory.json 2/2 target/dune/shard-2.json --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- tests:reconcile target/dune/inventory.json target/dune/shard-1.json target/dune/shard-2.json --manifest-path fixtures/billing/Cargo.toml
       - name: Root architecture check
-        run: cargo +stable run --locked --bin cargo-dune -- check
+        run: cargo +stable run --locked --bin cargo-dune -- architecture
       - name: Architecture benchmark
         run: cargo +stable run --locked --bin cargo-dune -- benchmark 5 --manifest-path fixtures/billing/Cargo.toml
       - name: Agent evaluation harness smoke
@@ -56,20 +56,20 @@ jobs:
           git clone --no-checkout https://github.com/AIArmada/games.git target/games-adoption
           git -C target/games-adoption checkout --detach 1f5d2b31c2fb4741358bf2971c4c6818d5bf197b
           set +e
-          cargo +stable run --locked --bin cargo-dune -- check --json --manifest-path target/games-adoption/Cargo.toml > target/games-adoption-diagnostics.json
+          cargo +stable run --locked --bin cargo-dune -- architecture --json --manifest-path target/games-adoption/Cargo.toml > target/games-adoption-diagnostics.json
           status=$?
           set -e
           test "$status" -ne 0
-          python3 -c 'import json; data=json.load(open("target/games-adoption-diagnostics.json")); assert any(x["rule"] == "manifest" for x in data["diagnostics"]); print(json.dumps(data, indent=2))'
+          python3 -c 'import json; data=json.load(open("target/games-adoption-diagnostics.json")); assert any(b["check"] == "catalog" for b in data["blockers"]); print(json.dumps(data, indent=2))'
           test -z "$(git -C target/games-adoption status --porcelain --untracked-files=all)"
           mkdir target/games-adoption-overlay
           git -C target/games-adoption archive HEAD | tar -x -C target/games-adoption-overlay
           cat fixtures/games/overlay.toml >> target/games-adoption-overlay/Cargo.toml
           set +e
-          cargo +stable run --locked --bin cargo-dune -- check --json --manifest-path target/games-adoption-overlay/Cargo.toml > target/games-overlay-diagnostics.json
+          cargo +stable run --locked --bin cargo-dune -- architecture --json --manifest-path target/games-adoption-overlay/Cargo.toml > target/games-overlay-diagnostics.json
           status=$?
           set -e
-          test "$status" -ne 0
+          test "$status" -eq 0
           python3 fixtures/games/verify-overlay.py target/games-overlay-diagnostics.json
           test -z "$(git -C target/games-adoption status --porcelain --untracked-files=all)"
       - name: Consumer smoke
@@ -80,7 +80,7 @@ jobs:
           cargo +stable run --locked --bin cargo-dune -- diagnose --json --manifest-path fixtures/billing/Cargo.toml > target/billing-diagnose.json
           python3 -c 'import json; r=json.load(open("target/billing-diagnose.json")); assert r["status"] == "clean" and {"catalog", "architecture", "doctor", "clippy"} <= set(r["checks"])'
           python3 fixtures/billing/diagnostics.py target/debug/cargo-dune
-          cargo +stable run --locked --bin cargo-dune -- check --manifest-path fixtures/billing/Cargo.toml
+          cargo +stable run --locked --bin cargo-dune -- architecture --manifest-path fixtures/billing/Cargo.toml
           cargo +stable run --locked --bin cargo-dune -- inventory table:invoices --manifest-path fixtures/billing/Cargo.toml
           printf '%s\n' 'obsolete skill' > fixtures/billing/.agents/skills/dune-development/references/obsolete.md
           if cargo +stable run --locked --bin cargo-dune -- ci --manifest-path fixtures/billing/Cargo.toml > target/consumer-drift.log 2>&1; then exit 1; fi
