@@ -69,6 +69,10 @@ try:
     lib.write_text(original_lib)
     stale = invoke("explain", finding["id"], "--architecture-only", expected=2)
     assert stale["selected_findings"] == 0 and stale["explanation"]
+    lib.write_text(original_lib + '\nuse crate::features::billing::actions::issue;\n')
+    outside_boundary = invoke("diagnose", "--architecture-only", expected=1)
+    assert any(f["rule"] == "module-boundary" and f["file"] == "src/lib.rs" and f["resources"] == [] for f in outside_boundary["findings"]), outside_boundary
+    lib.write_text(original_lib)
     manifest.write_text(original_manifest.replace('owns = ["table:accounts"]', 'owns = ["table:invoices"]'))
     blocked = invoke("diagnose", "--architecture-only", expected=2)
     assert blocked["status"] == "blocked" and any(b["check"] == "catalog" for b in blocked["blockers"])
