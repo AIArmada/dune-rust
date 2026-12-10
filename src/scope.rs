@@ -316,7 +316,6 @@ pub fn canonical_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>,
     modules
 }
 
-
 pub fn boundary_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>, String> {
     let mut modules = canonical_modules(files);
     let by_path: BTreeMap<_, _> = files
@@ -343,9 +342,10 @@ pub fn boundary_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>, 
                 Item::Static(item) => (&item.ident, &item.attrs),
                 _ => continue,
             };
-            if attrs.iter().any(|attr| {
-                attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr")
-            }) {
+            if attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
+            {
                 continue;
             }
             let mut identity = module.clone();
@@ -366,10 +366,7 @@ mod tests {
         let aliases = BTreeSet::from(["framework".to_owned()]);
         let scope = Scope::build(&file, "app/main.rs", &aliases);
         let path = syn::parse_str("framework::db::table").unwrap();
-        assert_eq!(
-            scope.native(&path).unwrap(),
-            ["laravel", "db", "table"]
-        );
+        assert_eq!(scope.native(&path).unwrap(), ["laravel", "db", "table"]);
     }
 
     #[test]
@@ -382,9 +379,15 @@ mod tests {
         .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
         let modules = boundary_modules(&files);
         assert_eq!(
-            modules.get(&vec!["features".into(), "catalog".into(), "games".into()]).map(String::as_str),
+            modules
+                .get(&vec!["features".into(), "catalog".into(), "games".into()])
+                .map(String::as_str),
             Some("src/features/catalog/mod.rs")
         );
-        assert!(!modules.contains_key(&vec!["features".into(), "catalog".into(), "missing".into()]));
+        assert!(!modules.contains_key(&vec![
+            "features".into(),
+            "catalog".into(),
+            "missing".into()
+        ]));
     }
 }
