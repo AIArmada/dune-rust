@@ -1,4 +1,4 @@
 mod actions;
-mod keys;
 pub(crate) mod api;
+mod keys;
 mod models;
