@@ -106,7 +106,59 @@ impl<'ast> Visit<'ast> for HelperControl {
     }
 }
 
+fn result_argument<'a>(expression: &'a Expr, variant: &str) -> Option<&'a Expr> {
+    let Expr::Call(call) = expression else {
+        return None;
+    };
+    let Expr::Path(path) = &*call.func else {
+        return None;
+    };
+    if path.qself.is_some() || !path.path.is_ident(variant) || call.args.len() != 1 {
+        return None;
+    }
+    call.args.first()
+}
+
+fn helper_expression(function: &syn::ItemFn) -> Option<(&Expr, bool)> {
+    let (tail, guards) = function.block.stmts.split_last()?;
+    let Stmt::Expr(tail, None) = tail else {
+        return None;
+    };
+    let syn::ReturnType::Type(_, ty) = &function.sig.output else {
+        return guards.is_empty().then_some((tail, false));
+    };
+    let is_result = matches!(&**ty, syn::Type::Path(path)
+        if path.qself.is_none()
+            && path.path.segments.len() == 2
+            && path.path.segments[0].ident == "laravel"
+            && path.path.segments[1].ident == "Result");
+    if !is_result {
+        return guards.is_empty().then_some((tail, false));
+    }
+    let success = result_argument(tail, "Ok")?;
+    for statement in guards {
+        let Stmt::Expr(Expr::If(guard), _) = statement else {
+            return None;
+        };
+        if guard.else_branch.is_some() || !guard.attrs.is_empty() {
+            return None;
+        }
+        let [Stmt::Expr(Expr::Return(ret), _)] = guard.then_branch.stmts.as_slice() else {
+            return None;
+        };
+        let failure = result_argument(ret.expr.as_deref()?, "Err")?;
+        let mut control = HelperControl::default();
+        control.visit_expr(&guard.cond);
+        control.visit_expr(failure);
+        if control.opaque {
+            return None;
+        }
+    }
+    Some((success, true))
+}
+
 struct Helper {
+    result: bool,
     parameters: Vec<Option<String>>,
     body: Expr,
     names: Names,
@@ -149,13 +201,18 @@ impl Constants {
                         && function.sig.abi.is_none()
                         && function.sig.generics.params.is_empty()
                         && function.sig.variadic.is_none()
-                        && let [Stmt::Expr(expression, None)] = function.block.stmts.as_slice()
+                        && let Some((expression, result)) = helper_expression(function)
                     {
                         let mut local = Names::default();
                         local.visit_item_fn(function);
                         let mut control = HelperControl::default();
                         control.visit_expr(expression);
-                        if control.opaque {
+                        if control.opaque
+                            || result
+                                && ["Ok", "Err", "laravel"].iter().any(|name| {
+                                    local.bindings.contains_key(*name) || local.imports.contains(*name)
+                                })
+                        {
                             names.imports.insert(name);
                             continue;
                         }
@@ -163,6 +220,7 @@ impl Constants {
                             .insert(
                                 name.clone(),
                                 Helper {
+                                    result,
                                     parameters: function
                                         .sig
                                         .inputs
@@ -210,7 +268,12 @@ impl Constants {
             }
         }
         scripts.retain(|name, _| !names.opaque && !names.imports.contains(name));
-        helpers.retain(|name, _| !names.opaque && !names.imports.contains(name));
+        let result_shadowed = ["Ok", "Err", "laravel"].iter().any(|name| {
+            names.imports.contains(*name) || helpers.contains_key(*name)
+        });
+        helpers.retain(|name, helper| {
+            !names.opaque && !names.imports.contains(name) && !(helper.result && result_shadowed)
+        });
         Self {
             scripts,
             helpers,
@@ -313,7 +376,10 @@ fn candidates(
                 function.vis,
                 syn::Visibility::Inherited | syn::Visibility::Restricted(_)
             ) || !function.attrs.is_empty()
-                || !function.sig.generics.params.is_empty()
+                || function.sig.generics.params.iter().any(|parameter| {
+                    matches!(parameter, syn::GenericParam::Type(ty)
+                        if ty.ident == "String" || ty.ident == "str")
+                })
                 || function.sig.unsafety.is_some()
                 || function.sig.abi.is_some()
             {

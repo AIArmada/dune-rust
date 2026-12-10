@@ -6,6 +6,7 @@ pub struct Scope {
     module: Vec<String>,
     imports: BTreeMap<String, Option<Vec<String>>>,
     modules: BTreeSet<String>,
+    shadowed: BTreeSet<String>,
     opaque: bool,
 }
 
@@ -136,6 +137,9 @@ impl Scope {
             .iter()
             .map(|part| part.ident.to_string())
             .collect();
+        if self.shadowed.contains(parts.first()?) {
+            return None;
+        }
         if let Some(qualified) = self.qualified(&parts) {
             return Some(qualified);
         }
@@ -174,22 +178,26 @@ impl Scope {
 
     pub fn for_function(&self, function: &syn::ItemFn) -> Self {
         #[derive(Default)]
-        struct LocalTypes(bool);
+        struct LocalTypes {
+            opaque: bool,
+            generics: BTreeSet<String>,
+        }
         impl<'ast> Visit<'ast> for LocalTypes {
             fn visit_item(&mut self, _: &'ast Item) {
-                self.0 = true;
+                self.opaque = true;
             }
 
             fn visit_generic_param(&mut self, parameter: &'ast syn::GenericParam) {
-                if matches!(parameter, syn::GenericParam::Type(_)) {
-                    self.0 = true;
+                if let syn::GenericParam::Type(ty) = parameter {
+                    self.generics.insert(ty.ident.to_string());
                 }
             }
         }
         let mut local = LocalTypes::default();
         local.visit_item_fn(function);
         let mut scope = self.clone();
-        scope.opaque |= local.0;
+        scope.opaque |= local.opaque;
+        scope.shadowed.extend(local.generics);
         scope
     }
 }

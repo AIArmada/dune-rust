@@ -1158,6 +1158,7 @@ mod tests {
         assert!(check(r#"async fn issue() { redis::default_connection()?.eval("redis.call('SET', KEYS[1], ARGV[1]) return redis.call('DEL', KEYS[2])").key(format!("rooms:{id}")).key("counter").arg(1).await?; }"#).is_empty());
         for code in [
             r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn issue() { let key = room(1); let alias = &key; redis::del(alias).await?; }"#,
+            r#"fn room(code: &str) -> laravel::Result<String> { if code.is_empty() { return Err(laravel::abort(404)); } Ok(format!("rooms:{code}")) } async fn issue() { redis::del(room("A")?).await?; }"#,
             r#"fn namespace() -> &'static str { match laravel::config().app.env { Environment::Local => "rooms", _ => "rooms" } } async fn issue() { redis::del(format!("{}:party:1", namespace())).await?; }"#,
             r#"async fn issue() { let key = if condition { "counter" } else { "events" }; redis::del(key).await?; }"#,
         ] {
@@ -1168,6 +1169,8 @@ mod tests {
             r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn issue() { let room = other; redis::del(room(1)).await?; }"#,
             r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn handle() { redis::del(room(1)).await?; }"#,
             r#"fn room() -> String { room() } async fn issue() { redis::del(room()).await?; }"#,
+            r#"fn room(code: &str) -> laravel::Result<String> { if code.is_empty() { return Ok("foreign".into()); } Ok(format!("rooms:{code}")) } async fn issue() { redis::del(room("A")?).await?; }"#,
+            r#"use other::Ok; fn room() -> laravel::Result<String> { Ok(format!("rooms:A")) } async fn issue() { redis::del(room()?).await?; }"#,
             r#"fn room() -> &'static str { match { return "foreign"; } { _ => "rooms" } } async fn issue() { redis::del(room()).await?; }"#,
             r#"fn room() -> String { format!("rooms:{}", hidden!()) } async fn issue() { redis::del(room()).await?; }"#,
             r#"async fn issue() { let key = if condition { "counter" } else { "foreign" }; redis::del(key).await?; }"#,
@@ -1212,6 +1215,7 @@ mod tests {
             r#"pub async fn issue() { let key = format!("rooms:{id}"); write(&key).await?; }"#,
             r#"pub async fn issue() { if condition { let key = "rooms:one"; write(key).await?; } }"#,
             r#"async fn forward(key: &str) { write(key).await?; } pub async fn issue() { forward("rooms:one").await?; }"#,
+            r#"async fn forward<T>(key: &str, value: T) { write(key).await?; } pub async fn issue() { forward("rooms:one", 1).await?; }"#,
         ] {
             assert!(check(&format!("{writer} {caller}")).is_empty(), "{caller}");
         }
