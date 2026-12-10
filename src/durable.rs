@@ -1193,9 +1193,10 @@ fn factory_builder<'a>(
         if entry.ident != *factory || !matches!(entry.fields, syn::Fields::Unit) {
             return None;
         }
-        entry.attrs.iter().find(|attr| {
-            scope.native_model_member(attr.path(), "factory")
-        })
+        entry
+            .attrs
+            .iter()
+            .find(|attr| scope.native_model_member(attr.path(), "factory"))
     });
     let model = declarations.next()?.parse_args::<Path>().ok()?;
     if declarations.next().is_some() {
@@ -1366,8 +1367,7 @@ mod tests {
 
     #[test]
     fn native_factory_definitions_are_builders_not_authorized_runtime_writers() {
-        let base =
-            r#"use laravel::model::{Faker, IntoCreate, create, factory, model}; #[model(table = "users")] struct User {} #[factory(User)] struct UserFactory;"#;
+        let base = r#"use laravel::model::{Faker, IntoCreate, create, factory, model}; #[model(table = "users")] struct User {} #[factory(User)] struct UserFactory;"#;
         let check = |source: &str| {
             let file = syn::parse_file(&format!("{base} {source}")).unwrap();
             let (models, findings) =

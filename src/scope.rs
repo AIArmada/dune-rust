@@ -169,7 +169,11 @@ impl Scope {
         if self.opaque {
             return false;
         }
-        let parts: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        let parts: Vec<_> = path
+            .segments
+            .iter()
+            .map(|part| part.ident.to_string())
+            .collect();
         let Some((first, rest)) = parts.split_first() else {
             return false;
         };
@@ -182,7 +186,11 @@ impl Scope {
         let Some(Some(imported)) = self.imports.get(first) else {
             return false;
         };
-        imported.iter().chain(rest).map(String::as_str).eq(["laravel", "model", name])
+        imported
+            .iter()
+            .chain(rest)
+            .map(String::as_str)
+            .eq(["laravel", "model", name])
     }
 
     pub fn direct_imports(&self) -> Vec<(Vec<String>, Vec<String>)> {
