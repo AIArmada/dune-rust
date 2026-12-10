@@ -37,12 +37,7 @@ pub fn write(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), String> {
 pub fn capture(command: &mut Command) -> Result<String, String> {
     let output = command.output().map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(format!(
-            "{command:?}: {}\n{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        ));
+        return Err(crate::diagnostics::process_detail(&format!("{command:?}"), &output));
     }
     String::from_utf8(output.stdout).map_err(|error| error.to_string())
 }

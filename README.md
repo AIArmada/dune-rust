@@ -142,3 +142,7 @@ See [verification](docs/verification.md), [durable ownership](docs/durable-owner
 See [release readiness and installation](docs/release.md) for the minimum toolchain, archive install and production feature matrix.
 
 The optional `postgres` Cargo feature is for a native development/test provider host only. It enables Laravel's PostgreSQL driver and the read-only `dune:postgres --schema public` command. The default CLI does not enable the driver.
+
+## Context-aware Laravel Rust diagnostics
+
+`cargo dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]` and `cargo dune explain <diagnostic-id> [--architecture-only]` produce structured, read-only reports for Laravel Rust applications, packages and their Cargo workspaces. The default runs the existing catalog/architecture and optional feature-map checks, managed doctor and unfiltered Cargo Clippy gate. Architecture-only deliberately excludes doctor and Clippy. See [diagnostics](docs/diagnostics.md) for the schema, ownership remediation, exit contract and proof limits. Full `cargo dune ci` is still mandatory. Dune Rust does not govern arbitrary Rust projects.

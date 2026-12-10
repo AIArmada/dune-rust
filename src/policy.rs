@@ -652,7 +652,7 @@ impl Catalog {
         if manifest.role == Role::Feature {
             return manifest.feature.clone();
         }
-        let local = file.strip_prefix(package.manifest_path.parent()?).ok()?;
+        let local = crate::paths::relative_to(package.manifest_path.parent()?, file).ok()?;
         let rest = local.strip_prefix("src/features").ok()?;
         let feature = rest.components().next()?.as_os_str().to_str()?;
         manifest.features.contains_key(feature).then(|| feature.to_owned())

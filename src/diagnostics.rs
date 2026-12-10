@@ -61,7 +61,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
 pub(crate) fn process_detail(program: &str, output: &Output) -> String {
     let bytes = &output.stderr;
     let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]);
-    format!("{program} exited with {}: {}", output.status, tail.trim())
+    if tail.trim().is_empty() {
+        format!("{program} exited with {}", output.status)
+    } else {
+        format!("{program} exited with {}: {}", output.status, tail.trim())
+    }
 }
 
 #[derive(Default)]
@@ -167,7 +171,7 @@ fn resource_context(catalog: &Catalog, package: Option<&Package>, feature: Optio
         return Vec::new();
     }
     let Some((_, resource)) = message.rsplit_once(" for ") else { return Vec::new() };
-    if !message.contains("unauthorized writer ") || !resource.split_once(':').is_some_and(|(kind, name)| {
+    if !message.split(": ").last().is_some_and(|detail| detail.starts_with("unauthorized writer ")) || !resource.split_once(':').is_some_and(|(kind, name)| {
         matches!(kind, "table" | "store" | "redis-key" | "redis-prefix") && crate::policy::valid_name(name)
     }) {
         return Vec::new();
@@ -186,7 +190,7 @@ fn resource_context(catalog: &Catalog, package: Option<&Package>, feature: Optio
 }
 
 fn resolution(rule: &str, resources: &[Value]) -> &'static str {
-    if rule != "write-owner" {
+    if !matches!(rule, "write-owner" | "redis-owner" | "model-owner") {
         "review_required"
     } else if resources.is_empty() || resources.iter().any(|row| row["status"] != "declared") {
         "ownership_proof_required"
@@ -221,11 +225,11 @@ impl Context<'_> {
         } else if resolution == "ownership_proof_required" {
             "Stop and establish the actual durable target and its declared owner before editing."
         } else {
-            policy.and_then(|entry| entry["remediation"].as_str()).unwrap_or("Inspect the original native diagnostic and preserve the actual type and behavior.")
+            policy.and_then(|entry| entry["remediation"].as_str()).unwrap_or("Inspect the original Laravel Rust diagnostic and preserve the actual type and behavior.")
         };
         json!({
             "id":id, "engine":engine, "rule":rule, "file":file, "line":line, "message":message,
-            "principle":policy.and_then(|entry| entry["summary"].as_str()).unwrap_or("Resolve the original native analysis diagnostic."),
+            "principle":policy.and_then(|entry| entry["summary"].as_str()).unwrap_or("Resolve the original Laravel Rust analysis diagnostic."),
             "feature":qualified, "manifest":manifest, "resources":resources, "resolution":resolution,
             "risk":guidance["risk"].as_str().unwrap_or("semantic"), "remediation":remediation,
             "correct_example":guidance["correct_example"], "incorrect_example":guidance["incorrect_example"],
@@ -348,18 +352,15 @@ fn diagnose(options: &Options) -> Report {
     let context = Context { metadata: &metadata, catalog: &catalog, registry: &registry };
     if valid_catalog {
         let before = report.blockers.len();
-        let mut findings = catalog.edges(&metadata);
-        findings.extend(crate::source::check(&metadata, &catalog));
-        findings.extend(crate::modules::check(&metadata, &catalog));
-        findings.sort();
-        findings.dedup();
-        context.architecture(findings, &mut report);
+        context.architecture(crate::architecture_findings(&metadata, &catalog), &mut report);
         if report.blockers.len() == before { report.checks.push("architecture"); }
     } else {
         report.block("architecture", "A valid catalog is required for architecture analysis.");
     }
     let map = metadata.workspace_root.join("verify/feature-map");
-    if std::fs::symlink_metadata(&map).is_ok() || crate::paths::within(&metadata.workspace_root, Path::new("verify/feature-map")).is_err() {
+    if !matches!(std::fs::symlink_metadata(&map), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        || crate::paths::within(&metadata.workspace_root, Path::new("verify/feature-map")).is_err()
+    {
         match crate::verification::maps(&metadata.workspace_root, true) {
             Ok(()) => report.checks.push("feature-map"),
             Err(error) => {

@@ -290,17 +290,26 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
     let manifest = fs::canonicalize(manifest).map_err(|error| format!("manifest: {error}"))?;
     let metadata = Metadata::load(&manifest)?;
     let (catalog, mut findings) = Catalog::build(&metadata);
-    findings.extend(catalog.edges(&metadata));
     if scan_source {
+        findings.extend(architecture_findings(&metadata, &catalog));
         if let Err(error) = verification::maps(&metadata.workspace_root, false) {
             findings.push(format!("feature-map: {error}"));
         }
-        findings.extend(source::check(&metadata, &catalog));
-        findings.extend(modules::check(&metadata, &catalog));
+    } else {
+        findings.extend(catalog.edges(&metadata));
     }
     findings.sort();
     findings.dedup();
     Ok((metadata, catalog, findings))
+}
+
+fn architecture_findings(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
+    let mut findings = catalog.edges(metadata);
+    findings.extend(source::check(metadata, catalog));
+    findings.extend(modules::check(metadata, catalog));
+    findings.sort();
+    findings.dedup();
+    findings
 }
 
 fn cargo(root: &Path, args: &[&str]) -> Result<(), String> {

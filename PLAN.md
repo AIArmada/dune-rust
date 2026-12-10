@@ -188,3 +188,7 @@ Difficulty is not an exclusion. Common Laravel Rust native model receivers and r
 ## Definition of done
 
 All active rules have documented proof boundaries and executable fixtures, all supported consumer profiles pass exact-head CI, no ignored or silently excluded tests remain in the supported verification model, and the production dependency graph contains no governance runtime. Full acceptance is required before declaring the Rust counterpart complete.
+
+## Upstream Laravel Rust alignment — PHP Dune PR #19
+
+Upstream `cbd4dbda76b3c433c652d661a1d325b56e65094c0f8a470145637064302e9c2e` adds structured diagnose/explain, canonical remediation, owner-aware resolution and fail-closed analysis process reporting. Scope is specifically Laravel Rust applications, packages and their Cargo workspaces, not generic Rust. The prior verified baseline remains `6ede093`. Port the semantics using the existing Dune catalog/architecture engine and Laravel Rust Cargo/Clippy gate; preserve full CI, no auto-fixes, no compatibility or parallel implementation. Verify real consumer clean, violation, ownership, filter, explain, doctor drift, catalog and abnormal-process cases before updating the accepted upstream revision.

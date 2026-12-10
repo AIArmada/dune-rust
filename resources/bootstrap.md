@@ -27,3 +27,5 @@ The consumer-owned workspace-root `.dune/config.json` selects optional targets a
 ```
 
 The generated workflow installs Dune from that exact Git revision and runs the canonical gate. The optional services profile provides disposable PostgreSQL 19 and Redis 8; project tests must use the supplied test endpoints and never production data. Use external CI for custom services or deployment profiles, and always run `cargo dune ci` there. `sync` reconciles selected targets and removes only unchanged, previously managed content on deselection, preserving unrelated guidelines and skills. It refuses unexpected files, edited managed files, symlinks and conflicting reserved workflow files. Commit the config, managed state and resources together; never hand-edit the generated workflow or skill.
+
+When diagnostics occur, use cargo dune diagnose and explain to identify the existing Laravel Rust owner, public contract and required verification. Fix catalog and managed drift blockers before trusting Clippy. Do not substitute an architecture-only or filtered report for full acceptance.
