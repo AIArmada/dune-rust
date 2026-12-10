@@ -7,3 +7,6 @@ cargo dune ci runs the check and strict native test reconciliation. tests:discov
 Optional feature maps under verify/feature-map require Sub-features, How to get to it (user POV), Driving it with <Harness> starting with Preconditions:, and Gotchas. verify:run executes the five literal argv stages in verify/harness.json and verifies fresh artifacts and cleanup. Use trusted disposable environments.
 
 routes:snapshot/compare and commands:snapshot/compare inspect native Laravel Rust behavior for the selected application manifest. Exercise native application and package tests, rollback, model operations, Redis namespace isolation and production dependency graphs. Unknown architecture evidence requires relevant integration verification, not a false static safety claim.
+
+
+Unknown-only diagnostics intentionally exit zero, matching PHP Dune's merged native rectification contract. This is not a behavioral acceptance receipt. Recognized opaque operations require targeted native integration proof; unrecognized terminal methods on recognized table or model receivers are reported as unknown, not interpreted as writes. CI smoke tests for the clean billing fixture must remain clean.
