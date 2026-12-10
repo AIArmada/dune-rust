@@ -571,7 +571,7 @@ pub fn check(
     }
     let workspace_modules = inventories
         .iter()
-        .map(|(id, files)| (id.clone(), crate::scope::canonical_modules(files)))
+        .map(|(id, files)| (id.clone(), crate::scope::boundary_modules(files)))
         .collect();
     let workspace_models = metadata
         .members()
