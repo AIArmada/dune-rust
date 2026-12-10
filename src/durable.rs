@@ -989,6 +989,17 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        let mut model = path.path.clone();
+        if model.segments.len() > 1 {
+            let operation = model.segments.pop().unwrap().into_value().ident.to_string();
+            if matches!(
+                operation.as_str(),
+                "query" | "insert" | "upsert" | "create" | "update_or_create" | "first_or_create" | "delete"
+            ) && self.models.path_table(&model, &self.model_scope).is_some()
+            {
+                self.findings.add("model-owner", "native model callable capture is unsupported");
+            }
+        }
         if domain_path(&path.path).is_some_and(|(domain, name)| {
             if domain == Domain::Redis {
                 return true;
@@ -1279,6 +1290,7 @@ mod tests {
         assert!(check("async fn issue(invoice: &Invoice) { invoice.delete().await?; }").is_empty());
         for source in [
             "async fn handle(invoice: Invoice) { invoice.delete().await?; }",
+            "async fn issue() { let callback = Invoice::query; }",
             "async fn issue(invoice: other::Invoice) { invoice.delete().await?; }",
             "async fn handle() { let invoice = Invoice::find_or_fail(1).await?; invoice.delete().await?; }",
             "async fn issue() { let mut invoice = Invoice::find_or_fail(1).await?; invoice = helper(); update!(invoice { id: 2 }).await?; }",

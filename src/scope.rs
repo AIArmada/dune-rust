@@ -40,7 +40,13 @@ impl Scope {
         };
         for item in &file.items {
             match item {
-                Item::Use(item) => scope.import(&item.tree, &mut Vec::new()),
+                Item::Use(item) => {
+                    if item.attrs.is_empty() {
+                        scope.import(&item.tree, &mut Vec::new());
+                    } else {
+                        scope.opaque = true;
+                    }
+                }
                 Item::Mod(item) => {
                     scope.modules.insert(item.ident.to_string());
                 }
@@ -152,6 +158,18 @@ impl Scope {
             return None;
         }
         Some(self.module.iter().cloned().chain(parts).collect())
+    }
+
+    pub fn direct_imports(&self) -> Vec<(Vec<String>, Vec<String>)> {
+        self.imports
+            .keys()
+            .filter_map(|name| {
+                let target = self.resolve(&syn::parse_str(name).ok()?)?;
+                let mut alias = self.module.clone();
+                alias.push(name.clone());
+                (alias != target).then_some((alias, target))
+            })
+            .collect()
     }
 
     pub fn for_function(&self, function: &syn::ItemFn) -> Self {

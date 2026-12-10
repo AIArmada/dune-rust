@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{Expr, Item, Lit, Meta, Pat, Token, Type, punctuated::Punctuated, visit::Visit};
 
-use crate::scope::{Scope, module_path};
+use crate::scope::{Scope, canonical_modules, module_path};
 
 #[derive(Clone)]
 pub struct Relationship {
@@ -23,6 +23,7 @@ impl Models {
     ) -> (Self, Vec<String>) {
         let mut models = Self::default();
         let mut findings = Vec::new();
+        let modules = canonical_modules(files);
         for (relative, file) in files {
             for item in &file.items {
                 let Item::Struct(item) = item else { continue };
@@ -72,12 +73,35 @@ impl Models {
                         ));
                         valid = false;
                     }
-                    if let Some(mut path) = module_path(relative) {
+                    if let Some(mut path) = module_path(relative)
+                        && (modules.is_empty() || modules.get(&path) == Some(relative))
+                    {
                         path.push(name.clone());
                         models.paths.insert(path, name.clone());
                     }
                     models.tables.insert(name, if valid { table } else { None });
                 }
+            }
+        }
+        let aliases: Vec<_> = files
+            .iter()
+            .filter(|(relative, _)| {
+                module_path(relative).is_some_and(|path| modules.get(&path) == Some(relative))
+            })
+            .flat_map(|(relative, file)| Scope::build(file, relative).direct_imports())
+            .collect();
+        for _ in 0..aliases.len() {
+            let mut changed = false;
+            for (alias, target) in &aliases {
+                if let Some(model) = models.paths.get(target).cloned()
+                    && !models.paths.contains_key(alias)
+                {
+                    models.paths.insert(alias.clone(), model);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
             }
         }
         for (relative, file) in files {
@@ -463,6 +487,34 @@ mod tests {
                 .is_empty()
             );
         }
+    }
+
+    #[test]
+    fn canonical_model_reexports_preserve_the_actual_table() {
+        let files = [
+            ("src/lib.rs", "mod models;"),
+            ("src/models/mod.rs", "mod invoice; pub use invoice::Invoice;"),
+            ("src/models/invoice.rs", r#"#[model(table = "invoices")] pub struct Invoice {}"#),
+        ]
+        .map(|(path, source)| (path.to_owned(), syn::parse_file(source).unwrap()));
+        let (models, findings) = Models::build(&files, |_| true);
+        assert!(findings.is_empty());
+        let scope = Scope::build(
+            &syn::parse_file("use crate::models::Invoice;").unwrap(),
+            "src/actions.rs",
+        );
+        assert_eq!(
+            models.path_table(&syn::parse_str("Invoice").unwrap(), &scope),
+            Some(Some("table:invoices"))
+        );
+        let opaque = Scope::build(
+            &syn::parse_file("#[cfg(test)] use crate::models::Invoice;").unwrap(),
+            "src/actions.rs",
+        );
+        assert_eq!(
+            models.path_table(&syn::parse_str("Invoice").unwrap(), &opaque),
+            Some(None)
+        );
     }
 
     #[test]
