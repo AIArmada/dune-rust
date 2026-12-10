@@ -18,14 +18,19 @@ impl Policy {
             )
         {
             self.findings.insert(
-                "actions must receive explicit collaborators instead of resolving the container".into(),
+                "actions must receive explicit collaborators instead of resolving the container"
+                    .into(),
             );
         }
         if !self.config
             && matches!(
                 parts.as_slice(),
                 ["std", "env"]
-                    | ["std", "env", "var" | "var_os" | "vars" | "vars_os" | "set_var" | "remove_var"]
+                    | [
+                        "std",
+                        "env",
+                        "var" | "var_os" | "vars" | "vars_os" | "set_var" | "remove_var"
+                    ]
                     | ["std", "env", "*"]
             )
         {
@@ -36,8 +41,7 @@ impl Policy {
         if !self.host
             && matches!(
                 parts.as_slice(),
-                ["std" | "tokio", "process"]
-                    | ["std" | "tokio", "process", "Command" | "*", ..]
+                ["std" | "tokio", "process"] | ["std" | "tokio", "process", "Command" | "*", ..]
             )
         {
             self.findings
@@ -123,8 +127,14 @@ pub fn check(file: &syn::File, relative: &str) -> BTreeSet<String> {
     let host = parts.get(1).is_some_and(|part| {
         matches!(
             *part,
-            "host" | "drivers" | "adapters" | "services"
-                | "host.rs" | "drivers.rs" | "adapters.rs" | "services.rs"
+            "host"
+                | "drivers"
+                | "adapters"
+                | "services"
+                | "host.rs"
+                | "drivers.rs"
+                | "adapters.rs"
+                | "services.rs"
         )
     });
     let mut policy = Policy {
