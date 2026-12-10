@@ -62,6 +62,7 @@ pub struct Models {
     tables: BTreeMap<String, Option<String>>,
     paths: BTreeMap<Vec<String>, String>,
     relationships: BTreeMap<(String, String), Option<Relationship>>,
+    factories: BTreeSet<String>,
 }
 
 impl Models {
@@ -75,6 +76,11 @@ impl Models {
         for (relative, file) in files {
             for item in &file.items {
                 let Item::Struct(item) = item else { continue };
+                if item.attrs.iter().any(|attr| {
+                    attr.path().segments.last().is_some_and(|part| part.ident == "factory")
+                }) {
+                    models.factories.insert(item.ident.to_string());
+                }
                 for attr in &item.attrs {
                     if !attr
                         .path()
@@ -318,13 +324,23 @@ impl Models {
         self.table(&name).map(|_| None)
     }
 
+    pub fn factory(&self, path: &syn::Path) -> bool {
+        path.segments.last().is_some_and(|part| self.factories.contains(&part.ident.to_string()))
+    }
+
     pub fn table(&self, name: &str) -> Option<Option<&str>> {
         self.tables.get(name).map(|value| value.as_deref())
     }
 
     pub fn type_table(&self, ty: &Type, scope: &Scope) -> Option<Option<&str>> {
         match ty {
-            Type::Path(ty) if ty.qself.is_none() => self.path_table(&ty.path, scope),
+            Type::Path(ty) if ty.qself.is_none() => {
+                if self.factory(&ty.path) {
+                    Some(None)
+                } else {
+                    self.path_table(&ty.path, scope)
+                }
+            }
             Type::Reference(ty) => self.type_table(&ty.elem, scope),
             Type::Paren(ty) => self.type_table(&ty.elem, scope),
             _ => None,

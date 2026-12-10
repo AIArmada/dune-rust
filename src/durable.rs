@@ -569,6 +569,10 @@ impl Checker<'_> {
         };
         let mut model = path.clone();
         model.segments.pop();
+        if self.models.factory(&model) {
+            self.findings.add("model-owner", "native factory execution is test setup; delegate production mutations to explicit owning actions");
+            return true;
+        }
         let Some(table) = self.models.path_table(&model, &self.model_scope) else {
             return false;
         };
@@ -1110,7 +1114,8 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     | "first_or_create"
                     | "delete"
                     | "destroy"
-            ) && self.models.path_table(&model, &self.model_scope).is_some()
+                    | "factory"
+            ) && self.models.path_table(&model, &self.model_scope).is_some() || self.models.factory(&model)
             {
                 self.findings.add(
                     "model-owner",
@@ -1133,8 +1138,109 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             self.findings
                 .add("write-owner", "durable callable capture is unsupported");
         }
+        if self.models.factory(&path.path) {
+            self.findings.add("model-owner", "native factory value escape is unsupported in production");
+        }
         syn::visit::visit_expr_path(self, path);
     }
+}
+
+fn factory_builder<'a>(
+    item: &syn::ItemImpl,
+    method: &'a syn::ImplItemFn,
+    file: &syn::File,
+    models: &crate::orm::Models,
+    scope: &crate::scope::Scope,
+) -> Option<&'a syn::Macro> {
+    if item.trait_.is_some()
+        || !item.attrs.is_empty()
+        || !item.generics.params.is_empty()
+        || item.unsafety.is_some()
+        || method.sig.ident != "definition"
+        || method.sig.asyncness.is_some()
+        || method.sig.unsafety.is_some()
+        || method.sig.abi.is_some()
+        || !method.sig.generics.params.is_empty()
+        || !method.attrs.is_empty()
+        || method.sig.inputs.len() != 1
+    {
+        return None;
+    }
+    let syn::FnArg::Typed(argument) = method.sig.inputs.first()? else {
+        return None;
+    };
+    let syn::Type::Reference(reference) = &*argument.ty else {
+        return None;
+    };
+    if reference.mutability.is_none()
+        || !matches!(&*reference.elem, syn::Type::Path(path) if path.path.segments.last().is_some_and(|part| part.ident == "Faker"))
+    {
+        return None;
+    }
+    let syn::Type::Path(factory) = &*item.self_ty else {
+        return None;
+    };
+    let factory = factory.path.get_ident()?;
+    let mut declarations = file.items.iter().filter_map(|entry| {
+        let Item::Struct(entry) = entry else { return None };
+        if entry.ident != *factory || !matches!(entry.fields, syn::Fields::Unit) {
+            return None;
+        }
+        entry.attrs.iter().find(|attr| {
+            attr.path().segments.last().is_some_and(|part| part.ident == "factory")
+        })
+    });
+    let model = declarations.next()?.parse_args::<Path>().ok()?;
+    if declarations.next().is_some() {
+        return None;
+    }
+    let expected = models.path_table(&model, scope)??;
+    let identity = scope.resolve(&model)?;
+    let syn::ReturnType::Type(_, ty) = &method.sig.output else {
+        return None;
+    };
+    let syn::Type::ImplTrait(ty) = &**ty else {
+        return None;
+    };
+    if ty.bounds.len() != 1 {
+        return None;
+    }
+    let syn::TypeParamBound::Trait(bound) = ty.bounds.first()? else {
+        return None;
+    };
+    let bound = bound.path.segments.last()?;
+    if bound.ident != "IntoCreate" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &bound.arguments else {
+        return None;
+    };
+    let Some(syn::GenericArgument::Type(returned)) = args.args.first() else {
+        return None;
+    };
+    if args.args.len() != 1
+        || !matches!(returned, syn::Type::Path(path) if scope.resolve(&path.path).as_ref() == Some(&identity))
+        || models.type_table(returned, scope)?? != expected
+    {
+        return None;
+    }
+    let [syn::Stmt::Expr(Expr::Macro(expression), None)] = method.block.stmts.as_slice() else {
+        return None;
+    };
+    let mac = &expression.mac;
+    if mac.path.segments.last()?.ident != "create" {
+        return None;
+    }
+    let Expr::Struct(created) = mac.parse_body::<Expr>().ok()? else {
+        return None;
+    };
+    if scope.resolve(&created.path).as_ref() != Some(&identity)
+        || models.path_table(&created.path, scope)?? != expected
+        || models.create_targets(mac, scope).is_err()
+    {
+        return None;
+    }
+    Some(mac)
 }
 
 fn inspect_with_catalog(
@@ -1177,6 +1283,19 @@ fn inspect_with_catalog(
             checker.model_scope = previous_scope;
             checker.redis_inputs = crate::redis_inputs::Inputs::default();
             checker.writer = None;
+        } else if let Item::Impl(implementation) = item {
+            for member in &implementation.items {
+                if let syn::ImplItem::Fn(method) = member
+                    && let Some(mac) = factory_builder(implementation, method, file, models, &checker.model_scope)
+                    && let Ok(Expr::Struct(created)) = mac.parse_body::<Expr>()
+                {
+                    for field in &created.fields {
+                        checker.visit_expr(&field.expr);
+                    }
+                } else {
+                    checker.visit_impl_item(member);
+                }
+            }
         } else {
             checker.visit_item(item);
         }
@@ -1236,6 +1355,29 @@ mod tests {
             &|writer| writer == Some("src/actions.rs#issue"),
             &crate::orm::Models::default(),
         )
+    }
+
+    #[test]
+    fn native_factory_definitions_are_builders_not_authorized_runtime_writers() {
+        let base = r#"#[model(table = "users")] struct User {} #[factory(User)] struct UserFactory;"#;
+        let check = |source: &str| {
+            let file = syn::parse_file(&format!("{base} {source}")).unwrap();
+            let (models, findings) = crate::orm::Models::build(&[("src/models.rs".into(), file.clone())], |_| true);
+            assert!(findings.is_empty());
+            inspect(&file, "src/models.rs", &|_, _| false, &|_| false, &models)
+        };
+        assert!(check(r#"impl UserFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<User> { create!(User { name: fake.name() }) } }"#).is_empty());
+        for source in [
+            r#"impl UserFactory { async fn definition(fake: &mut Faker) -> impl IntoCreate<User> { create!(User { name: fake.name() }).await } }"#,
+            r#"impl UserFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<User> { db::table("users").delete(); create!(User { name: fake.name() }) } }"#,
+            r#"impl UserFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<User> { create!(User { name: db::table("users").delete() }) } }"#,
+            r#"fn execute() { User::factory().create(); }"#,
+            r#"fn execute() { UserFactory::default().create(); }"#,
+            r#"fn execute() { let create = User::factory; }"#,
+            r#"fn execute(factory: UserFactory) { factory.create(); }"#,
+        ] {
+            assert!(!check(source).is_empty(), "{source}");
+        }
     }
 
     #[test]
