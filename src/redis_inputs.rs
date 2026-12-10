@@ -12,7 +12,7 @@ fn literal(expression: &Expr) -> Option<String> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Names {
     bindings: BTreeMap<String, usize>,
     imports: BTreeSet<String>,
@@ -49,6 +49,11 @@ impl<'ast> Visit<'ast> for Names {
         self.imported(&item.tree);
     }
 
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.imports.insert(item.sig.ident.to_string());
+        syn::visit::visit_item_fn(self, item);
+    }
+
     fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
         self.imports.insert(item.ident.to_string());
     }
@@ -62,9 +67,10 @@ impl<'ast> Visit<'ast> for Names {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Constants {
     scripts: BTreeMap<String, String>,
+    helpers: BTreeMap<String, (usize, Expr, Names)>,
     opaque: bool,
 }
 
@@ -72,6 +78,7 @@ impl Constants {
     pub fn build(file: &syn::File) -> Self {
         let mut names = Names::default();
         let mut scripts = BTreeMap::new();
+        let mut helpers = BTreeMap::new();
         for item in &file.items {
             match item {
                 Item::Const(value) if value.attrs.is_empty() => {
@@ -86,25 +93,150 @@ impl Constants {
                         }
                     }
                 }
+                Item::Fn(function) => {
+                    let name = function.sig.ident.to_string();
+                    if function.attrs.is_empty()
+                        && function.sig.asyncness.is_none()
+                        && function.sig.unsafety.is_none()
+                        && function.sig.abi.is_none()
+                        && function.sig.generics.params.is_empty()
+                        && function.sig.variadic.is_none()
+                        && let [Stmt::Expr(expression, None)] = function.block.stmts.as_slice()
+                    {
+                        let mut local = Names::default();
+                        local.visit_item_fn(function);
+                        if helpers
+                            .insert(name.clone(), (function.sig.inputs.len(), expression.clone(), local))
+                            .is_some()
+                        {
+                            names.imports.insert(name);
+                        }
+                    } else {
+                        names.imports.insert(name);
+                    }
+                }
                 Item::Use(value) => names.visit_item_use(value),
                 Item::Macro(_) => names.opaque = true,
                 _ => {}
             }
         }
         scripts.retain(|name, _| !names.opaque && !names.imports.contains(name));
+        helpers.retain(|name, _| !names.opaque && !names.imports.contains(name));
         Self {
             scripts,
+            helpers,
             opaque: names.opaque || names.imports.contains("format"),
         }
     }
 }
 
+type Resources = BTreeSet<String>;
+
+fn singleton(resource: String) -> Resources {
+    BTreeSet::from([resource])
+}
+
+fn resolve(
+    expression: &Expr,
+    constants: &Constants,
+    names: &Names,
+    keys: &BTreeMap<String, Resources>,
+    direct: fn(&Expr) -> Option<String>,
+    depth: usize,
+) -> Option<Resources> {
+    if depth == 0 {
+        return None;
+    }
+    let next = |expression: &Expr| resolve(expression, constants, names, keys, direct, depth - 1);
+    match expression {
+        Expr::Paren(value) => return next(&value.expr),
+        Expr::Group(value) => return next(&value.expr),
+        Expr::Reference(value) if value.mutability.is_none() => return next(&value.expr),
+        Expr::Try(value) => return next(&value.expr),
+        Expr::Match(value) => {
+            let mut resources = BTreeSet::new();
+            for arm in &value.arms {
+                resources.extend(next(&arm.body)?);
+            }
+            return (!resources.is_empty()).then_some(resources);
+        }
+        Expr::Block(value) if value.attrs.is_empty() && value.label.is_none() => {
+            if let [Stmt::Expr(expression, None)] = value.block.stmts.as_slice() {
+                return next(expression);
+            }
+            return None;
+        }
+        Expr::If(value) => {
+            let [Stmt::Expr(expression, None)] = value.then_branch.stmts.as_slice() else {
+                return None;
+            };
+            let mut resources = next(expression)?;
+            resources.extend(next(&value.else_branch.as_ref()?.1)?);
+            return Some(resources);
+        }
+        Expr::Path(path) => {
+            let name = path.path.get_ident()?.to_string();
+            return keys.get(&name).cloned().or_else(|| {
+                if names.bindings.contains_key(&name) || names.imports.contains(&name) {
+                    return None;
+                }
+                let value = constants.scripts.get(&name)?;
+                direct(&syn::parse_quote!(#value)).map(singleton)
+            });
+        }
+        Expr::Call(call) if !names.opaque && !constants.opaque => {
+            let Expr::Path(path) = &*call.func else {
+                return None;
+            };
+            let name = path.path.get_ident()?.to_string();
+            if names.bindings.contains_key(&name) || names.imports.contains(&name) {
+                return None;
+            }
+            let (arity, body, local) = constants.helpers.get(&name)?;
+            if *arity != call.args.len() || local.opaque {
+                return None;
+            }
+            return resolve(body, constants, local, &BTreeMap::new(), direct, depth - 1);
+        }
+        Expr::Macro(value) => {
+            if names.opaque || constants.opaque || names.imports.contains("format") {
+                return None;
+            }
+            if let Some(resource) = direct(expression) {
+                return Some(singleton(resource));
+            }
+            if !value.mac.path.is_ident("format") {
+                return None;
+            }
+            use syn::{Token, punctuated::Punctuated};
+            let arguments = value
+                .mac
+                .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
+                .ok()?;
+            let template = literal(arguments.first()?)?;
+            if !template.strip_prefix("{}:").is_some_and(|suffix| !suffix.is_empty()) {
+                return None;
+            }
+            let mut resources = BTreeSet::new();
+            for namespace in next(arguments.iter().nth(1)?)? {
+                let prefix = namespace.strip_prefix("redis-key:")?;
+                resources.insert(format!("redis-prefix:{prefix}"));
+            }
+            return (!resources.is_empty()).then_some(resources);
+        }
+        _ => {}
+    }
+    direct(expression).map(singleton)
+}
+
 #[derive(Default)]
 pub struct Inputs {
     scripts: BTreeMap<String, String>,
-    candidates: BTreeMap<String, String>,
-    format_allowed: bool,
-    keys: BTreeMap<String, String>,
+    candidates: BTreeSet<String>,
+    constants: Constants,
+    names: Names,
+    keys: BTreeMap<String, Resources>,
+    direct: Option<fn(&Expr) -> Option<String>>,
 }
 
 impl Inputs {
@@ -125,53 +257,44 @@ impl Inputs {
             })
             .map(|(name, script)| (name.clone(), script.clone()))
             .collect();
-        let mut candidates = BTreeMap::new();
-        let format_allowed =
-            !names.opaque && !constants.opaque && !names.imports.contains("format");
-        if format_allowed {
-            for statement in &function.block.stmts {
-                let Stmt::Local(local) = statement else {
-                    continue;
-                };
-                let Pat::Ident(binding) = &local.pat else {
-                    continue;
-                };
-                let name = binding.ident.to_string();
-                if binding.mutability.is_some()
-                    || binding.by_ref.is_some()
-                    || binding.subpat.is_some()
-                    || !local.attrs.is_empty()
-                    || names.bindings.get(&name) != Some(&1)
-                    || names.imports.contains(&name)
-                {
-                    continue;
-                }
-                if let Some(init) = &local.init
-                    && init.diverge.is_none()
-                    && let Some(resource) = direct(&init.expr)
-                {
-                    candidates.insert(name, resource);
-                }
+        let mut candidates = BTreeSet::new();
+        for statement in &function.block.stmts {
+            let Stmt::Local(local) = statement else {
+                continue;
+            };
+            let Pat::Ident(binding) = &local.pat else {
+                continue;
+            };
+            let name = binding.ident.to_string();
+            if binding.mutability.is_none()
+                && binding.by_ref.is_none()
+                && binding.subpat.is_none()
+                && local.attrs.is_empty()
+                && names.bindings.get(&name) == Some(&1)
+                && !names.imports.contains(&name)
+            {
+                candidates.insert(name);
             }
         }
         Self {
             scripts,
             candidates,
-            format_allowed,
+            constants: constants.clone(),
+            names,
             keys: BTreeMap::new(),
+            direct: Some(direct),
         }
-    }
-
-    pub fn format_allowed(&self) -> bool {
-        self.format_allowed
     }
 
     pub fn activate(&mut self, statement: &Stmt) {
         if let Stmt::Local(local) = statement
             && let Pat::Ident(binding) = &local.pat
-            && let Some(resource) = self.candidates.remove(&binding.ident.to_string())
+            && self.candidates.remove(&binding.ident.to_string())
+            && let Some(init) = &local.init
+            && init.diverge.is_none()
+            && let Some(resources) = self.resource(&init.expr)
         {
-            self.keys.insert(binding.ident.to_string(), resource);
+            self.keys.insert(binding.ident.to_string(), resources);
         }
     }
 
@@ -180,20 +303,11 @@ impl Inputs {
             let Expr::Path(path) = expression else {
                 return None;
             };
-            self.scripts
-                .get(&path.path.get_ident()?.to_string())
-                .cloned()
+            self.scripts.get(&path.path.get_ident()?.to_string()).cloned()
         })
     }
 
-    pub fn resource(&self, expression: &Expr) -> Option<String> {
-        let expression = match expression {
-            Expr::Reference(value) if value.mutability.is_none() => &*value.expr,
-            other => other,
-        };
-        let Expr::Path(path) = expression else {
-            return None;
-        };
-        self.keys.get(&path.path.get_ident()?.to_string()).cloned()
+    pub fn resource(&self, expression: &Expr) -> Option<Resources> {
+        resolve(expression, &self.constants, &self.names, &self.keys, self.direct?, 16)
     }
 }

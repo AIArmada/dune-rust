@@ -421,11 +421,8 @@ impl Checker<'_> {
         }
     }
 
-    fn redis_key(&self, expression: &Expr) -> Option<String> {
-        if matches!(unwrap(expression), Expr::Macro(_)) && !self.redis_inputs.format_allowed() {
-            return None;
-        }
-        Self::redis_resource(expression).or_else(|| self.redis_inputs.resource(expression))
+    fn redis_key(&self, expression: &Expr) -> Option<BTreeSet<String>> {
+        self.redis_inputs.resource(expression)
     }
 
     fn redis_eval(&mut self, methods: &[&ExprMethodCall]) -> Result<(), String> {
@@ -462,7 +459,9 @@ impl Checker<'_> {
             return Err("Redis script key/argument inventory mismatch".into());
         }
         for index in access.writes {
-            self.authorize(&keys[index - 1]);
+            for resource in &keys[index - 1] {
+                self.authorize(resource);
+            }
         }
         Ok(())
     }
@@ -523,7 +522,9 @@ impl Checker<'_> {
             }
             for value in values {
                 if let Some(key) = self.redis_key(value) {
-                    self.authorize(&key);
+                    for resource in key {
+                        self.authorize(&resource);
+                    }
                 } else {
                     self.findings
                         .add("redis-owner", "unresolved Redis deletion key");
@@ -541,7 +542,9 @@ impl Checker<'_> {
             );
             return;
         };
-        self.authorize(&key);
+        for resource in key {
+            self.authorize(&resource);
+        }
     }
 
     fn model_call(&mut self, path: &Path, methods: &[&ExprMethodCall]) -> bool {
@@ -1053,6 +1056,18 @@ mod tests {
         );
         assert!(check(r#"async fn issue() { redis::default_connection()?.eval("redis.call('SET', KEYS[1], ARGV[1]) return redis.call('DEL', KEYS[2])").key(format!("rooms:{id}")).key("counter").arg(1).await?; }"#).is_empty());
         for code in [
+            r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn issue() { let key = room(1); let alias = &key; redis::del(alias).await?; }"#,
+            r#"fn namespace() -> &'static str { match laravel::config().app.env { Environment::Local => "rooms", _ => "rooms" } } async fn issue() { redis::del(format!("{}:party:1", namespace())).await?; }"#,
+            r#"async fn issue() { let key = if condition { "counter" } else { "events" }; redis::del(key).await?; }"#,
+        ] {
+            assert!(check(code).is_empty(), "{code}");
+        }
+        for code in [
+            r#"fn namespace() -> &'static str { match laravel::config().app.env { Environment::Local => "rooms", _ => "foreign" } } async fn issue() { redis::del(format!("{}:party:1", namespace())).await?; }"#,
+            r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn issue() { let room = other; redis::del(room(1)).await?; }"#,
+            r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn handle() { redis::del(room(1)).await?; }"#,
+            r#"fn room() -> String { room() } async fn issue() { redis::del(room()).await?; }"#,
+            r#"async fn issue() { let key = if condition { "counter" } else { "foreign" }; redis::del(key).await?; }"#,
             r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', KEYS[1])").key("foreign").await?; }"#,
             r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', ARGV[1])").key("counter").arg("foreign").await?; }"#,
             r#"async fn issue() { redis::default_connection()?.eval("return redis.call('DEL', KEYS[2])").key("counter").await?; }"#,
