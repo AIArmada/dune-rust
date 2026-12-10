@@ -360,13 +360,7 @@ impl Context<'_> {
         let policy = self.registry["rules"]
             .as_array()
             .and_then(|rules| rules.iter().find(|entry| entry["id"] == rule))
-            .or_else(|| {
-                if engine == "clippy" {
-                    self.registry["native_diagnostics"].get(rule)
-                } else {
-                    None
-                }
-            });
+            .or_else(|| self.registry["native_diagnostics"].get(rule));
         let guidance = policy
             .map(|entry| &entry["diagnostics"])
             .unwrap_or(&Value::Null);

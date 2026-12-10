@@ -829,7 +829,11 @@ mod tests {
         let (catalog, findings) = Catalog::build(&metadata);
         assert!(!findings.is_empty());
         assert!(!catalog.writer_allowed(&metadata.packages[1], "table:invoices", Some(writer)));
-        assert!(catalog.inventory(Some("table:invoices"))[0].writers.is_empty());
+        assert!(
+            catalog.inventory(Some("table:invoices"))[0]
+                .writers
+                .is_empty()
+        );
     }
 
     #[test]
