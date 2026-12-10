@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -172,7 +173,72 @@ fn libtest(executable: &Path, cwd: &Path, args: &[&str]) -> Result<String, Strin
     )
 }
 
+fn verify_target_flags(target: &crate::policy::Target) -> Result<(), String> {
+    let library = target
+        .kind
+        .iter()
+        .any(|kind| kind == "lib" || kind == "rlib");
+    let standard = library
+        || target
+            .kind
+            .iter()
+            .any(|kind| kind == "bin" || kind == "test" || kind == "proc-macro");
+    if standard && !target.test {
+        return Err(format!("test-integrity: disabled test target {}", target.name));
+    }
+    if library && !target.doctest {
+        return Err(format!("test-integrity: disabled doctest target {}", target.name));
+    }
+    Ok(())
+}
+
+fn verify_conventional_tests(
+    root: &Path,
+    targets: &[crate::policy::Target],
+) -> Result<(), String> {
+    let directory = crate::paths::within(root, Path::new("tests"))?;
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut candidates = BTreeSet::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        let relative = Path::new("tests").join(entry.file_name());
+        let path = if kind.is_dir() {
+            crate::paths::within(root, &relative.join("main.rs"))?
+        } else {
+            crate::paths::within(root, &relative)?
+        };
+        if path.extension().is_some_and(|ext| ext == "rs") && path.is_file() {
+            candidates.insert(path);
+        }
+    }
+    for path in candidates {
+        if !targets.iter().any(|target| {
+            target.test
+                && target.kind.iter().any(|kind| kind == "test")
+                && target.src_path == path
+        }) {
+            return Err(format!(
+                "test-integrity: conventional integration test is not enabled: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> {
+    for package in metadata.members() {
+        for target in &package.targets {
+            verify_target_flags(target)?;
+        }
+        let root = package.manifest_path.parent().ok_or("missing package root")?;
+        verify_conventional_tests(root, &package.targets)?;
+    }
     let output = evidence::capture(
         Command::new("cargo")
             .args([
@@ -651,6 +717,34 @@ pub fn reconcile(metadata: &Metadata, path: &str, receipts: &[String]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_disabled_native_targets_and_undiscovered_integration_files() {
+        let root = std::env::temp_dir().join(format!("dune-test-targets-{}", std::process::id()));
+        fs::create_dir_all(root.join("tests/nested")).unwrap();
+        fs::create_dir_all(root.join("tests/common")).unwrap();
+        fs::write(root.join("tests/ordinary.rs"), "").unwrap();
+        fs::write(root.join("tests/nested/main.rs"), "").unwrap();
+        fs::write(root.join("tests/common/mod.rs"), "").unwrap();
+        let target = |name: &str, kind: &str, path: &str, test, doctest| crate::policy::Target {
+            name: name.into(),
+            kind: vec![kind.into()],
+            src_path: root.join(path),
+            test,
+            doctest,
+        };
+        assert!(verify_target_flags(&target("lib", "lib", "src/lib.rs", false, true)).is_err());
+        assert!(verify_target_flags(&target("lib", "lib", "src/lib.rs", true, false)).is_err());
+        assert!(verify_target_flags(&target("bin", "bin", "src/main.rs", false, false)).is_err());
+        assert!(verify_target_flags(&target("ex", "example", "examples/ex.rs", false, false)).is_ok());
+        let ordinary = target("ordinary", "test", "tests/ordinary.rs", true, false);
+        let nested = target("nested", "test", "tests/nested/main.rs", true, false);
+        assert!(verify_conventional_tests(&root, &[]).is_err());
+        assert!(verify_conventional_tests(&root, &[ordinary]).is_err());
+        let ordinary = target("ordinary", "test", "tests/ordinary.rs", true, false);
+        assert!(verify_conventional_tests(&root, &[ordinary, nested]).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn detects_omissions_ignored_tests_and_forged_summary() {

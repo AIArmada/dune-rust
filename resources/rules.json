@@ -151,14 +151,15 @@
     {
       "id": "test-integrity",
       "summary": "Reconcile standard libtest identities and shard receipts",
-      "proof": "Cargo test artifacts and declared target reconciliation, per-package native rustdoc listing, ignored discovery, exact execution names, counts, SHA-256 output and revision-bound inventory",
-      "limits": "Standard Cargo libtest/rustdoc harnesses only; arbitrary test code and custom harnesses impersonating native output remain trust boundaries",
+      "proof": "Cargo test artifacts and declared target reconciliation, per-package native rustdoc listing, ignored discovery, exact execution names, counts, SHA-256 output and revision-bound inventory; reject disabled standard test/doctest targets and omitted conventional integration files",
+      "limits": "Standard Cargo libtest/rustdoc harnesses only; arbitrary test code and custom harnesses impersonating native output remain trust boundaries; conditional compilation and nonconventional undiscovered source files remain outside inventory proof",
       "remediation": "Run all standard libtest tests without suppression and reconcile every shard",
       "fixtures": [
         "test_inventory::tests::detects_omissions_ignored_tests_and_forged_summary",
         "test_inventory::tests::partitions_individual_tests_deterministically",
         "test_inventory::tests::parses_libtest_listing_and_rejects_custom_outputs",
-        "test_inventory::tests::rustdoc_runs_as_an_atomic_suite_and_reconciles_multiple_groups"
+        "test_inventory::tests::rustdoc_runs_as_an_atomic_suite_and_reconciles_multiple_groups",
+        "test_inventory::tests::rejects_disabled_native_targets_and_undiscovered_integration_files"
       ]
     },
     {
