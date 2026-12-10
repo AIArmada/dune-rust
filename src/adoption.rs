@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -15,6 +15,20 @@ const BOOTSTRAP: &str = include_str!("../resources/bootstrap.md");
 const REMEDIATION: &str = include_str!("../resources/remediation.md");
 const VERIFICATION: &str = include_str!("../resources/verification.md");
 const STATE: &str = ".dune/managed.json";
+const CONFIG: &str = ".dune/config.json";
+const WORKFLOW: &str = ".github/workflows/dune.yml";
+const AGENT_TARGETS: [(&str, &str, &str); 3] = [
+    ("claude_code", "CLAUDE.md", ".claude/skills/dune-development"),
+    ("cursor", "", ".cursor/skills/dune-development"),
+    (
+        "copilot",
+        ".github/copilot-instructions.md",
+        ".github/skills/dune-development",
+    ),
+];
+const NATIVE_SKILL: &str = ".agents/skills/dune-development";
+const CI_TEMPLATE: &str = include_str!("../resources/ci.yml");
+const SERVICE_TEMPLATE: &str = include_str!("../resources/ci-services.yml");
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 pub fn scaffold(role: &str, feature: Option<&str>) -> Result<String, String> {
@@ -149,11 +163,86 @@ fn atomic_write(root: &Path, name: &str, content: &str) -> Result<(), String> {
     result.map_err(|error| format!("managed-file: {name}: {error}"))
 }
 
-fn check_reserved_skill(root: &Path, desired: &BTreeMap<String, String>) -> Result<(), String> {
-    for directory in [
-        ".agents/skills/dune-development",
-        ".agents/skills/dune-development/references",
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    #[serde(default)]
+    agents: BTreeSet<String>,
+    ci: Option<CiConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
+enum CiConfig {
+    External,
+    Managed {
+        revision: String,
+        #[serde(default)]
+        services: bool,
+    },
+}
+
+fn skill_files(prefix: &str, files: &mut BTreeMap<String, String>) {
+    for (suffix, content) in [
+        ("SKILL.md", SKILL),
+        ("references/bootstrap.md", BOOTSTRAP),
+        ("references/remediation.md", REMEDIATION),
+        ("references/verification.md", VERIFICATION),
     ] {
+        files.insert(format!("{prefix}/{suffix}"), content.into());
+    }
+}
+
+fn known_files() -> BTreeMap<String, String> {
+    let mut files = templates();
+    for (_, guideline, skill) in AGENT_TARGETS {
+        if !guideline.is_empty() {
+            files.insert(guideline.into(), format!("{START}\n{GUIDANCE}{END}\n"));
+        }
+        skill_files(skill, &mut files);
+    }
+    files.insert(WORKFLOW.into(), String::new());
+    files
+}
+
+fn is_guideline(name: &str) -> bool {
+    name == "AGENTS.md"
+        || AGENT_TARGETS
+            .iter()
+            .any(|(_, guideline, _)| *guideline == name)
+}
+
+fn configured_templates(config: Config) -> Result<BTreeMap<String, String>, String> {
+    let mut files = templates();
+    for agent in &config.agents {
+        let (_, guideline, skill) = AGENT_TARGETS
+            .iter()
+            .find(|(name, _, _)| *name == agent.as_str())
+            .ok_or_else(|| format!("managed-file: unknown agent target {agent}"))?;
+        if !guideline.is_empty() {
+            files.insert((*guideline).into(), format!("{START}\n{GUIDANCE}{END}\n"));
+        }
+        skill_files(skill, &mut files);
+    }
+    if let Some(CiConfig::Managed { revision, services }) = config.ci {
+        if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("managed-file: CI requires an exact 40-character Git revision".into());
+        }
+        let content = CI_TEMPLATE
+            .replace("@REVISION@", &revision)
+            .replace("@SERVICES@", if services { SERVICE_TEMPLATE } else { "" });
+        files.insert(WORKFLOW.into(), content);
+    }
+    Ok(files)
+}
+
+fn check_reserved_skill(
+    root: &Path,
+    prefix: &str,
+    owned: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let references = format!("{prefix}/references");
+    for directory in [prefix, references.as_str()] {
         let path = safe_path(root, directory)?;
         let entries = match fs::read_dir(path) {
             Ok(entries) => entries,
@@ -164,8 +253,8 @@ fn check_reserved_skill(root: &Path, desired: &BTreeMap<String, String>) -> Resu
             let entry = entry.map_err(|error| error.to_string())?;
             let name = format!("{directory}/{}", entry.file_name().to_string_lossy());
             let kind = entry.file_type().map_err(|error| error.to_string())?;
-            if !(kind.is_file() && desired.contains_key(&name)
-                || kind.is_dir() && name == ".agents/skills/dune-development/references")
+            if !(kind.is_file() && owned.contains_key(&name)
+                || kind.is_dir() && name == references)
             {
                 return Err(format!(
                     "managed-file: unexpected reserved skill entry: {name}"
@@ -177,6 +266,12 @@ fn check_reserved_skill(root: &Path, desired: &BTreeMap<String, String>) -> Resu
 }
 
 pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
+    let config: Config = read(root, CONFIG)?
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|error| format!("managed-file: config: {error}"))?
+        .unwrap_or_default();
     let previous_state = read(root, STATE)?;
     let previous: State = previous_state
         .as_deref()
@@ -184,20 +279,34 @@ pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
         .transpose()
         .map_err(|error| format!("managed-file: state: {error}"))?
         .unwrap_or_default();
-    let desired = templates();
-    check_reserved_skill(root, &desired)?;
-    if previous
-        .files
-        .keys()
-        .any(|name| !desired.contains_key(name))
-    {
+    let desired = configured_templates(config)?;
+    let known = known_files();
+    if previous.files.keys().any(|name| !known.contains_key(name)) {
         return Err("managed-file: unknown managed file in state".into());
     }
+    let mut owned = previous.files.clone();
+    owned.extend(desired.clone());
+    check_reserved_skill(root, NATIVE_SKILL, &owned)?;
+    for (_, _, prefix) in AGENT_TARGETS {
+        if owned
+            .keys()
+            .any(|name| name.starts_with(&format!("{prefix}/")))
+        {
+            check_reserved_skill(root, prefix, &owned)?;
+        }
+    }
+    if !desired.contains_key(WORKFLOW)
+        && !previous.files.contains_key(WORKFLOW)
+        && read(root, WORKFLOW)?.is_some()
+    {
+        return Err("managed-file: reserved dune.yml conflicts with external CI".into());
+    }
     let mut changes = BTreeMap::new();
+    let mut removals = BTreeSet::new();
     for (name, content) in &desired {
         let existing = read(root, name)?;
         let old = previous.files.get(name).map(String::as_str);
-        let next = if name == "AGENTS.md" {
+        let next = if is_guideline(name) {
             agents(existing.as_deref().unwrap_or_default(), old, content)?
         } else {
             if let Some(current) = &existing
@@ -217,24 +326,66 @@ pub fn manage(root: &Path, command: &str, dry_run: bool) -> Result<(), String> {
             changes.insert(name.clone(), next);
         }
     }
+    for (name, old) in &previous.files {
+        if desired.contains_key(name) {
+            continue;
+        }
+        let current = read(root, name)?
+            .ok_or_else(|| format!("managed-file: {name}: managed file deleted"))?;
+        let remaining = if is_guideline(name) {
+            agents(&current, Some(old), "")?
+        } else if current == *old {
+            String::new()
+        } else {
+            return Err(format!(
+                "managed-file: {name}: refusing to remove edited content"
+            ));
+        };
+        if remaining.is_empty() {
+            removals.insert(name.clone());
+        } else {
+            changes.insert(name.clone(), remaining);
+        }
+    }
     let state = serde_json::to_string_pretty(&State { files: desired })
         .map_err(|error| error.to_string())?
         + "\n";
     if previous_state.as_deref() != Some(&state) {
         changes.insert(STATE.to_owned(), state);
     }
-    if command == "doctor" && !changes.is_empty() {
+    if command == "doctor" && (!changes.is_empty() || !removals.is_empty()) {
+        let paths: Vec<_> = changes.keys().chain(removals.iter()).cloned().collect();
         return Err(format!(
             "managed-file: missing or outdated: {}",
-            changes.keys().cloned().collect::<Vec<_>>().join(", ")
+            paths.join(", ")
         ));
     }
     for name in changes.keys() {
         println!("{} {name}", if dry_run { "would update" } else { "update" });
     }
+    for name in &removals {
+        println!(
+            "{} {name}",
+            if dry_run { "would remove" } else { "remove" }
+        );
+    }
     if command != "doctor" && !dry_run {
         for (name, content) in changes.iter().filter(|(name, _)| name.as_str() != STATE) {
             atomic_write(root, name, content)?;
+        }
+        for name in &removals {
+            fs::remove_file(safe_path(root, name)?).map_err(|error| error.to_string())?;
+        }
+        for (_, _, prefix) in AGENT_TARGETS {
+            if removals
+                .iter()
+                .any(|name| name.starts_with(&format!("{prefix}/")))
+            {
+                for directory in [format!("{prefix}/references"), prefix.to_owned()] {
+                    fs::remove_dir(safe_path(root, &directory)?)
+                        .map_err(|error| error.to_string())?;
+                }
+            }
         }
         if let Some(content) = changes.get(STATE) {
             atomic_write(root, STATE, content)?;
@@ -357,6 +508,48 @@ mod tests {
             fs::read_to_string(other.join("SKILL.md")).unwrap(),
             "consumer skill"
         );
+    }
+
+    #[test]
+    fn managed_ci_and_optional_agents_sync_without_overwriting_consumer_content() {
+        let root = TestRoot::new();
+        fs::create_dir(root.0.join(".dune")).unwrap();
+        fs::write(root.0.join("CLAUDE.md"), "consumer text\n").unwrap();
+        let config = root.0.join(CONFIG);
+        let revision = "a".repeat(40);
+        let selected = serde_json::json!({
+            "agents": ["claude_code", "cursor", "copilot"],
+            "ci": {"mode": "managed", "revision": revision, "services": true}
+        });
+        fs::write(&config, selected.to_string()).unwrap();
+        manage(&root.0, "install", true).unwrap();
+        assert!(!root.0.join(WORKFLOW).exists());
+        manage(&root.0, "install", false).unwrap();
+        manage(&root.0, "doctor", false).unwrap();
+        let workflow = fs::read_to_string(root.0.join(WORKFLOW)).unwrap();
+        assert!(workflow.contains("postgres:19"));
+        assert!(workflow.contains("cargo dune ci"));
+        assert!(workflow.contains(&"a".repeat(40)));
+        for (_, _, skill) in AGENT_TARGETS {
+            assert!(root.0.join(skill).join("SKILL.md").is_file());
+        }
+        fs::write(root.0.join(WORKFLOW), "unowned edit").unwrap();
+        assert!(manage(&root.0, "sync", false).is_err());
+        fs::write(root.0.join(WORKFLOW), workflow).unwrap();
+        fs::write(&config, r#"{"ci":{"mode":"external"}}"#).unwrap();
+        assert!(manage(&root.0, "doctor", false).is_err());
+        manage(&root.0, "sync", false).unwrap();
+        manage(&root.0, "doctor", false).unwrap();
+        assert!(!root.0.join(WORKFLOW).exists());
+        assert_eq!(
+            fs::read_to_string(root.0.join("CLAUDE.md")).unwrap(),
+            "consumer text\n"
+        );
+        for (_, _, skill) in AGENT_TARGETS {
+            assert!(!root.0.join(skill).exists());
+        }
+        fs::write(&config, r#"{"ci":{"mode":"managed","revision":"main"}}"#).unwrap();
+        assert!(manage(&root.0, "sync", false).is_err());
     }
 
     #[test]

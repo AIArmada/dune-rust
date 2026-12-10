@@ -79,15 +79,16 @@
     },
     {
       "id": "managed-file",
-      "summary": "Managed agent context integrity",
-      "proof": "Exact managed content comparison and conflict detection",
+      "summary": "Managed agent context and optional pinned CI integrity",
+      "proof": "Exact managed content comparison, reserved skill checks, fixed agent targets and pinned CI workflow reconciliation",
       "limits": "Not a concurrent or multi-file atomic transaction; state is trusted local metadata",
       "remediation": "Restore managed content or reconcile local changes before sync",
       "fixtures": [
         "adoption::tests::dry_run_install_sync_doctor_and_preserve_user_text",
         "adoption::tests::rejects_ambiguous_agents_markers_without_writing",
         "adoption::tests::rejects_symlinked_agent_directory",
-        "adoption::tests::rejects_unmanaged_entries_in_reserved_skill_without_touching_other_skills"
+        "adoption::tests::rejects_unmanaged_entries_in_reserved_skill_without_touching_other_skills",
+        "adoption::tests::managed_ci_and_optional_agents_sync_without_overwriting_consumer_content"
       ]
     },
     {

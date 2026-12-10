@@ -92,6 +92,23 @@ An api crate declares the same feature identity without owns. Roles other than f
 
 Install and sync publish AGENTS.md (preserving unrelated content) and the native dune-development skill with references. Use --dry-run to preview and doctor to detect drift. The reserved dune-development skill tree rejects unowned files and symlinks while preserving unrelated skills. The full consumer CI gate includes doctor. Managed files with local edits or ambiguous markers are rejected; no silent overwrite. Each file is atomically replaced, with all conflicts checked before writing; the multi-file operation is not a filesystem transaction and concurrent editors are not supported. The scaffold command previews role metadata and optional explicitly named local feature source files as JSON; it does not rewrite Cargo manifests or application source. Application and package roles may be previewed without a feature; API and feature crate roles require a feature name. Merge declarations into existing module files rather than overwriting unrelated features. For application/package roles with declared local features, use src/lib.rs with mod features; src/features/mod.rs listing the declared modules; and src/features/<feature>/mod.rs with one visible out-of-line api module and private implementation modules. Keep Laravel-native entry points and provider wiring in their existing paths. Public API re-exports and opaque root/API item macros are rejected in this profile. This is structural enforcement, not full compiler type resolution.
 
+## Managed CI and optional agent targets
+
+The consumer-owned workspace-root `.dune/config.json` selects optional targets and CI ownership. For a custom workflow choose `{"ci":{"mode":"external"}}`; without a config only native AGENTS.md and the native skill are managed. To generate Dune's CI workflow, use the following shape (replace the example revision with an approved full commit SHA):
+
+```json
+{
+  "agents": ["claude_code", "cursor", "copilot"],
+  "ci": {
+    "mode": "managed",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "services": true
+  }
+}
+```
+
+The generated workflow installs Dune from that exact Git revision and runs the canonical gate. The optional services profile provides disposable PostgreSQL 19 and Redis 8; project tests must use the supplied test endpoints and never production data. Use external CI for custom services or deployment profiles, and always run `cargo dune ci` there. `sync` reconciles selected targets and removes only unchanged, previously managed content on deselection, preserving unrelated guidelines and skills. It refuses unexpected files, edited managed files, symlinks and conflicting reserved workflow files. Commit the config, managed state and resources together; never hand-edit the generated workflow or skill.
+
 ## Durable ownership
 
 See [native durable ownership](docs/durable-ownership.md) for the bounded literal native query and writer rules. Do not mistake these checks for whole-program write authorization.

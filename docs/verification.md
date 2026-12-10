@@ -8,7 +8,7 @@ For route identity, run cargo dune routes:snapshot target/routes-before.json --m
 
 ## Strict standard libtest verification
 
-Dune uses native Cargo compilation and the standard libtest harness. cargo dune tests builds all workspace test targets and features, lists each compiled test executable, rejects ignored tests and unsupported listing formats, runs exact identities, and reconciles every successful execution and summary count. Declared Cargo test targets must produce a standard libtest artifact. Native rustdoc suites are discovered per package and reconciled alongside libtest tests. cargo dune ci adds rustfmt and Clippy. No arbitrary thread or shard-worker limit is imposed.
+Dune uses native Cargo compilation and the standard libtest harness. cargo dune tests builds all workspace test targets and features, lists each compiled test executable, rejects ignored tests and unsupported listing formats, runs exact identities, and reconciles every successful execution and summary count. Declared Cargo test targets must produce a standard libtest artifact. Native rustdoc suites are discovered per package and reconciled alongside libtest tests. cargo dune ci adds managed-context doctor, rustfmt and Clippy. No arbitrary thread or shard-worker limit is imposed.
 
 Distributed evidence commands (run at a clean Git workspace root; put evidence in an ignored target directory):
 
@@ -30,3 +30,5 @@ Laravel 0.3's native list command renders Clap help rather than a JSON list. car
 Native rustdoc suites are indivisible execution groups. Rustdoc's internal merged/unmerged harnesses may not honor a libtest exact-name filter consistently; run the package's full doctest suite and reconcile every discovered name, aggregate counts, zero filtered/ignored/failed tests, and all group summaries. Ordinary libtest binaries remain shardable by individual test identity.
 
 The release-readiness stable job runs fixtures/scaling/measure.py against the installed packaged CLI. It generates fresh local Cargo workspaces of 1, 16, 64 and 128 members, records five full-check timings each, requires zero findings on the clean workspace and confirms duplicate ownership fails and the restored workspace passes. This isolates source and graph scale without fetching application dependencies. OS caches are not controlled; the timings are not a cold-cache or real production workload claim.
+
+The optional managed GitHub Actions workflow uses a consumer-approved immutable Git revision; custom CI must run the same canonical gate.
