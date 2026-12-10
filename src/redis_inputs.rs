@@ -78,6 +78,7 @@ impl<'ast> Visit<'ast> for Names {
 #[derive(Default)]
 struct HelperControl {
     opaque: bool,
+    allow_try: bool,
 }
 
 impl<'ast> Visit<'ast> for HelperControl {
@@ -85,8 +86,12 @@ impl<'ast> Visit<'ast> for HelperControl {
         self.opaque = true;
     }
 
-    fn visit_expr_try(&mut self, _: &'ast syn::ExprTry) {
-        self.opaque = true;
+    fn visit_expr_try(&mut self, expression: &'ast syn::ExprTry) {
+        if self.allow_try {
+            syn::visit::visit_expr_try(self, expression);
+        } else {
+            self.opaque = true;
+        }
     }
 
     fn visit_macro(&mut self, value: &'ast syn::Macro) {
@@ -135,7 +140,6 @@ fn helper_expression(function: &syn::ItemFn) -> Option<(&Expr, bool)> {
     if !is_result {
         return guards.is_empty().then_some((tail, false));
     }
-    let success = result_argument(tail, "Ok")?;
     for statement in guards {
         let Stmt::Expr(Expr::If(guard), _) = statement else {
             return None;
@@ -154,7 +158,7 @@ fn helper_expression(function: &syn::ItemFn) -> Option<(&Expr, bool)> {
             return None;
         }
     }
-    Some((success, true))
+    Some((tail, true))
 }
 
 struct Helper {
@@ -205,12 +209,16 @@ impl Constants {
                     {
                         let mut local = Names::default();
                         local.visit_item_fn(function);
-                        let mut control = HelperControl::default();
+                        let mut control = HelperControl {
+                            allow_try: result,
+                            ..HelperControl::default()
+                        };
                         control.visit_expr(expression);
                         if control.opaque
                             || result
                                 && ["Ok", "Err", "laravel"].iter().any(|name| {
-                                    local.bindings.contains_key(*name) || local.imports.contains(*name)
+                                    local.bindings.contains_key(*name)
+                                        || local.imports.contains(*name)
                                 })
                         {
                             names.imports.insert(name);
@@ -268,9 +276,9 @@ impl Constants {
             }
         }
         scripts.retain(|name, _| !names.opaque && !names.imports.contains(name));
-        let result_shadowed = ["Ok", "Err", "laravel"].iter().any(|name| {
-            names.imports.contains(*name) || helpers.contains_key(*name)
-        });
+        let result_shadowed = ["Ok", "Err", "laravel"]
+            .iter()
+            .any(|name| names.imports.contains(*name) || helpers.contains_key(*name));
         helpers.retain(|name, helper| {
             !names.opaque && !names.imports.contains(name) && !(helper.result && result_shadowed)
         });
@@ -664,6 +672,43 @@ fn singleton(resource: String) -> Resources {
     BTreeSet::from([resource])
 }
 
+fn result_resources(
+    expression: &Expr,
+    resolve: &impl Fn(&Expr) -> Option<Resources>,
+) -> Option<Resources> {
+    if let Some(success) = result_argument(expression, "Ok") {
+        return resolve(success);
+    }
+    if result_argument(expression, "Err").is_some() {
+        return Some(Resources::new());
+    }
+    match expression {
+        Expr::Match(value) => {
+            let mut resources = Resources::new();
+            for arm in &value.arms {
+                resources.extend(result_resources(&arm.body, resolve)?);
+            }
+            Some(resources)
+        }
+        Expr::If(value) => {
+            let [Stmt::Expr(tail, None)] = value.then_branch.stmts.as_slice() else {
+                return None;
+            };
+            let mut resources = result_resources(tail, resolve)?;
+            resources.extend(result_resources(&value.else_branch.as_ref()?.1, resolve)?);
+            Some(resources)
+        }
+        Expr::Block(value) if value.attrs.is_empty() && value.label.is_none() => {
+            let [Stmt::Expr(tail, None)] = value.block.stmts.as_slice() else {
+                return None;
+            };
+            result_resources(tail, resolve)
+        }
+        Expr::Paren(value) => result_resources(&value.expr, resolve),
+        _ => None,
+    }
+}
+
 fn resolve(
     expression: &Expr,
     catalog: &Catalog,
@@ -744,15 +789,22 @@ fn resolve(
                     bindings.insert(parameter.clone(), resources);
                 }
             }
-            return resolve(
-                &helper.body,
-                catalog,
-                target,
-                &helper.names,
-                &bindings,
-                direct,
-                depth - 1,
-            );
+            let resolve_body = |expression: &Expr| {
+                resolve(
+                    expression,
+                    catalog,
+                    target,
+                    &helper.names,
+                    &bindings,
+                    direct,
+                    depth - 1,
+                )
+            };
+            if helper.result {
+                let resources = result_resources(&helper.body, &resolve_body)?;
+                return (!resources.is_empty()).then_some(resources);
+            }
+            return resolve_body(&helper.body);
         }
         Expr::Macro(value) => {
             if names.opaque || constants.opaque || names.imports.contains("format") {

@@ -8,6 +8,7 @@ fn database_app() -> Application {
             "postgres://postgres:password@127.0.0.1:5432/dune_fixture",
         )
         .with_env("REDIS_URL", "redis://127.0.0.1:6379")
+        .with_env("BILLING_REDIS_NAMESPACE", "billing")
         .refresh_database()
         .create()
 }

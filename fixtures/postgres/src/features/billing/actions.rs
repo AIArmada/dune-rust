@@ -61,7 +61,7 @@ pub(super) async fn clear(id: i64) -> laravel::Result<()> {
 const RESERVE: &str = "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end redis.call('SET', KEYS[1], ARGV[1]) return 1";
 
 pub(super) async fn reserve(id: i64) -> laravel::Result<bool> {
-    let key = reservation_key(id);
+    let key = reservation_key(id)?;
     reserve_key(&key).await
 }
 

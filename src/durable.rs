@@ -1159,6 +1159,7 @@ mod tests {
         for code in [
             r#"fn room(id: i64) -> String { format!("rooms:{id}") } async fn issue() { let key = room(1); let alias = &key; redis::del(alias).await?; }"#,
             r#"fn room(code: &str) -> laravel::Result<String> { if code.is_empty() { return Err(laravel::abort(404)); } Ok(format!("rooms:{code}")) } async fn issue() { redis::del(room("A")?).await?; }"#,
+            r#"fn namespace() -> laravel::Result<&'static str> { match laravel::config().section::<Storage>().namespace.as_str() { "rooms" => Ok("rooms"), _ => Err(laravel::abort(503)) } } fn room(code: &str) -> laravel::Result<String> { Ok(format!("{}:{code}", namespace()?)) } async fn issue() { redis::del(room("A")?).await?; }"#,
             r#"fn namespace() -> &'static str { match laravel::config().app.env { Environment::Local => "rooms", _ => "rooms" } } async fn issue() { redis::del(format!("{}:party:1", namespace())).await?; }"#,
             r#"async fn issue() { let key = if condition { "counter" } else { "events" }; redis::del(key).await?; }"#,
         ] {
@@ -1171,6 +1172,8 @@ mod tests {
             r#"fn room() -> String { room() } async fn issue() { redis::del(room()).await?; }"#,
             r#"fn room(code: &str) -> laravel::Result<String> { if code.is_empty() { return Ok("foreign".into()); } Ok(format!("rooms:{code}")) } async fn issue() { redis::del(room("A")?).await?; }"#,
             r#"use other::Ok; fn room() -> laravel::Result<String> { Ok(format!("rooms:A")) } async fn issue() { redis::del(room()?).await?; }"#,
+            r#"fn namespace() -> laravel::Result<&'static str> { match configuration { "rooms" => Ok("rooms"), _ => Ok("foreign") } } fn room() -> laravel::Result<String> { Ok(format!("{}:A", namespace()?)) } async fn issue() { redis::del(room()?).await?; }"#,
+            r#"fn namespace() -> laravel::Result<String> { Ok(laravel::config().section::<Storage>().namespace.clone()) } async fn issue() { redis::del(format!("{}:A", namespace()?)).await?; }"#,
             r#"fn room() -> &'static str { match { return "foreign"; } { _ => "rooms" } } async fn issue() { redis::del(room()).await?; }"#,
             r#"fn room() -> String { format!("rooms:{}", hidden!()) } async fn issue() { redis::del(room()).await?; }"#,
             r#"async fn issue() { let key = if condition { "counter" } else { "foreign" }; redis::del(key).await?; }"#,

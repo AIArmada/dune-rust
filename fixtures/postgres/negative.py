@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="dune-postgres-negative-") as directory:
         assert any(f["rule"] == rule for f in findings), findings
     keys = root / "src/features/billing/keys.rs"
     original_keys = keys.read_text()
-    keys.write_text(original_keys.replace('"billing-local"', '"accounts"'))
+    keys.write_text(original_keys.replace('Ok("billing-local")', 'Ok("accounts")'))
     result = subprocess.run([str(binary), "check", "--json"], cwd=root, capture_output=True, text=True)
     assert result.returncode != 0, result.stdout
     assert result.stdout.strip(), result.stderr
