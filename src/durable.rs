@@ -1235,6 +1235,35 @@ mod tests {
     }
 
     #[test]
+    fn public_writers_inside_private_modules_require_closed_callsites() {
+        let check = |root: &str| {
+            let files = [
+                ("src/lib.rs".into(), syn::parse_file(root).unwrap()),
+                (
+                    "src/storage.rs".into(),
+                    syn::parse_file("pub async fn write(key: &str) { redis::del(key).await?; }")
+                        .unwrap(),
+                ),
+            ];
+            let catalog = crate::redis_inputs::Catalog::build(&files, Checker::redis_resource);
+            inspect_with_catalog(
+                &files[1].1,
+                "src/storage.rs",
+                &|target, writer| {
+                    target == "redis-prefix:rooms" && writer == Some("src/storage.rs#write")
+                },
+                &|_| false,
+                &crate::orm::Models::default(),
+                &catalog,
+            )
+        };
+        assert!(check(r#"mod storage; pub async fn issue() { storage::write("rooms:A").await; }"#).is_empty());
+        assert!(!check(r#"pub mod storage; pub async fn issue() { storage::write("rooms:A").await; }"#).is_empty());
+        assert!(!check(r#"mod storage; pub use storage::write; pub async fn issue() { storage::write("rooms:A").await; }"#).is_empty());
+        assert!(!check(r#"mod storage; pub async fn issue(key: &str) { storage::write(key).await; }"#).is_empty());
+    }
+
+    #[test]
     fn redis_helpers_resolve_canonical_modules_and_forward_proven_arguments() {
         let check = |keys: &str, actions: &str, root: &str| {
             let files = [

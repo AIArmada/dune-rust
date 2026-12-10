@@ -307,17 +307,49 @@ fn string_type(ty: &syn::Type) -> bool {
 pub struct Catalog {
     files: BTreeMap<String, Constants>,
     modules: BTreeMap<Vec<String>, String>,
+    internal_modules: BTreeSet<Vec<String>>,
+    functions: BTreeSet<Vec<String>>,
     parameters: ParameterProofs,
 }
 
 impl Catalog {
     pub fn build(files: &[(String, syn::File)], direct: fn(&Expr) -> Option<String>) -> Rc<Self> {
+        let modules = canonical_modules(files);
+        let mut internal_modules = BTreeSet::new();
+        let mut functions = BTreeSet::new();
+        for (relative, file) in files {
+            let Some(module) = module_path(relative) else {
+                continue;
+            };
+            if !modules.is_empty() && modules.get(&module) != Some(relative) {
+                continue;
+            }
+            for item in &file.items {
+                match item {
+                    Item::Fn(function) => {
+                        let mut path = module.clone();
+                        path.push(function.sig.ident.to_string());
+                        functions.insert(path);
+                    }
+                    Item::Mod(child) if !matches!(child.vis, syn::Visibility::Public(_)) => {
+                        let mut path = module.clone();
+                        path.push(child.ident.to_string());
+                        if modules.contains_key(&path) {
+                            internal_modules.insert(path);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut catalog = Rc::new(Self {
             files: files
                 .iter()
                 .map(|(relative, file)| (relative.clone(), Constants::build(file, relative)))
                 .collect(),
-            modules: canonical_modules(files),
+            modules,
+            internal_modules,
+            functions,
             parameters: BTreeMap::new(),
         });
         let candidates = candidates(files, &catalog);
@@ -380,10 +412,12 @@ fn candidates(
         }
         for item in &file.items {
             let Item::Fn(function) = item else { continue };
-            if !matches!(
-                function.vis,
-                syn::Visibility::Inherited | syn::Visibility::Restricted(_)
-            ) || !function.attrs.is_empty()
+            let internal = catalog
+                .internal_modules
+                .iter()
+                .any(|parent| module.starts_with(parent));
+            if (!internal && matches!(function.vis, syn::Visibility::Public(_)))
+                || !function.attrs.is_empty()
                 || function.sig.generics.params.iter().any(|parameter| {
                     matches!(parameter, syn::GenericParam::Type(ty)
                         if ty.ident == "String" || ty.ident == "str")
@@ -449,15 +483,19 @@ struct Calls<'a> {
     scope: Scope,
     inputs: Inputs,
     candidates: &'a BTreeMap<Vec<String>, Candidate>,
+    functions: &'a BTreeSet<Vec<String>>,
     observed: &'a mut BTreeMap<Vec<String>, Observation>,
 }
 
 impl Calls<'_> {
     fn possible(&self, path: &syn::Path) -> Vec<Vec<String>> {
-        if let Some(resolved) = self.scope.resolve(path)
-            && self.candidates.contains_key(&resolved)
-        {
-            return vec![resolved];
+        if let Some(resolved) = self.scope.resolve(path) {
+            if self.candidates.contains_key(&resolved) {
+                return vec![resolved];
+            }
+            if self.functions.contains(&resolved) {
+                return Vec::new();
+            }
         }
         let Some(name) = path.segments.last().map(|part| part.ident.to_string()) else {
             return Vec::new();
@@ -495,14 +533,23 @@ impl Calls<'_> {
         }
     }
 
+    fn escape_export(&mut self, name: &str) {
+        self.escape_name(name);
+        for path in self.candidates.keys() {
+            if path.iter().any(|part| part == name) {
+                self.observed.entry(path.clone()).or_default().escaped = true;
+            }
+        }
+    }
+
     fn escape_use(&mut self, tree: &UseTree) {
         match tree {
             UseTree::Path(path) => {
-                self.escape_name(&path.ident.to_string());
+                self.escape_export(&path.ident.to_string());
                 self.escape_use(&path.tree);
             }
-            UseTree::Name(name) => self.escape_name(&name.ident.to_string()),
-            UseTree::Rename(rename) => self.escape_name(&rename.ident.to_string()),
+            UseTree::Name(name) => self.escape_export(&name.ident.to_string()),
+            UseTree::Rename(rename) => self.escape_export(&rename.ident.to_string()),
             UseTree::Group(group) => {
                 for item in &group.items {
                     self.escape_use(item);
@@ -636,6 +683,7 @@ fn observe(
                     scope: scope.for_function(function),
                     inputs: Inputs::build(function, catalog, relative, direct),
                     candidates,
+                    functions: &catalog.functions,
                     observed: &mut observed,
                 };
                 calls.visit_block(&function.block);
@@ -644,6 +692,7 @@ fn observe(
                     scope: scope.clone(),
                     inputs: Inputs::default(),
                     candidates,
+                    functions: &catalog.functions,
                     observed: &mut observed,
                 };
                 calls.visit_item(item);
