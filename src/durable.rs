@@ -744,10 +744,9 @@ impl Checker<'_> {
                 }
             }
             UseTree::Glob(_) => {
-                if prefix
-                    .iter()
-                    .any(|name| matches!(name.as_str(), "db" | "cache" | "storage" | "redis"))
-                {
+                if prefix.iter().any(|name| {
+                    matches!(name.as_str(), "laravel" | "db" | "cache" | "storage" | "redis")
+                }) {
                     self.findings.add(
                         "write-owner",
                         "durable module glob imports obscure target resolution",
@@ -755,32 +754,25 @@ impl Checker<'_> {
                 }
             }
             UseTree::Name(name) => {
-                if (prefix.iter().any(|part| part == "redis")
-                    && (name.ident == "default_connection"
-                        || write_method(Domain::Redis, &name.ident.to_string())))
-                    || prefix
-                        .iter()
-                        .any(|part| matches!(part.as_str(), "db" | "cache" | "storage" | "redis"))
-                        && matches!(
-                            name.ident.to_string().as_str(),
-                            "table"
-                                | "store"
-                                | "disk"
-                                | "transaction"
-                                | "query"
-                                | "raw"
-                                | "connection"
-                                | "default_connection"
-                                | "using_connection"
-                                | "schema"
-                                | "put"
-                                | "forget"
-                                | "delete"
-                                | "flush"
-                                | "remember"
-                                | "build"
+                let name = name.ident.to_string();
+                let domain = prefix.iter().rev().find_map(|part| match part.as_str() {
+                    "db" => Some(Domain::Db),
+                    "cache" => Some(Domain::Cache),
+                    "storage" => Some(Domain::Storage),
+                    "redis" => Some(Domain::Redis),
+                    _ => None,
+                });
+                if domain.is_some_and(|domain| {
+                    write_method(domain, &name)
+                        || domain == Domain::Db && database_escape(&name)
+                        || matches!(
+                            (domain, name.as_str()),
+                            (Domain::Db, "table" | "transaction")
+                                | (Domain::Cache, "store" | "flush" | "build")
+                                | (Domain::Storage, "disk" | "build")
+                                | (Domain::Redis, "default_connection" | "connection")
                         )
-                {
+                }) {
                     self.findings.add(
                         "write-owner",
                         "import the native module rather than its durable operation",
@@ -794,6 +786,15 @@ impl Checker<'_> {
 impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         self.inspect_use(&item.tree, &mut Vec::new());
+    }
+
+    fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
+        if item.ident == "laravel" && item.rename.is_some() {
+            self.findings.add(
+                "write-owner",
+                "native Laravel crate aliases obscure durable target resolution",
+            );
+        }
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
@@ -1156,6 +1157,11 @@ mod tests {
             r#"fn issue() { db::default_connection()?.outside_transaction(); }"#,
             r#"fn issue() { let connection = db::default_connection; }"#,
             r#"use laravel::db as other; fn issue() {}"#,
+            r#"extern crate laravel as other; fn issue() { other::db::table("users").delete(); }"#,
+            r#"use laravel::*; fn issue() { db::table("users").delete(); }"#,
+            r#"use laravel::db::add_connection; fn issue() { add_connection(config); }"#,
+            r#"use laravel::cache::increment; fn issue() { increment("key", 1); }"#,
+            r#"use laravel::storage::append; fn issue() { append("key", "value"); }"#,
             r#"fn issue() { fn nested() { db::table("invoices").delete(); } }"#,
             r#"fn issue() { cache::remember("key", ttl, f); }"#,
             r#"fn issue() { storage::disk("billing")?.copy_to_disk(other, "key"); }"#,

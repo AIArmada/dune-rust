@@ -168,7 +168,8 @@
       "limits": "Classification is a declared audit boundary, not proof of external code purity or transitive macro behavior",
       "remediation": "Declare direct dependency classes and build-script presence; isolate external SDKs in adapter/host boundaries",
       "fixtures": [
-        "policy::tests::rejects_excluded_local_crate_on_production_path"
+        "policy::tests::rejects_excluded_local_crate_on_production_path",
+        "policy::tests::rejects_direct_raw_driver_even_when_declared_as_pure_or_renamed"
       ]
     },
     {

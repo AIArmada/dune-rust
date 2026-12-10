@@ -537,7 +537,29 @@ impl Catalog {
                 } else {
                     edge.name.clone()
                 };
+                let raw_durable_driver = matches!(
+                    dependency.name.as_str(),
+                    "sqlx"
+                        | "sqlx-core"
+                        | "sqlx-postgres"
+                        | "sqlx-mysql"
+                        | "sqlx-sqlite"
+                        | "tokio-postgres"
+                        | "postgres"
+                        | "deadpool-postgres"
+                        | "diesel"
+                        | "sea-orm"
+                        | "rusqlite"
+                        | "mysql"
+                        | "mysql_async"
+                        | "redis"
+                        | "deadpool-redis"
+                        | "fred"
+                );
                 let invalid = match class {
+                    _ if raw_durable_driver && manifest.role != Role::Tooling => {
+                        Some("direct raw durable driver has no supported ownership proof; use native Laravel APIs")
+                    }
                     None => Some("missing explicit classification"),
                     Some(DependencyClass::Framework) if dependency.name != "laravel-rust" => {
                         Some("framework classification is reserved for laravel-rust")
@@ -841,6 +863,33 @@ mod tests {
         metadata.packages[0].metadata["dune"]["dependencies"] = json!({"outside":"pure"});
         let (catalog, _) = Catalog::build(&metadata);
         assert!(catalog.edges(&metadata).is_empty());
+    }
+
+    #[test]
+    fn rejects_direct_raw_driver_even_when_declared_as_pure_or_renamed() {
+        let mut metadata = metadata();
+        metadata.packages.push(serde_json::from_value(json!({
+            "id":"raw","name":"sqlx","source":"registry+https://example.invalid/index",
+            "manifest_path":"/registry/sqlx/Cargo.toml","targets":[],"metadata":null
+        })).unwrap());
+        let resolve = metadata.resolve.as_mut().unwrap();
+        resolve.nodes.push(Node {
+            id: "raw".into(),
+            deps: vec![],
+        });
+        resolve.nodes[1].deps.push(Edge {
+            pkg: "raw".into(),
+            name: "storage_driver".into(),
+            dep_kinds: vec![Kind { kind: None }],
+        });
+        metadata.packages[1].metadata["dune"]["dependencies"] = json!({"sqlx":"pure"});
+        let (catalog, _) = Catalog::build(&metadata);
+        assert!(catalog.edges(&metadata).iter().any(|finding| {
+            finding.starts_with("dependency-class:") && finding.contains("raw durable driver")
+        }));
+        metadata.resolve.as_mut().unwrap().nodes[1].deps.pop();
+        metadata.packages[1].metadata["dune"]["dependencies"] = json!({});
+        assert!(Catalog::build(&metadata).0.edges(&metadata).is_empty());
     }
 
     #[test]
