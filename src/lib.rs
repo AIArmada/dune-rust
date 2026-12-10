@@ -7,6 +7,7 @@ mod evaluation;
 mod evidence;
 mod migrations;
 mod modules;
+mod native_policy;
 mod orm;
 mod paths;
 mod policy;

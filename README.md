@@ -117,6 +117,10 @@ See [native durable ownership](docs/durable-ownership.md) for the bounded litera
 
 Use cargo dune tests for strict standard-libtest identity checks; use discovery, sharding and reconciliation commands for distributed evidence. See [verification and native route identity](docs/verification.md) for feature maps, executable journeys and route snapshots.
 
+## Native action and host boundaries
+
+Use native typed configuration sections and `laravel::config()` for settings. Actions receive collaborators explicitly rather than using the service locator. Native handlers and provider factories retain their framework injection and resolution APIs. OS process access belongs in a host, driver, adapter or native services module. The direct-path/import check has a bounded proof surface; it is not whole-program Rust analysis.
+
 ## Dependency and API trust boundaries
 
 Declare direct external normal/build dependency names under package.metadata.dune.dependencies using framework (only laravel-rust), pure, adapter, macro, or build (build-only). Declare build_script = true when Cargo discovers a build script. These are explicit trust classifications, not proof of external implementation purity. API/shared crates cannot directly require the Laravel runtime. Public API checks inspect direct and imported framework/private type paths and aliases, without claiming compiler-expanded semantic resolution.

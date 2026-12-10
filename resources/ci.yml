@@ -14,7 +14,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy
           rustup default stable
-      - name: Install pinned Dune
+@SERVICE_CHECK@      - name: Install pinned Dune
         run: cargo install --locked --git https://github.com/AIArmada/dune-rust --rev @REVISION@ aiarmada-dune
       - name: Verify canonical Dune gate
         run: cargo dune ci

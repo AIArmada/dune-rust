@@ -32,3 +32,5 @@ Native rustdoc suites are indivisible execution groups. Rustdoc's internal merge
 The release-readiness stable job runs fixtures/scaling/measure.py against the installed packaged CLI. It generates fresh local Cargo workspaces of 1, 16, 64 and 128 members, records five full-check timings each, requires zero findings on the clean workspace and confirms duplicate ownership fails and the restored workspace passes. This isolates source and graph scale without fetching application dependencies. OS caches are not controlled; the timings are not a cold-cache or real production workload claim.
 
 The optional managed GitHub Actions workflow uses a consumer-approved immutable Git revision; custom CI must run the same canonical gate.
+
+The managed services workflow verifies the live PostgreSQL major version before running the canonical gate. Use the external mode for different deployment topology.

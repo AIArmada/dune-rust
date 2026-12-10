@@ -231,6 +231,16 @@
       "fixtures": [
         "fixtures/postgres/tests/ownership.rs:owned_native_model_write_and_transaction_rollback"
       ]
+    },
+    {
+      "id": "native-policy",
+      "summary": "Native typed configuration, explicit action dependencies and host process boundary",
+      "proof": "Direct qualified paths and visible use declarations in conventional runtime source",
+      "limits": "No whole-program alias resolution, indirect calls, opaque macros or nonconventional generated paths",
+      "remediation": "Use native configuration sections, pass collaborators explicitly and isolate OS process access in host/adapters",
+      "fixtures": [
+        "native_policy::tests::native_configuration_and_explicit_action_dependencies_are_canonical"
+      ]
     }
   ]
 }

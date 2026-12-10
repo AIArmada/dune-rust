@@ -21,7 +21,7 @@ Reference: AIArmada/dune main at `986be075535f267e6a9d3021c7a497bf7c66aace156fa5
 | --- | --- | --- |
 | One canonical feature path and narrow public API | Native modules, privacy, Cargo dependency graph and explicit local roles | Adversarial fixtures and supported API/alias resolution |
 | Resource ownership and exact authorized writers | Cargo metadata catalog, native Laravel DB/ORM/cache/storage/Redis checks | Supported native writer provenance; integration and documented proof limits |
-| Agent instructions and conversion protocol | Managed AGENTS.md, skill, install/sync/doctor and native scaffold preview | Consumer CI drift check and complete adoption journey; named scaffold preview authored; managed CI/agent-target parity remains to review |
+| Agent instructions and conversion protocol | Managed AGENTS.md, skill, install/sync/doctor and native scaffold preview | Consumer CI drift check and complete adoption journey; named scaffold preview, optional agent targets and immutable-revision managed CI authored; exact-head verification pending |
 | Static analysis, lint, tests and distributed evidence | Cargo, rustfmt, Clippy, AST rules, strict libtest/rustdoc receipts | Exact-head gates; no diagnostic suppression |
 | Route/cache parity and production without dev tooling | Native route/command snapshots, release feature matrix and Cargo normal/build graph | Native equivalent of any additional relevant optimization gate; no fabricated PHP cache implementation |
 | Laravel-native packages and monorepos | Standalone development CLI, optional native test provider, native workspace roles | Clean package/application/workspace consumer proof |
@@ -123,6 +123,16 @@ Do not port PHP-specific Platform classes, Composer scripts, PHPStan, Pest, Pint
 - At `08c42b0`, core 48479947030 and release 48479947016 passed; database 48479947067 failed as above. No claim of green latest-head CI until all three current workflows complete.
 - `72cdd68` / `7748256`: replace hardcoded Billing scaffolds with explicit native feature names and identifier validation; added regression tests for multiple roles, traversal, keywords and invalid names. `c0a730f` documents the CLI.
 - Next: inspect exact-head checks; fix any failures without weakening gates. Review managed CI/agent targets and remaining native writer/API proof against original guarantees. Close only with concrete evidence; keep external consumer changes and publication out of scope.
+
+## Scope review and latest remediation
+
+- All three workflows passed at `70f9617`: core 48482041129, native services 48482041234, release 48482041168. This establishes the named scaffold, doctor and original bootstrap baseline.
+- `aa9c2ba`: conditional module and opaque API/extern alias regression coverage. Native services 48482189097 and release 48482189015 passed; core remained in progress when inspected.
+- `51564a0`: optional agent targets and pinned managed CI with safe deselection, workflow conflict and drift checks; the intermediate format failure was corrected in `d0eb112`.
+- `b986ab0`: known direct raw driver dependency and durable import escape checks, with registry-backed regression tests. `d0eb112` applies the full CI rustfmt diff.
+- Native action/configuration/process boundary and live PostgreSQL version gate authored after comparing the PHP counterpart's banned-footgun/layer-direction and generated CI rules with Laravel Rust 0.3 native configuration/container docs. Exact-head verification required.
+- Original Dune forbids opaque Redis eval in PHP and leaves arbitrary runtime connection identity to deployment verification. Rust permits only the bounded native Lua/KEYS subset; Games' configured namespace and cross-function string parameters are concrete unsupported inputs, not permission to rewrite atomic Lua or invent a runtime resolver. Keep this evidence in the read-only consumer review.
+- Continue supported API, migration and writer provenance regressions where concrete native reproductions exist; separate arbitrary compiler/macro/runtime analysis, controlled OS cold-cache trials, downstream Games changes and publication from the initial counterpart's acceptance. Do not mark any unchecked supported capability as passed without evidence.
 
 ## Definition of done
 

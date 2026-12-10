@@ -489,6 +489,12 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                 .map(|finding| format!("model-owner: {}: {finding}", package.name)),
         );
         for (relative, file) in runtime_files {
+            for finding in crate::native_policy::check(&file, &relative) {
+                findings.push(format!(
+                    "native-policy: {}:{relative}: {finding}",
+                    package.name
+                ));
+            }
             for finding in crate::durable::check(&file, &relative, package, catalog, &models) {
                 if let Some((rule, message)) = finding.split_once(": ") {
                     findings.push(format!("{rule}: {}:{relative}: {message}", package.name));

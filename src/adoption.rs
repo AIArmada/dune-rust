@@ -33,6 +33,7 @@ const AGENT_TARGETS: [(&str, &str, &str); 3] = [
 const NATIVE_SKILL: &str = ".agents/skills/dune-development";
 const CI_TEMPLATE: &str = include_str!("../resources/ci.yml");
 const SERVICE_TEMPLATE: &str = include_str!("../resources/ci-services.yml");
+const SERVICE_CHECK: &str = include_str!("../resources/ci-service-check.yml");
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 pub fn scaffold(role: &str, feature: Option<&str>) -> Result<String, String> {
@@ -87,25 +88,9 @@ struct State {
 }
 
 pub(crate) fn templates() -> BTreeMap<String, String> {
-    BTreeMap::from([
-        ("AGENTS.md".into(), format!("{START}\n{GUIDANCE}{END}\n")),
-        (
-            ".agents/skills/dune-development/SKILL.md".into(),
-            SKILL.into(),
-        ),
-        (
-            ".agents/skills/dune-development/references/bootstrap.md".into(),
-            BOOTSTRAP.into(),
-        ),
-        (
-            ".agents/skills/dune-development/references/remediation.md".into(),
-            REMEDIATION.into(),
-        ),
-        (
-            ".agents/skills/dune-development/references/verification.md".into(),
-            VERIFICATION.into(),
-        ),
-    ])
+    let mut files = BTreeMap::from([("AGENTS.md".into(), format!("{START}\n{GUIDANCE}{END}\n"))]);
+    skill_files(NATIVE_SKILL, &mut files);
+    files
 }
 
 fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -234,7 +219,8 @@ fn configured_templates(config: Config) -> Result<BTreeMap<String, String>, Stri
         }
         let content = CI_TEMPLATE
             .replace("@REVISION@", &revision)
-            .replace("@SERVICES@", if services { SERVICE_TEMPLATE } else { "" });
+            .replace("@SERVICES@", if services { SERVICE_TEMPLATE } else { "" })
+            .replace("@SERVICE_CHECK@", if services { SERVICE_CHECK } else { "" });
         files.insert(WORKFLOW.into(), content);
     }
     Ok(files)
