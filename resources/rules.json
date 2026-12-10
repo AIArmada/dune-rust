@@ -188,14 +188,15 @@
     {
       "id": "model-owner",
       "summary": "Explicit owned native ORM tables and bounded model write forms",
-      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog",
-      "limits": "Unique simple model identifiers in scanned top-level source only; arbitrary typed receivers, relationships, model hooks and macro code remain unproven",
+      "proof": "Package-wide source AST model inventory; direct model query, explicit create macro targets and bounded unique local model instance writes checked against writer catalog; canonical local model module/import resolution, concrete typed receivers and direct related/pivot writer authorization",
+      "limits": "Bounded direct module paths and imports, concrete model types and direct supported relationship chains; public model re-export resolution, opaque type aliases, arbitrary relationship builders and compiler-expanded code remain incomplete.",
       "remediation": "Declare the native model table explicitly, use owning actions and report unsupported native forms for proof expansion",
       "fixtures": [
         "orm::tests::native_models_require_owned_explicit_table_and_default_connection",
         "orm::tests::creation_rejects_unresolved_related_models_and_opaque_spreads",
         "durable::tests::native_model_queries_and_creation_use_the_same_writer_catalog",
-        "orm::tests::instance_origins_require_unique_unretargeted_native_local_bindings"
+        "orm::tests::instance_origins_require_unique_unretargeted_native_local_bindings",
+        "durable::tests::relationship_mutations_require_the_related_or_explicit_pivot_writer"
       ]
     },
     {

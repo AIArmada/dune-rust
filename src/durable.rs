@@ -285,6 +285,7 @@ impl Findings {
 struct Checker<'a> {
     writer: Option<String>,
     models: &'a crate::orm::Models,
+    model_scope: crate::orm::Scope,
     instances: crate::orm::InstanceBindings,
     redis_inputs: crate::redis_inputs::Inputs,
     allowed: &'a dyn Fn(&str, Option<&str>) -> bool,
@@ -552,10 +553,9 @@ impl Checker<'_> {
         let Some(operation) = segments.next() else {
             return false;
         };
-        let Some(model) = segments.next() else {
-            return false;
-        };
-        let Some(table) = self.models.table(&model.ident.to_string()) else {
+        let mut model = path.clone();
+        model.segments.pop();
+        let Some(table) = self.models.path_table(&model, &self.model_scope) else {
             return false;
         };
         let Some(table) = table.map(str::to_owned) else {
@@ -622,6 +622,29 @@ impl Checker<'_> {
         }
         let table = table.map(str::to_owned);
         let operation = methods[0].method.to_string();
+        if let Some(table) = table.as_deref()
+            && let Some((relation_call, chain)) = methods.split_last()
+            && !chain.is_empty()
+            && relation_call.args.is_empty()
+            && let Some(relation) = self.models.relation(table, &relation_call.method.to_string()).cloned()
+        {
+            let terminal = &chain[0];
+            let operation = terminal.method.to_string();
+            let preceding = &chain[1..];
+            let valid_chain = preceding.iter().all(|method| modifier(Domain::Db, &method.method.to_string()));
+            if relation.pivot {
+                if preceding.is_empty() && matches!(operation.as_str(), "attach" | "detach" | "sync" | "toggle" | "update_join_row") {
+                    self.authorize(&relation.resource);
+                } else if !preceding.is_empty() || !read_method(Domain::Db, &operation) {
+                    self.findings.add("model-owner", "unsupported many-to-many relationship operation");
+                }
+            } else if valid_chain && write_method(Domain::Db, &operation) {
+                self.authorize(&relation.resource);
+            } else if !valid_chain || !read_method(Domain::Db, &operation) {
+                self.findings.add("model-owner", "unsupported or retargeted native relationship query");
+            }
+            return true;
+        }
         if methods.len() == 1 && matches!(operation.as_str(), "delete" | "increment" | "decrement")
         {
             if let Some(table) = table {
@@ -665,7 +688,7 @@ impl Checker<'_> {
                         } else {
                             self.findings.add(
                                 "model-owner",
-                                "native instance update requires a proven local model origin",
+                                "native instance update requires a proven concrete model identity",
                             );
                         }
                         for field in &expression.fields {
@@ -678,7 +701,7 @@ impl Checker<'_> {
                     ),
                 }
             } else {
-                match self.models.create_targets(mac) {
+                match self.models.create_targets(mac, &self.model_scope) {
                     Ok(resources) => {
                         for resource in resources {
                             self.authorize(&resource);
@@ -806,12 +829,15 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         let previous = self.writer.take();
         let redis_inputs = std::mem::take(&mut self.redis_inputs);
+        let scope = self.model_scope.for_function(item);
+        let previous_scope = std::mem::replace(&mut self.model_scope, scope);
         let instances = std::mem::replace(
             &mut self.instances,
-            crate::orm::InstanceBindings::build(item, self.models),
+            crate::orm::InstanceBindings::build(item, self.models, &self.model_scope),
         );
         syn::visit::visit_item_fn(self, item);
         self.instances = instances;
+        self.model_scope = previous_scope;
         self.redis_inputs = redis_inputs;
         self.writer = previous;
     }
@@ -967,6 +993,7 @@ fn inspect(
     let mut checker = Checker {
         writer: None,
         models,
+        model_scope: crate::orm::Scope::build(file, relative),
         instances: crate::orm::InstanceBindings::default(),
         redis_inputs: crate::redis_inputs::Inputs::default(),
         allowed,
@@ -977,7 +1004,9 @@ fn inspect(
     for item in &file.items {
         if let Item::Fn(function) = item {
             checker.writer = Some(format!("{relative}#{}", function.sig.ident));
-            checker.instances = crate::orm::InstanceBindings::build(function, models);
+            let scope = checker.model_scope.for_function(function);
+            let previous_scope = std::mem::replace(&mut checker.model_scope, scope);
+            checker.instances = crate::orm::InstanceBindings::build(function, models, &checker.model_scope);
             checker.redis_inputs =
                 crate::redis_inputs::Inputs::build(function, &constants, Checker::redis_resource);
             for statement in &function.block.stmts {
@@ -985,6 +1014,7 @@ fn inspect(
                 checker.redis_inputs.activate(statement);
             }
             checker.instances = crate::orm::InstanceBindings::default();
+            checker.model_scope = previous_scope;
             checker.redis_inputs = crate::redis_inputs::Inputs::default();
             checker.writer = None;
         } else {
@@ -1106,7 +1136,7 @@ mod tests {
         assert!(findings.is_empty());
         let check = |code| {
             inspect(
-                &syn::parse_file(code).unwrap(),
+                &syn::parse_file(&format!("use crate::models::Invoice; {code}")).unwrap(),
                 "src/actions.rs",
                 &|resource, writer| {
                     resource == "table:invoices" && writer == Some("src/actions.rs#issue")
@@ -1124,8 +1154,11 @@ mod tests {
         assert!(!check("async fn issue() { update!(invoice { id: 1 }).await; }").is_empty());
         assert!(check("async fn issue() { let mut invoice = create!(Invoice { id: 1 }).await?; update!(invoice { id: 2 }).await?; invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue() { let invoice = Invoice::find_or_fail(1).await?; invoice.delete().await?; }").is_empty());
+        assert!(check("async fn issue(invoice: Invoice) { invoice.delete().await?; }").is_empty());
+        assert!(check("async fn issue(invoice: &Invoice) { invoice.delete().await?; }").is_empty());
         for source in [
-            "async fn issue(invoice: Invoice) { invoice.delete().await?; }",
+            "async fn handle(invoice: Invoice) { invoice.delete().await?; }",
+            "async fn issue(invoice: other::Invoice) { invoice.delete().await?; }",
             "async fn handle() { let invoice = Invoice::find_or_fail(1).await?; invoice.delete().await?; }",
             "async fn issue() { let mut invoice = Invoice::find_or_fail(1).await?; invoice = helper(); update!(invoice { id: 2 }).await?; }",
             "async fn issue() { let invoice = Invoice::find_or_fail(1).await?; invoice.tags().attach(ids).await?; }",
@@ -1139,6 +1172,37 @@ mod tests {
         );
         assert!(!check("use crate::models::Invoice as I; fn issue() {}").is_empty());
         assert!(!check("use laravel::model::create as insert_model; fn issue() {}").is_empty());
+    }
+
+    #[test]
+    fn relationship_mutations_require_the_related_or_explicit_pivot_writer() {
+        let (models, findings) = crate::orm::Models::build(
+            &[(
+                "src/models.rs".into(),
+                syn::parse_file(r#"#[model(table = "invoices")] struct Invoice { #[has_many] lines: HasMany<Line>, #[belongs_to_many(table = "invoice_tag")] tags: BelongsToMany<Tag>, #[belongs_to_many] unresolved: BelongsToMany<Tag> } #[model(table = "lines")] struct Line {} #[model(table = "tags")] struct Tag {}"#).unwrap(),
+            )],
+            |_| true,
+        );
+        assert!(findings.is_empty());
+        let check = |source: &str, resource: &str| {
+            inspect(
+                &syn::parse_file(&format!("use crate::models::Invoice; {source}")).unwrap(),
+                "src/actions.rs",
+                &|target, writer| target == resource && writer == Some("src/actions.rs#issue"),
+                &|_| false,
+                &models,
+            )
+        };
+        let line = "async fn issue(invoice: &Invoice) { invoice.lines().delete().await?; }";
+        let pivot = "async fn issue(invoice: &Invoice) { invoice.tags().attach(1).await?; }";
+        assert!(check(line, "table:lines").is_empty());
+        assert!(check(pivot, "table:invoice_tag").is_empty());
+        assert!(!check(line, "table:invoices").is_empty());
+        assert!(!check(pivot, "table:invoices").is_empty());
+        assert!(!check(pivot, "table:tags").is_empty());
+        assert!(!check("async fn issue(invoice: &Invoice) { invoice.unresolved().sync(ids).await?; }", "table:invoice_tag").is_empty());
+        assert!(!check("async fn issue(invoice: &Invoice) { invoice.lines().connection(\"other\").delete().await?; }", "table:lines").is_empty());
+        assert!(!check("async fn issue<Invoice>(invoice: &Invoice) { invoice.tags().attach(1).await?; }", "table:invoice_tag").is_empty());
     }
 
     #[test]
