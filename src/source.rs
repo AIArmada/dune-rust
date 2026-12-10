@@ -573,6 +573,17 @@ pub fn check(
         .iter()
         .map(|(id, files)| (id.clone(), crate::scope::canonical_modules(files)))
         .collect();
+    let workspace_models = metadata
+        .members()
+        .filter_map(|package| {
+            inventories.get(&package.id).map(|files| {
+                (
+                    package.id.clone(),
+                    crate::ownership::models(files, &metadata.native_aliases(package)),
+                )
+            })
+        })
+        .collect();
     for package in metadata.members() {
         if let Some(files) = inventories.get(&package.id) {
             evidence.extend(crate::ownership::check(
@@ -581,6 +592,7 @@ pub fn check(
                 catalog,
                 files,
                 &workspace_modules,
+                &workspace_models,
             ));
         }
     }
