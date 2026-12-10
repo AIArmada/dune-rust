@@ -17,43 +17,46 @@ const VERIFICATION: &str = include_str!("../resources/verification.md");
 const STATE: &str = ".dune/managed.json";
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-pub fn scaffold(role: &str) -> Result<String, String> {
+pub fn scaffold(role: &str, feature: Option<&str>) -> Result<String, String> {
+    if let Some(name) = feature
+        && (!crate::policy::valid_name(name) || syn::parse_str::<syn::Ident>(name).is_err())
+    {
+        return Err(format!("invalid native feature identifier {name}"));
+    }
     let mut files = BTreeMap::new();
-    let metadata = match role {
-        "application" | "package" => {
-            files.insert("src/features/mod.rs", "pub(crate) mod billing;\n");
+    let mut metadata = format!("[package.metadata.dune]\nschema = 1\nrole = \"{role}\"\n");
+    match (role, feature) {
+        ("application" | "package", Some(name)) => {
             files.insert(
-                "src/features/billing/mod.rs",
-                "pub(crate) mod api;\nmod actions;\n",
+                "src/features/mod.rs".to_owned(),
+                format!("pub(crate) mod {name};\n"),
             );
             files.insert(
-                "src/features/billing/api.rs",
-                "pub fn total(cents: u64) -> u64 {\n    super::actions::total(cents)\n}\n",
+                format!("src/features/{name}/mod.rs"),
+                "pub(crate) mod api;\nmod actions;\n".to_owned(),
             );
-            files.insert(
-                "src/features/billing/actions.rs",
-                "pub(super) fn total(cents: u64) -> u64 {\n    cents\n}\n",
-            );
-            format!(
-                "[package.metadata.dune]\nschema = 1\nrole = \"{role}\"\n\n[package.metadata.dune.features.billing]\nowns = []\n"
-            )
+            files.insert(format!("src/features/{name}/api.rs"), String::new());
+            files.insert(format!("src/features/{name}/actions.rs"), String::new());
+            metadata.push_str(&format!(
+                "\n[package.metadata.dune.features.{name}]\nowns = []\n"
+            ));
         }
-        "api" | "feature" => {
-            files.insert("src/lib.rs", "pub struct Invoice { pub cents: u64 }\n");
-            format!(
-                "[package.metadata.dune]\nschema = 1\nrole = \"{role}\"\nfeature = \"billing\"\n"
-            )
+        ("api" | "feature", Some(name)) => {
+            files.insert("src/lib.rs".to_owned(), String::new());
+            metadata.push_str(&format!("feature = \"{name}\"\n"));
         }
-        "composition" | "adapter" | "shared" | "tooling" => {
-            format!("[package.metadata.dune]\nschema = 1\nrole = \"{role}\"\n")
+        ("application" | "package" | "composition" | "adapter" | "shared" | "tooling", None) => {}
+        ("api" | "feature", None) => return Err(format!("scaffold {role} requires a feature name")),
+        ("composition" | "adapter" | "shared" | "tooling", Some(_)) => {
+            return Err(format!("scaffold {role} does not accept a feature name"));
         }
         _ => return Err(format!("unknown scaffold role {role}")),
-    };
+    }
     serde_json::to_string_pretty(&serde_json::json!({
         "role": role,
         "cargo_metadata": metadata,
         "files": files,
-        "instructions": "Preview only. Merge metadata into Cargo.toml; for application/package add mod features; to src/lib.rs. Preserve Laravel's native app, handlers, model and provider wiring."
+        "instructions": "Preview only. Merge metadata into Cargo.toml and module declarations into existing files. For application/package features, add mod features; to src/lib.rs. Preserve Laravel's native app, handlers, model and provider wiring. Implement the feature's actual API and actions; do not leave empty placeholders."
     })).map(|json| json + "\n").map_err(|error| error.to_string())
 }
 
@@ -267,18 +270,47 @@ mod tests {
         for role in [
             "application",
             "package",
-            "api",
-            "feature",
             "composition",
             "adapter",
             "shared",
             "tooling",
         ] {
-            let value: serde_json::Value = serde_json::from_str(&scaffold(role).unwrap()).unwrap();
+            let value: serde_json::Value =
+                serde_json::from_str(&scaffold(role, None).unwrap()).unwrap();
             assert_eq!(value["role"], role);
             assert!(value["cargo_metadata"].as_str().unwrap().contains(role));
+            assert!(value["files"].as_object().unwrap().is_empty());
         }
-        assert!(scaffold("unknown").is_err());
+        for role in ["application", "package", "api", "feature"] {
+            let value: serde_json::Value =
+                serde_json::from_str(&scaffold(role, Some("orders_v2")).unwrap()).unwrap();
+            assert_eq!(value["role"], role);
+            assert!(
+                value["cargo_metadata"]
+                    .as_str()
+                    .unwrap()
+                    .contains("orders_v2")
+            );
+            assert!(
+                !value["cargo_metadata"]
+                    .as_str()
+                    .unwrap()
+                    .contains("billing")
+            );
+            if matches!(role, "application" | "package") {
+                assert_eq!(
+                    value["files"]["src/features/mod.rs"],
+                    "pub(crate) mod orders_v2;\n"
+                );
+                assert!(value["files"]["src/features/orders_v2/api.rs"].is_string());
+            }
+        }
+        for name in ["../escape", "type", "with-dash", "Upper", ""] {
+            assert!(scaffold("application", Some(name)).is_err());
+        }
+        assert!(scaffold("api", None).is_err());
+        assert!(scaffold("shared", Some("orders")).is_err());
+        assert!(scaffold("unknown", None).is_err());
     }
 
     #[test]
