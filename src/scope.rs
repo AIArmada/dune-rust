@@ -165,6 +165,26 @@ impl Scope {
         Some(self.module.iter().cloned().chain(parts).collect())
     }
 
+    pub fn native_model_member(&self, path: &syn::Path, name: &str) -> bool {
+        if self.opaque {
+            return false;
+        }
+        let parts: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        let Some((first, rest)) = parts.split_first() else {
+            return false;
+        };
+        if self.shadowed.contains(first) {
+            return false;
+        }
+        if parts == ["laravel", "model", name] {
+            return !self.imports.contains_key(first) && !self.modules.contains(first);
+        }
+        let Some(Some(imported)) = self.imports.get(first) else {
+            return false;
+        };
+        imported.iter().chain(rest).map(String::as_str).eq(["laravel", "model", name])
+    }
+
     pub fn direct_imports(&self) -> Vec<(Vec<String>, Vec<String>)> {
         self.imports
             .keys()

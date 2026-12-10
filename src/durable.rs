@@ -880,6 +880,7 @@ impl Checker<'_> {
                     )
                     || prefix.iter().any(|part| part == "model")
                     || self.models.table(&rename.ident.to_string()).is_some()
+                    || self.models.factory(&syn::Path::from(rename.ident.clone()))
                 {
                     self.findings.add(
                         "write-owner",
@@ -1115,7 +1116,8 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     | "delete"
                     | "destroy"
                     | "factory"
-            ) && self.models.path_table(&model, &self.model_scope).is_some() || self.models.factory(&model)
+            ) && self.models.path_table(&model, &self.model_scope).is_some()
+                || self.models.factory(&model)
             {
                 self.findings.add(
                     "model-owner",
@@ -1139,7 +1141,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 .add("write-owner", "durable callable capture is unsupported");
         }
         if self.models.factory(&path.path) {
-            self.findings.add("model-owner", "native factory value escape is unsupported in production");
+            self.findings.add(
+                "model-owner",
+                "native factory value escape is unsupported in production",
+            );
         }
         syn::visit::visit_expr_path(self, path);
     }
@@ -1173,7 +1178,7 @@ fn factory_builder<'a>(
         return None;
     };
     if reference.mutability.is_none()
-        || !matches!(&*reference.elem, syn::Type::Path(path) if path.path.segments.last().is_some_and(|part| part.ident == "Faker"))
+        || !matches!(&*reference.elem, syn::Type::Path(path) if scope.native_model_member(&path.path, "Faker"))
     {
         return None;
     }
@@ -1182,12 +1187,14 @@ fn factory_builder<'a>(
     };
     let factory = factory.path.get_ident()?;
     let mut declarations = file.items.iter().filter_map(|entry| {
-        let Item::Struct(entry) = entry else { return None };
+        let Item::Struct(entry) = entry else {
+            return None;
+        };
         if entry.ident != *factory || !matches!(entry.fields, syn::Fields::Unit) {
             return None;
         }
         entry.attrs.iter().find(|attr| {
-            attr.path().segments.last().is_some_and(|part| part.ident == "factory")
+            scope.native_model_member(attr.path(), "factory")
         })
     });
     let model = declarations.next()?.parse_args::<Path>().ok()?;
@@ -1208,11 +1215,10 @@ fn factory_builder<'a>(
     let syn::TypeParamBound::Trait(bound) = ty.bounds.first()? else {
         return None;
     };
-    let bound = bound.path.segments.last()?;
-    if bound.ident != "IntoCreate" {
+    if !scope.native_model_member(&bound.path, "IntoCreate") {
         return None;
     }
-    let syn::PathArguments::AngleBracketed(args) = &bound.arguments else {
+    let syn::PathArguments::AngleBracketed(args) = &bound.path.segments.last()?.arguments else {
         return None;
     };
     let Some(syn::GenericArgument::Type(returned)) = args.args.first() else {
@@ -1228,7 +1234,7 @@ fn factory_builder<'a>(
         return None;
     };
     let mac = &expression.mac;
-    if mac.path.segments.last()?.ident != "create" {
+    if !scope.native_model_member(&mac.path, "create") {
         return None;
     }
     let Expr::Struct(created) = mac.parse_body::<Expr>().ok()? else {
@@ -1286,7 +1292,8 @@ fn inspect_with_catalog(
         } else if let Item::Impl(implementation) = item {
             for member in &implementation.items {
                 if let syn::ImplItem::Fn(method) = member
-                    && let Some(mac) = factory_builder(implementation, method, file, models, &checker.model_scope)
+                    && let Some(mac) =
+                        factory_builder(implementation, method, file, models, &checker.model_scope)
                     && let Ok(Expr::Struct(created)) = mac.parse_body::<Expr>()
                 {
                     for field in &created.fields {
@@ -1359,10 +1366,12 @@ mod tests {
 
     #[test]
     fn native_factory_definitions_are_builders_not_authorized_runtime_writers() {
-        let base = r#"#[model(table = "users")] struct User {} #[factory(User)] struct UserFactory;"#;
+        let base =
+            r#"use laravel::model::{Faker, IntoCreate, create, factory, model}; #[model(table = "users")] struct User {} #[factory(User)] struct UserFactory;"#;
         let check = |source: &str| {
             let file = syn::parse_file(&format!("{base} {source}")).unwrap();
-            let (models, findings) = crate::orm::Models::build(&[("src/models.rs".into(), file.clone())], |_| true);
+            let (models, findings) =
+                crate::orm::Models::build(&[("src/models.rs".into(), file.clone())], |_| true);
             assert!(findings.is_empty());
             inspect(&file, "src/models.rs", &|_, _| false, &|_| false, &models)
         };

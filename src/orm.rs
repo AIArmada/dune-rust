@@ -77,7 +77,10 @@ impl Models {
             for item in &file.items {
                 let Item::Struct(item) = item else { continue };
                 if item.attrs.iter().any(|attr| {
-                    attr.path().segments.last().is_some_and(|part| part.ident == "factory")
+                    attr.path()
+                        .segments
+                        .last()
+                        .is_some_and(|part| part.ident == "factory")
                 }) {
                     models.factories.insert(item.ident.to_string());
                 }
@@ -325,7 +328,9 @@ impl Models {
     }
 
     pub fn factory(&self, path: &syn::Path) -> bool {
-        path.segments.last().is_some_and(|part| self.factories.contains(&part.ident.to_string()))
+        path.segments
+            .last()
+            .is_some_and(|part| self.factories.contains(&part.ident.to_string()))
     }
 
     pub fn table(&self, name: &str) -> Option<Option<&str>> {
