@@ -246,7 +246,10 @@ impl Models {
     ) -> Result<BTreeSet<String>, String> {
         let mut resources = BTreeSet::new();
         for field in fields {
-            if self.relationships.contains_key(&(table.to_owned(), field.clone())) {
+            if self
+                .relationships
+                .contains_key(&(table.to_owned(), field.clone()))
+            {
                 let relation = self
                     .relation(table, &field)
                     .ok_or("unresolved native relationship field")?;
@@ -329,12 +332,14 @@ impl Models {
                 match self.models.path_table(&expression.path, self.scope) {
                     Some(Some(table)) => {
                         self.resources.insert(table.to_owned());
-                        let fields = expression.fields.iter().filter_map(|field| {
-                            match &field.member {
-                                syn::Member::Named(name) => Some(name.to_string()),
-                                _ => None,
-                            }
-                        });
+                        let fields =
+                            expression
+                                .fields
+                                .iter()
+                                .filter_map(|field| match &field.member {
+                                    syn::Member::Named(name) => Some(name.to_string()),
+                                    _ => None,
+                                });
                         match self.models.relationship_fields(table, fields) {
                             Ok(resources) => self.resources.extend(resources),
                             Err(_) => self.unresolved = true,

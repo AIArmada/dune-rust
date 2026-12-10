@@ -594,7 +594,13 @@ impl Checker<'_> {
             }
         } else if matches!(
             operation.as_str(),
-            "insert" | "upsert" | "create" | "update_or_create" | "first_or_create" | "delete" | "destroy"
+            "insert"
+                | "upsert"
+                | "create"
+                | "update_or_create"
+                | "first_or_create"
+                | "delete"
+                | "destroy"
         ) {
             if !methods.is_empty() || operation == "create" {
                 self.findings.add(
@@ -707,11 +713,11 @@ impl Checker<'_> {
                             .map(str::to_owned);
                         if let Some(table) = table {
                             self.authorize(&table);
-                            let fields = expression.fields.iter().filter_map(|field| {
-                                match &field.member {
-                                    syn::Member::Named(name) => Some(name.to_string()),
-                                    _ => None,
-                                }
+                            let fields = expression.fields.iter().filter_map(|field| match &field
+                                .member
+                            {
+                                syn::Member::Named(name) => Some(name.to_string()),
+                                _ => None,
                             });
                             match self.models.relationship_fields(&table, fields) {
                                 Ok(resources) => {
@@ -1367,7 +1373,10 @@ mod tests {
         assert!(check("async fn issue(invoice: &Invoice) { invoice.delete().await?; }").is_empty());
         assert!(check("async fn issue() { Invoice::destroy([1, 2]).await?; }").is_empty());
         assert!(!check("async fn handle() { Invoice::destroy([1, 2]).await?; }").is_empty());
-        assert!(check("async fn issue(invoice: Invoice) { invoice.delete_quietly().await?; }").is_empty());
+        assert!(
+            check("async fn issue(invoice: Invoice) { invoice.delete_quietly().await?; }")
+                .is_empty()
+        );
         for source in [
             "async fn handle(invoice: Invoice) { invoice.delete().await?; }",
             "async fn issue() { let callback = Invoice::query; }",
@@ -1408,7 +1417,8 @@ mod tests {
         };
         let line = "async fn issue(invoice: &Invoice) { invoice.lines().delete().await?; }";
         let pivot = "async fn issue(invoice: &Invoice) { invoice.tags().attach(1).await?; }";
-        let related_delete = "async fn issue(invoice: &Invoice) { invoice.tags().delete().await?; }";
+        let related_delete =
+            "async fn issue(invoice: &Invoice) { invoice.tags().delete().await?; }";
         assert!(check(related_delete, "table:tags").is_empty());
         assert!(!check(related_delete, "table:invoice_tag").is_empty());
         assert!(check(line, "table:lines").is_empty());
