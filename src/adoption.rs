@@ -162,7 +162,9 @@ fn check_reserved_skill(root: &Path, desired: &BTreeMap<String, String>) -> Resu
             if !(kind.is_file() && desired.contains_key(&name)
                 || kind.is_dir() && name == ".agents/skills/dune-development/references")
             {
-                return Err(format!("managed-file: unexpected reserved skill entry: {name}"));
+                return Err(format!(
+                    "managed-file: unexpected reserved skill entry: {name}"
+                ));
             }
         }
     }
