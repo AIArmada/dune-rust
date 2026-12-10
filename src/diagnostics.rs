@@ -756,6 +756,11 @@ mod tests {
             catalog: &catalog,
             registry: &registry,
         };
+        let generated = root.join("target/build/billing/out/generated.rs");
+        let message = format!("billing:{}: generated violation", generated.display());
+        let (package, location) = architecture_location(&metadata, &message);
+        assert_eq!(package.unwrap().name, "billing");
+        assert_eq!(location.unwrap(), generated);
         let mut report = Report::default();
         context.architecture(
             [

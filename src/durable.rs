@@ -1033,13 +1033,30 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         if matches!(root, Expr::Await(_)) {
             let mut full = Vec::new();
             let base = collect_chain(expr, &mut full, true);
-            if let Expr::Call(call) = base
-                && let Expr::Path(path) = unwrap(&call.func)
-                && self.model_call(&path.path, &full)
-            {
-                for arg in &call.args {
-                    self.visit_expr(arg);
+            let recognized = match base {
+                Expr::Call(call) => {
+                    if let Expr::Path(path) = unwrap(&call.func)
+                        && self.model_call(&path.path, &full)
+                    {
+                        for arg in &call.args {
+                            self.visit_expr(arg);
+                        }
+                        true
+                    } else {
+                        false
+                    }
                 }
+                Expr::Path(path) => self.model_instance(&path.path, &full),
+                Expr::Macro(expression) if self.model_macro(&expression.mac) => {
+                    self.findings.add(
+                        "model-owner",
+                        "unsupported chained native model mutation result",
+                    );
+                    true
+                }
+                _ => false,
+            };
+            if recognized {
                 for method in full {
                     for arg in &method.args {
                         self.visit_expr(arg);
@@ -1088,6 +1105,12 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             }
             Expr::Macro(expression) => {
                 if self.model_macro(&expression.mac) {
+                    if !methods.is_empty() {
+                        self.findings.add(
+                            "model-owner",
+                            "unsupported chained native model mutation result",
+                        );
+                    }
                     for method in methods {
                         for arg in &method.args {
                             self.visit_expr(arg);
@@ -1738,6 +1761,8 @@ mod tests {
         );
         for source in [
             "async fn handle(invoice: Invoice) { invoice.delete().await?; }",
+            "async fn issue(invoice: Invoice) { invoice.refresh().await?.delete().await?; }",
+            "async fn issue() { create!(Invoice { id: 1 }).await?.tags().attach(ids).await?; }",
             "async fn issue() { let callback = Invoice::query; }",
             "async fn issue(invoice: other::Invoice) { invoice.delete().await?; }",
             "async fn handle() { let invoice = Invoice::find_or_fail(1).await?; invoice.delete().await?; }",

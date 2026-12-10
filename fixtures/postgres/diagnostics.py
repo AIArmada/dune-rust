@@ -108,6 +108,12 @@ try:
         report_file.write_bytes(cargo_stream([artifact, finished]))
         assert invoke("diagnose", env=env)["status"] == "clean"
         error_record = {"reason": "compiler-message", "package_id": package, "message": {"level": "error", "message": "fixture error", "code": {"code": "E0308"}, "spans": [{"is_primary": True, "file_name": "src/lib.rs", "line_start": 1}]}}
+        external = json.loads(json.dumps(error_record))
+        external["message"]["spans"][0]["file_name"] = str(Path(temporary) / "generated.rs")
+        report_file.write_bytes(cargo_stream([external, {"reason": "build-finished", "success": False}]))
+        external_report = invoke("diagnose", expected=1, env=dict(env, DUNE_TEST_EXIT="101"))
+        external_finding = external_report["findings"][0]
+        assert external_finding["file"] == str(Path(temporary) / "generated.rs") and external_finding["line"] == 1
         invalid_span = json.loads(json.dumps(error_record))
         invalid_span["message"]["spans"].append({"is_primary": False, "file_name": "src/lib.rs", "line_start": 0})
         missing_code = json.loads(json.dumps(error_record))

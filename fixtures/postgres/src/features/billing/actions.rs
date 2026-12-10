@@ -31,8 +31,7 @@ pub(super) async fn revise(id: i64, cents: i64) -> laravel::Result<()> {
 }
 
 pub(super) async fn remove(id: i64) -> laravel::Result<()> {
-    let invoice = Invoice::find_or_fail(id).await?;
-    invoice.delete().await?;
+    Invoice::find_or_fail(id).await?.delete().await?;
     Ok(())
 }
 
