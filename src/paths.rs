@@ -41,7 +41,9 @@ fn ordinary_disk_path(path: &Path) -> Option<PathBuf> {
 
 pub fn relative_to(root: &Path, path: &Path) -> Result<PathBuf, String> {
     if let Ok(relative) = path.strip_prefix(root)
-        && relative.components().all(|part| matches!(part, Component::Normal(_)))
+        && relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
     {
         return Ok(relative.to_owned());
     }
