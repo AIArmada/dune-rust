@@ -519,8 +519,15 @@ mod tests {
 
     #[test]
     fn rejects_recursively_nested_conditional_suppressions() {
-        let result = inspect_text("#![cfg_attr(unix, cfg_attr(test, expect(dead_code), ignore))]").unwrap();
-        assert_eq!(result, BTreeSet::from(["no-suppression: expect".into(), "no-suppression: ignore".into()]));
+        let result =
+            inspect_text("#![cfg_attr(unix, cfg_attr(test, expect(dead_code), ignore))]").unwrap();
+        assert_eq!(
+            result,
+            BTreeSet::from([
+                "no-suppression: expect".into(),
+                "no-suppression: ignore".into()
+            ])
+        );
     }
 
     #[test]

@@ -36,8 +36,7 @@ pub(super) async fn remove(id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
-const RESERVE: &str =
-    "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end redis.call('SET', KEYS[1], ARGV[1]) return 1";
+const RESERVE: &str = "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end redis.call('SET', KEYS[1], ARGV[1]) return 1";
 
 pub(super) async fn reserve(id: i64) -> laravel::Result<bool> {
     let key = format!("billing:{id}");
