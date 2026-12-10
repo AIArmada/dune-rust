@@ -33,7 +33,9 @@ fn visibility(item: &Item) -> Option<&Visibility> {
 fn canonical_module(module: &syn::ItemMod) -> bool {
     module.content.is_none()
         && !module.attrs.iter().any(|attribute| {
-            attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr")
+            attribute.path().is_ident("path")
+                || attribute.path().is_ident("cfg_attr")
+                || attribute.path().is_ident("cfg")
         })
 }
 
@@ -201,6 +203,10 @@ mod tests {
             syn::parse_file(r#"#[cfg_attr(unix, path = "alternate.rs")] pub(crate) mod api;"#)
                 .unwrap();
         assert!(!feature_declarations(&conditional).is_empty());
+        let disabled = syn::parse_file("#[cfg(any())] pub(crate) mod api;").unwrap();
+        assert!(!feature_declarations(&disabled).is_empty());
+        let disabled = syn::parse_file("#[cfg(any())] mod billing;").unwrap();
+        assert!(!root_declarations(&disabled, &declared).is_empty());
     }
 
     #[test]

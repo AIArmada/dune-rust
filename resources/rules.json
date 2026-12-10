@@ -86,7 +86,8 @@
       "fixtures": [
         "adoption::tests::dry_run_install_sync_doctor_and_preserve_user_text",
         "adoption::tests::rejects_ambiguous_agents_markers_without_writing",
-        "adoption::tests::rejects_symlinked_agent_directory"
+        "adoption::tests::rejects_symlinked_agent_directory",
+        "adoption::tests::rejects_unmanaged_entries_in_reserved_skill_without_touching_other_skills"
       ]
     },
     {
@@ -172,7 +173,7 @@
     {
       "id": "api-leak",
       "summary": "Reject recognized framework and private implementation types at public API boundaries",
-      "proof": "AST signature/type paths, direct import aliases and local type aliases in API files and API crates",
+      "proof": "AST signature/type paths, direct import aliases and local type aliases in API files and API crates; explicit extern crate aliases, opaque type macros and associated contract item rejection",
       "limits": "No arbitrary compiler type resolution, macro-expanded signatures or external re-export proof",
       "remediation": "Expose native Rust value types and explicit public contracts",
       "fixtures": [

@@ -113,6 +113,11 @@ impl Types {
 }
 
 impl<'ast> Visit<'ast> for Types {
+    fn visit_type_macro(&mut self, _: &'ast syn::TypeMacro) {
+        self.findings
+            .insert("api-leak: opaque macro in contract type".into());
+    }
+
     fn visit_path(&mut self, path: &'ast syn::Path) {
         self.inspect(path);
         syn::visit::visit_path(self, path);
@@ -125,13 +130,27 @@ pub fn signatures(file: &syn::File) -> BTreeSet<String> {
         findings: BTreeSet::new(),
     };
     for item in &file.items {
-        if let Item::Use(item) = item {
-            collect_imports(
+        match item {
+            Item::Use(item) => collect_imports(
                 &item.tree,
                 &mut Vec::new(),
                 &mut checker.imports,
                 &mut checker.findings,
-            );
+            ),
+            Item::ExternCrate(item) => {
+                let name = item.ident.to_string();
+                let alias = item
+                    .rename
+                    .as_ref()
+                    .map_or_else(|| name.clone(), |(_, alias)| alias.to_string());
+                record_import(
+                    alias,
+                    vec![name],
+                    &mut checker.imports,
+                    &mut checker.findings,
+                );
+            }
+            _ => {}
         }
     }
     for item in &file.items {
@@ -194,8 +213,25 @@ pub fn signatures(file: &syn::File) -> BTreeSet<String> {
                             }
                         }
                         syn::TraitItem::Const(item) => checker.visit_type(&item.ty),
+                        syn::TraitItem::Macro(_) | syn::TraitItem::Verbatim(_) => {
+                            checker
+                                .findings
+                                .insert("api-leak: opaque trait contract item".into());
+                        }
                         _ => {}
                     }
+                }
+            }
+            Item::Union(item) if visible(&item.vis) => {
+                checker.visit_generics(&item.generics);
+                for field in &item.fields.named {
+                    checker.visit_type(&field.ty);
+                }
+            }
+            Item::TraitAlias(item) if visible(&item.vis) => {
+                checker.visit_generics(&item.generics);
+                for bound in &item.bounds {
+                    checker.visit_type_param_bound(bound);
                 }
             }
             Item::Type(item) => {
@@ -220,6 +256,11 @@ pub fn signatures(file: &syn::File) -> BTreeSet<String> {
                         syn::ImplItem::Type(item) => checker.visit_type(&item.ty),
                         syn::ImplItem::Const(item) if visible(&item.vis) => {
                             checker.visit_type(&item.ty)
+                        }
+                        syn::ImplItem::Macro(_) | syn::ImplItem::Verbatim(_) => {
+                            checker
+                                .findings
+                                .insert("api-leak: opaque implementation contract item".into());
                         }
                         _ => {}
                     }
@@ -259,6 +300,11 @@ mod tests {
             "#[cfg(unix)] use laravel::http::Request as Input; #[cfg(windows)] use std::string::String as Input; pub fn handle(input: Input) {}",
             "pub use laravel::http::Request;",
             "pub mod nested { pub use laravel::http::Request; }",
+            "extern crate laravel as framework; pub fn handle(value: framework::Request) {}",
+            "pub fn handle(value: contract_type!()) {}",
+            "pub trait Api { generate_method!(); }",
+            "pub struct Dto; impl Dto { generate_method!(); }",
+            "pub union Dto { field: laravel::Request }",
         ] {
             assert!(
                 !signatures(&syn::parse_file(source).unwrap()).is_empty(),
