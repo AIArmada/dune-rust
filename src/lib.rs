@@ -16,10 +16,7 @@ mod test_inventory;
 mod verification;
 
 use policy::{Catalog, Metadata};
-use std::{
-    fs,
-    path::PathBuf,
-};
+use std::{fs, path::PathBuf};
 
 const RULES: &str = include_str!("../resources/rules.json");
 
