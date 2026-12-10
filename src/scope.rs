@@ -33,6 +33,7 @@ impl Scope {
         let Some(module) = module_path(relative) else {
             return Self {
                 opaque: true,
+                native_aliases: aliases.clone(),
                 ..Self::default()
             };
         };
@@ -313,4 +314,77 @@ pub fn canonical_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>,
         }
     }
     modules
+}
+
+
+pub fn boundary_modules(files: &[(String, syn::File)]) -> BTreeMap<Vec<String>, String> {
+    let mut modules = canonical_modules(files);
+    let by_path: BTreeMap<_, _> = files
+        .iter()
+        .map(|(path, file)| (path.as_str(), file))
+        .collect();
+    let roots: Vec<_> = modules
+        .iter()
+        .filter(|(module, _)| module.len() == 2 && module[0] == "features")
+        .map(|(module, path)| (module.clone(), path.clone()))
+        .collect();
+    for (module, path) in roots {
+        let Some(file) = by_path.get(path.as_str()) else {
+            continue;
+        };
+        for item in &file.items {
+            let (name, attrs) = match item {
+                Item::Fn(item) => (&item.sig.ident, &item.attrs),
+                Item::Struct(item) => (&item.ident, &item.attrs),
+                Item::Enum(item) => (&item.ident, &item.attrs),
+                Item::Trait(item) => (&item.ident, &item.attrs),
+                Item::Type(item) => (&item.ident, &item.attrs),
+                Item::Const(item) => (&item.ident, &item.attrs),
+                Item::Static(item) => (&item.ident, &item.attrs),
+                _ => continue,
+            };
+            if attrs.iter().any(|attr| {
+                attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr")
+            }) {
+                continue;
+            }
+            let mut identity = module.clone();
+            identity.push(name.to_string());
+            modules.entry(identity).or_insert_with(|| path.clone());
+        }
+    }
+    modules
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_target_preserves_explicit_native_aliases() {
+        let file = syn::parse_file("").unwrap();
+        let aliases = BTreeSet::from(["framework".to_owned()]);
+        let scope = Scope::build(&file, "app/main.rs", &aliases);
+        let path = syn::parse_str("framework::db::table").unwrap();
+        assert_eq!(
+            scope.native(&path).unwrap(),
+            ["laravel", "db", "table"]
+        );
+    }
+
+    #[test]
+    fn feature_root_items_are_resolved_without_guessing_missing_modules() {
+        let files = [
+            ("src/lib.rs", "mod features;"),
+            ("src/features/mod.rs", "mod catalog;"),
+            ("src/features/catalog/mod.rs", "pub fn games() {}"),
+        ]
+        .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
+        let modules = boundary_modules(&files);
+        assert_eq!(
+            modules.get(&vec!["features".into(), "catalog".into(), "games".into()]).map(String::as_str),
+            Some("src/features/catalog/mod.rs")
+        );
+        assert!(!modules.contains_key(&vec!["features".into(), "catalog".into(), "missing".into()]));
+    }
 }
