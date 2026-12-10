@@ -15,12 +15,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - name: Reconcile dependency removal (temporary exact lock evidence)
-        run: |
-          cargo +stable metadata --all-features --format-version 1 > /dev/null
-          cargo +stable metadata --manifest-path fixtures/postgres/Cargo.toml --all-features --format-version 1 > /dev/null
-          git diff -- Cargo.lock fixtures/postgres/Cargo.lock
-          git diff --exit-code -- Cargo.lock fixtures/postgres/Cargo.lock
       - name: Format
         run: cargo +stable fmt --all -- --check
       - name: Development CLI dependency isolation
