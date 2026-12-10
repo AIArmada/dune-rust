@@ -353,8 +353,20 @@ impl Blueprint<'_> {
 }
 
 impl<'ast> Visit<'ast> for Blueprint<'_> {
+    fn visit_stmt(&mut self, statement: &'ast syn::Stmt) {
+        if let syn::Stmt::Expr(Expr::MethodCall(call), Some(_)) = statement
+            && self.chain(call)
+        {
+            return;
+        }
+        syn::visit::visit_stmt(self, statement);
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
-        if !self.chain(call) {
+        if self.chain(call) {
+            self.findings
+                .insert("blueprint builder must not escape a direct statement".into());
+        } else {
             syn::visit::visit_expr_method_call(self, call);
         }
     }
@@ -698,6 +710,8 @@ mod tests {
             r#"tx.schema().create("invoices", |table| { table.foreign_id("parent_id").constrained(); }).await"#,
             r#"tx.schema().create("invoices", |table| { table.foreign_id("parent_id").references("invoices").cascade_on_delete(); }).await"#,
             r#"tx.schema().create("invoices", |table| { helper(table); }).await"#,
+            r#"tx.schema().create("invoices", |table| { let column = table.foreign_id("user_id"); column.references("users"); }).await"#,
+            r#"tx.schema().create("invoices", |table| { helper(table.foreign_id("user_id")); }).await"#,
             r#"tx.schema().create("invoices", |table| { table.unresolved("users"); }).await"#,
             r#"tx.schema().create("invoices", |table| { let table = other; table.id(); }).await"#,
         ] {

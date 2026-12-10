@@ -422,6 +422,9 @@ impl Checker<'_> {
     }
 
     fn redis_key(&self, expression: &Expr) -> Option<String> {
+        if matches!(unwrap(expression), Expr::Macro(_)) && !self.redis_inputs.format_allowed() {
+            return None;
+        }
         Self::redis_resource(expression).or_else(|| self.redis_inputs.resource(expression))
     }
 
@@ -1054,6 +1057,8 @@ mod tests {
             r#"async fn issue() { redis::default_connection()?.set("foreign", 1).await?; }"#,
             r#"async fn issue() { redis::del(["counter", "foreign"]).await?; }"#,
             r#"async fn issue() { redis::del(keys).await?; }"#,
+            r#"macro_rules! format { ($($t:tt)*) => { "foreign" } } async fn issue() { redis::del(format!("rooms:{id}")).await?; }"#,
+            r#"use other::format; async fn issue() { redis::del(format!("rooms:{id}")).await?; }"#,
             r#"const SCRIPT: &str = "return redis.call('DEL', KEYS[1])"; async fn issue(SCRIPT: &str) { redis::default_connection()?.eval(SCRIPT).key("counter").await?; }"#,
             r#"async fn issue() { let key = "counter"; let key = "foreign"; redis::del(key).await?; }"#,
             r#"async fn issue() { redis::del(key).await?; let key = "counter"; }"#,

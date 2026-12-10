@@ -103,6 +103,7 @@ impl Constants {
 pub struct Inputs {
     scripts: BTreeMap<String, String>,
     candidates: BTreeMap<String, String>,
+    format_allowed: bool,
     keys: BTreeMap<String, String>,
 }
 
@@ -125,7 +126,8 @@ impl Inputs {
             .map(|(name, script)| (name.clone(), script.clone()))
             .collect();
         let mut candidates = BTreeMap::new();
-        if !names.opaque && !constants.opaque && !names.imports.contains("format") {
+        let format_allowed = !names.opaque && !constants.opaque && !names.imports.contains("format");
+        if format_allowed {
             for statement in &function.block.stmts {
                 let Stmt::Local(local) = statement else {
                     continue;
@@ -154,8 +156,13 @@ impl Inputs {
         Self {
             scripts,
             candidates,
+            format_allowed,
             keys: BTreeMap::new(),
         }
+    }
+
+    pub fn format_allowed(&self) -> bool {
+        self.format_allowed
     }
 
     pub fn activate(&mut self, statement: &Stmt) {
