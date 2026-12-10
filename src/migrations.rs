@@ -71,6 +71,7 @@ impl Parse for Registration {
 #[derive(Default)]
 struct Registrations {
     directories: BTreeSet<PathBuf>,
+    schemas: BTreeSet<PathBuf>,
     findings: BTreeSet<String>,
 }
 
@@ -99,8 +100,14 @@ impl<'ast> Visit<'ast> for Registrations {
             .last()
             .is_some_and(|segment| segment.ident == "schema")
         {
-            self.findings
-                .insert("native schema dump requires separate physical schema proof".into());
+            let parts: Vec<_> = mac.path.segments.iter().map(|part| part.ident.to_string()).collect();
+            if parts == ["laravel", "db", "schema"]
+                && let Ok(directory) = mac.parse_body::<LitStr>()
+            {
+                self.schemas.insert(PathBuf::from(directory.value()));
+            } else {
+                self.findings.insert("unresolved native schema dump registration".into());
+            }
         }
         syn::visit::visit_macro(self, mac);
     }
@@ -123,14 +130,33 @@ impl<'ast> Visit<'ast> for Registrations {
     }
 }
 
-fn registration_directories(
-    files: &[(String, syn::File)],
-) -> (BTreeSet<PathBuf>, BTreeSet<String>) {
+fn registration_directories(files: &[(String, syn::File)]) -> Registrations {
     let mut visitor = Registrations::default();
     for (_, file) in files {
         visitor.visit_file(file);
     }
-    (visitor.directories, visitor.findings)
+    visitor
+}
+
+fn check_schema_directory(root: &Path, relative: &Path) -> Result<(), String> {
+    let directory = crate::paths::within(root, relative)?;
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = crate::paths::within(root, &relative.join(entry.file_name()))?;
+        let metadata = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        if !metadata.is_file() || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("sql")) {
+            return Err(format!(
+                "native schema dump requires separate physical schema proof: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn durable_import(tree: &UseTree, prefix: &mut Vec<String>) -> bool {
@@ -608,11 +634,21 @@ pub fn check(
     catalog: &Catalog,
     files: &[(String, syn::File)],
 ) -> Vec<String> {
-    let (mut directories, issues) = registration_directories(files);
+    let Registrations {
+        mut directories,
+        mut schemas,
+        findings: issues,
+    } = registration_directories(files);
     let mut findings: Vec<_> = issues
         .into_iter()
         .map(|issue| format!("migration-owner: {}: {issue}", package.name))
         .collect();
+    schemas.insert(PathBuf::from("database/schema"));
+    for relative in schemas {
+        if let Err(error) = check_schema_directory(root, &relative) {
+            findings.push(format!("migration-owner: {}: {error}", package.name));
+        }
+    }
     let conventional = PathBuf::from("database/migrations");
     let registered = directories.clone();
     directories.insert(conventional);
@@ -760,7 +796,11 @@ mod tests {
         let source =
             syn::parse_file(r#"laravel::db::migrations!(fn migrations = "database/custom");"#)
                 .unwrap();
-        let (directories, findings) = registration_directories(&[("src/app.rs".into(), source)]);
+        let Registrations {
+            directories,
+            findings,
+            ..
+        } = registration_directories(&[("src/app.rs".into(), source)]);
         assert_eq!(
             directories,
             BTreeSet::from([PathBuf::from("database/custom")])
@@ -769,15 +809,33 @@ mod tests {
         for source in [
             "laravel::db::migrations!(fn migrations = path);",
             "use laravel::db::migrations as load;",
-            "laravel::db::schema!(\"database/schema\");",
+            "laravel::db::schema!(path);",
         ] {
             let file = syn::parse_file(source).unwrap();
             assert!(
                 !registration_directories(&[("src/app.rs".into(), file)])
-                    .1
+                    .findings
                     .is_empty()
             );
         }
+    }
+
+    #[test]
+    fn native_empty_schema_registration_is_safe_but_sql_dump_is_not_silently_authorized() {
+        let file = syn::parse_file(r#"fn configure() { app.with_schema(laravel::db::schema!("database/schema")); }"#).unwrap();
+        let registration = registration_directories(&[("src/app.rs".into(), file)]);
+        assert_eq!(registration.schemas, BTreeSet::from([PathBuf::from("database/schema")]));
+        assert!(registration.findings.is_empty());
+        let root = std::env::temp_dir().join(format!("dune-schema-test-{}", std::process::id()));
+        let relative = Path::new("database/schema");
+        let directory = root.join(relative);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join(".gitkeep"), "").unwrap();
+        assert!(check_schema_directory(&root, relative).is_ok());
+        fs::write(directory.join("postgres-schema.sql"), "CREATE TABLE foreign_table(id int);").unwrap();
+        assert!(check_schema_directory(&root, relative).is_err());
+        assert!(check_schema_directory(&root, Path::new("../schema")).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

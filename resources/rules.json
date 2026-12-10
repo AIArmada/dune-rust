@@ -205,7 +205,7 @@
     {
       "id": "migration-owner",
       "summary": "Native migration schema targets must belong to the package",
-      "proof": "Conventional and literal registered migration directories; literal create/alter/drop/rename on explicit Transaction or Connection references; bounded blueprint operations and explicit owned foreign keys; exact standalone native Laravel cache/queue/session/feature/workflow table macros mapped to every fixed table",
+      "proof": "Conventional and literal registered migration directories; literal create/alter/drop/rename on explicit Transaction or Connection references; bounded blueprint operations and explicit owned foreign keys; exact standalone native Laravel cache/queue/session/feature/workflow table macros mapped to every fixed table; literal native schema registration and contained empty schema directory inspection",
       "limits": "No full physical schema, arbitrary blueprint expressions, raw migration SQL, opaque registrations or opaque macro proof; recognized unsupported receiver and builder forms rejected",
       "remediation": "Use native literal schema operations in the owning package and extend proof for unsupported migrations",
       "fixtures": [
@@ -213,7 +213,8 @@
         "migrations::tests::rejects_raw_migration_sql_handles_and_opaque_macros",
         "migrations::tests::discovers_custom_native_migration_paths_and_rejects_opaque_registration",
         "migrations::tests::native_blueprint_relationships_require_explicit_owned_targets",
-        "migrations::tests::native_framework_table_macros_require_every_expanded_table_owner"
+        "migrations::tests::native_framework_table_macros_require_every_expanded_table_owner",
+        "migrations::tests::native_empty_schema_registration_is_safe_but_sql_dump_is_not_silently_authorized"
       ]
     },
     {
