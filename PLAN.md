@@ -13,6 +13,21 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - Prefer the stable toolchain and stable APIs. Introduce compiler-internal/nightly dependencies only after a documented necessity and an explicit decision.
 - Do not suppress diagnostics, create parallel implementations, add compatibility shims, or weaken an invariant to make a consumer pass.
 
+## Counterpart scope and acceptance boundary
+
+Reference: AIArmada/dune main at `986be075535f267e6a9d3021c7a497bf7c66aace156fa575336bf10f1a2ef56a` ([architecture](https://github.com/AIArmada/dune/blob/986be075535f267e6a9d3021c7a497bf7c66aace156fa575336bf10f1a2ef56a/docs/architecture.md)). The intended parity is **architectural intent, adoption experience and verifiable guarantees**, not PHP class names or command-for-command duplication.
+
+| Original responsibility | Native Rust counterpart | Acceptance gap |
+| --- | --- | --- |
+| One canonical feature path and narrow public API | Native modules, privacy, Cargo dependency graph and explicit local roles | Adversarial fixtures and supported API/alias resolution |
+| Resource ownership and exact authorized writers | Cargo metadata catalog, native Laravel DB/ORM/cache/storage/Redis checks | Supported native writer provenance; integration and documented proof limits |
+| Agent instructions and conversion protocol | Managed AGENTS.md, skill, install/sync/doctor and native scaffold preview | Consumer CI drift check and complete adoption journey; reusable non-hardcoded scaffolds and managed CI/agent-target parity remain to review |
+| Static analysis, lint, tests and distributed evidence | Cargo, rustfmt, Clippy, AST rules, strict libtest/rustdoc receipts | Exact-head gates; no diagnostic suppression |
+| Route/cache parity and production without dev tooling | Native route/command snapshots, release feature matrix and Cargo normal/build graph | Native equivalent of any additional relevant optimization gate; no fabricated PHP cache implementation |
+| Laravel-native packages and monorepos | Standalone development CLI, optional native test provider, native workspace roles | Clean package/application/workspace consumer proof |
+
+Do not port PHP-specific Platform classes, Composer scripts, PHPStan, Pest, Pint, Rector or Laravel Boost integration literally. Do not introduce a runtime, generic Rust governance platform, compiler fork, ORM replacement, or mandatory feature-per-crate architecture. A recognized supported native pattern must have equivalent positive, negative and bypass evidence; unresolved targets within that boundary must fail closed. Whole-program compiler and database-server proofs beyond the original product's guarantees are not an unconditional PR #1 requirement; document and escalate concrete supported-pattern gaps instead of either broadening scope indefinitely or claiming unsupported proof. Games is a read-only compatibility trial here; changes to the Games repository and registry publication are separate decisions.
+
 ## Wave 0 — foundation (verified on 9495e4e)
 
 - [x] Cargo CLI, strict package metadata schema, resolved workspace dependency direction.
@@ -85,7 +100,7 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - [ ] Measure controlled cold-cache and real consumer incremental performance; no speculative cache.
 - [x] Author independent seed-copy/context ablation harness and deterministic smoke oracle; verified baseline e7503ec2. Real agent efficacy and externally sandboxed execution remain unmeasured.
 - [x] Inspect pinned AIArmada/games native source and author read-only adoption diagnostic trial in CI; verification pending.
-- [ ] Complete actual consumer adoption after generated modules, Redis and native ORM scope are supported.
+- [ ] Complete representative native consumer adoption in the package fixtures and read-only Games diagnostic trial, including relevant generated modules, Redis and native ORM patterns; downstream Games implementation is not part of this PR.
 - [x] Author non-publishing release readiness, minimum/stable Linux toolchain and packaged CLI installation checks; verified baseline e7503ec2.
 - [ ] Complete security review, broader platform proof and approved release; publication remains disabled.
 
@@ -98,6 +113,15 @@ Build a native Laravel Rust counterpart to AIArmada/dune. The core product is a 
 - Expanded core and packaged release matrix: 54313361 (48395614489, 48395614954). Native Redis service integration required enabling the native Redis feature; that correction is committed but runtime proof remains pending.
 - Optional PostgreSQL provider feature: 2254dff (48397047635) passed formatting, minimal build, all-feature Clippy, 50 unit tests and 2 native provider tests. Archive correctly refused uncommitted regenerated locks. Both exact Cargo-generated locks are committed in ae84e91; the temporary generation step has been removed. Default CLI and consumer production graph checks explicitly reject driver and Dune leakage respectively. New exact-head core, service and release results are required.
 - Remaining work includes the unchecked proof and adoption items above. The physical-schema check is a point-in-time catalog/search-path observation, not proof of future connection state, all triggers or arbitrary runtime aliases. No unsupported syntax is to be silently accepted to pass a fixture.
+
+## Latest alignment corrections
+
+- `3c27bf5`: corrected malformed PostgreSQL trigger SQL in the existing integration fixture; previous exact-head PostgreSQL workflow 48479947067 failed on a single-dollar delimiter. Negative trigger/FK assertions are unchanged.
+- `167b371` / `277768c`: reject unmanaged entries and symlinks in the reserved skill tree; preserve unrelated skills. Intermediate core run 48480920304 reported a rustfmt difference, subsequently corrected.
+- `058936e` / `7122d59`: mandatory doctor in consumer CI and negative drift smoke, followed by canonical full CI.
+- `b1f91a7`: align installed agent bootstrap with original Dune hard-cutover protocol and native route/command preservation.
+- At `08c42b0`, core 48479947030 and release 48479947016 passed; database 48479947067 failed as above. No claim of green latest-head CI until all three current workflows complete.
+- Next: inspect exact-head checks; fix any failures without weakening gates. Review reusable scaffolding, managed CI/agent targets, and remaining native writer/API proof against original guarantees. Close only with concrete evidence; keep external consumer changes and publication out of scope.
 
 ## Definition of done
 
