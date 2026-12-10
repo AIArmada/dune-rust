@@ -18,7 +18,7 @@ mod verification;
 use policy::{Catalog, Metadata};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 const RULES: &str = include_str!("../resources/rules.json");
@@ -200,6 +200,8 @@ fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 let (catalog, mut findings) = Catalog::build(&metadata);
                 let (structural, evidence) = architecture_findings(&metadata, &catalog);
                 findings.extend(structural);
+                let signature =
+                    serde_json::to_string(&evidence).map_err(|error| error.to_string())?;
                 let unknown = evidence
                     .iter()
                     .filter(|row| row.classification == "unknown")
@@ -213,20 +215,20 @@ fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 let elapsed = start.elapsed().as_micros();
                 if reference
                     .as_ref()
-                    .is_some_and(|previous| previous != &findings)
+                    .is_some_and(|previous| previous != &(findings.clone(), signature.clone()))
                 {
                     return Err("architecture diagnostics changed during benchmark".into());
                 }
                 let packages = metadata.members().count();
                 samples.push(serde_json::json!({"elapsed_us": elapsed, "packages": packages, "findings": findings.len() + unknown, "unknown": unknown, "violations": findings.len()}));
-                reference = Some(findings);
+                reference = Some((findings, signature));
             }
             println!("{}", serde_json::to_string_pretty(&serde_json::json!({
                 "schema": 1,
                 "scope": "full architecture check including Cargo metadata; first and repeated runs, not controlled cold-cache timings",
                 "samples": samples
             })).map_err(|error| error.to_string())?);
-            if reference.is_some_and(|findings| !findings.is_empty()) {
+            if reference.is_some_and(|(findings, _)| !findings.is_empty()) {
                 return Err("benchmark measured a failing architecture check".into());
             }
             return Ok(());
