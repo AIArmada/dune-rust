@@ -306,8 +306,14 @@ fn inspect(manifest: &Path, scan_source: bool) -> Result<(Metadata, Catalog, Vec
         findings.extend(architecture_findings(&metadata, &catalog));
         match verification::maps(&metadata.workspace_root, false) {
             Ok(()) => {}
-            Err(verification::MapError::Structural(error)) => findings.push(format!("feature-map: {error}")),
-            Err(verification::MapError::Content(errors)) => findings.extend(errors.into_iter().map(|error| format!("feature-map: {error}"))),
+            Err(verification::MapError::Structural(error)) => {
+                findings.push(format!("feature-map: {error}"))
+            }
+            Err(verification::MapError::Content(errors)) => findings.extend(
+                errors
+                    .into_iter()
+                    .map(|error| format!("feature-map: {error}")),
+            ),
         }
     } else {
         findings.extend(catalog.edges(&metadata));

@@ -645,7 +645,13 @@ fn diagnose(options: &Options) -> Report {
         match crate::verification::maps(&metadata.workspace_root, true) {
             Ok(()) => report.checks.push("feature-map"),
             Err(crate::verification::MapError::Content(errors)) => {
-                context.architecture(errors.into_iter().map(|error| format!("feature-map: {error}")).collect(), &mut report);
+                context.architecture(
+                    errors
+                        .into_iter()
+                        .map(|error| format!("feature-map: {error}"))
+                        .collect(),
+                    &mut report,
+                );
                 report.checks.push("feature-map");
             }
             Err(crate::verification::MapError::Structural(error)) => {

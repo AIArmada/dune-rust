@@ -21,7 +21,9 @@ fn implies_test(meta: &Meta) -> bool {
 pub(crate) fn test_only(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute.path().is_ident("cfg")
-            && attribute.parse_args::<Meta>().is_ok_and(|meta| implies_test(&meta))
+            && attribute
+                .parse_args::<Meta>()
+                .is_ok_and(|meta| implies_test(&meta))
     })
 }
 
@@ -41,12 +43,23 @@ mod tests {
 
     #[test]
     fn test_only_requires_every_possible_branch_to_require_test() {
-        for predicate in ["test", "all(test, unix)", "any(all(test, unix), all(test, windows))"] {
-            let item: syn::ItemMod = syn::parse_str(&format!("#[cfg({predicate})] mod tests {{}}")).unwrap();
+        for predicate in [
+            "test",
+            "all(test, unix)",
+            "any(all(test, unix), all(test, windows))",
+        ] {
+            let item: syn::ItemMod =
+                syn::parse_str(&format!("#[cfg({predicate})] mod tests {{}}")).unwrap();
             assert!(test_only(&item.attrs), "{predicate}");
         }
-        for predicate in ["any(test, unix)", "not(test)", "all(unix, any(test, windows))", "feature = \"test\""] {
-            let item: syn::ItemMod = syn::parse_str(&format!("#[cfg({predicate})] mod tests {{}}")).unwrap();
+        for predicate in [
+            "any(test, unix)",
+            "not(test)",
+            "all(unix, any(test, windows))",
+            "feature = \"test\"",
+        ] {
+            let item: syn::ItemMod =
+                syn::parse_str(&format!("#[cfg({predicate})] mod tests {{}}")).unwrap();
             assert!(!test_only(&item.attrs), "{predicate}");
         }
     }

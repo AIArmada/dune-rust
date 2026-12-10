@@ -1,4 +1,7 @@
-use crate::{policy::{Catalog, Package}, syntax::string_literal as literal};
+use crate::{
+    policy::{Catalog, Package},
+    syntax::string_literal as literal,
+};
 use std::{
     collections::BTreeSet,
     fs,

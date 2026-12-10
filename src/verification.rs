@@ -110,7 +110,11 @@ impl std::fmt::Display for MapError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Structural(message) => write!(formatter, "feature-map: {message}"),
-            Self::Content(messages) => write!(formatter, "feature-map: {}", messages.join("\nfeature-map: ")),
+            Self::Content(messages) => write!(
+                formatter,
+                "feature-map: {}",
+                messages.join("\nfeature-map: ")
+            ),
         }
     }
 }
