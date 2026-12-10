@@ -8,6 +8,7 @@ pub struct Scope {
     modules: BTreeSet<String>,
     shadowed: BTreeSet<String>,
     opaque: bool,
+    native_aliases: BTreeSet<String>,
 }
 
 pub fn module_path(relative: &str) -> Option<Vec<String>> {
@@ -194,6 +195,11 @@ impl Scope {
         Some(parts)
     }
 
+    pub fn with_native_aliases(mut self, aliases: &BTreeSet<String>) -> Self {
+        self.native_aliases = aliases.clone();
+        self
+    }
+
     pub fn native(&self, path: &syn::Path) -> Option<Vec<String>> {
         let parts: Vec<_> = path
             .segments
@@ -204,24 +210,17 @@ impl Scope {
         if self.shadowed.contains(first) {
             return None;
         }
-        if first == "laravel" && !self.imports.contains_key(first) && !self.modules.contains(first)
-        {
-            return Some(parts);
+        if self.native_aliases.contains(first) && !self.imports.contains_key(first) && !self.modules.contains(first) {
+            return Some(std::iter::once("laravel".into()).chain(rest.iter().cloned()).collect());
         }
         if self.opaque || path.leading_colon.is_some() {
             return None;
         }
         let imported = self.imports.get(first)?.as_ref()?;
-        if imported.first()?.as_str() != "laravel" {
+        if !self.native_aliases.contains(imported.first()?) {
             return None;
         }
-        Some(
-            imported
-                .iter()
-                .cloned()
-                .chain(rest.iter().cloned())
-                .collect(),
-        )
+        Some(std::iter::once("laravel".into()).chain(imported.iter().skip(1).cloned()).chain(rest.iter().cloned()).collect())
     }
 
     pub fn for_function(&self, function: &syn::ItemFn) -> Self {

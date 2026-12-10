@@ -117,6 +117,13 @@ impl Metadata {
         self.packages.iter().find(|target| target.id == edge.pkg)
     }
 
+    pub fn native_aliases(&self, package: &Package) -> BTreeSet<String> {
+        self.resolve.as_ref().and_then(|resolve| resolve.nodes.iter().find(|node| node.id == package.id))
+            .into_iter().flat_map(|node| &node.deps)
+            .filter(|edge| edge.production() && self.packages.iter().any(|target| target.id == edge.pkg && target.name == "laravel-rust"))
+            .map(|edge| edge.name.clone()).collect()
+    }
+
     pub fn members(&self) -> impl Iterator<Item = &Package> {
         self.packages
             .iter()

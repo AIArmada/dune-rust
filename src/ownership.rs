@@ -4,7 +4,7 @@ use crate::{
     sql, syntax,
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 use syn::{Expr, Item, LitStr, Meta, Path as SynPath, visit::Visit};
 
 #[derive(Clone, Debug, Serialize)]
@@ -146,7 +146,7 @@ fn model_table(item: &syn::ItemStruct, scope: &Scope) -> Option<Option<String>> 
 
 type Models = BTreeMap<Vec<String>, Option<String>>;
 
-fn models(files: &[(String, syn::File)]) -> Models {
+fn models(files: &[(String, syn::File)], aliases: &BTreeSet<String>) -> Models {
     let by_path: BTreeMap<_, _> = files
         .iter()
         .map(|(path, file)| (path.as_str(), file))
@@ -156,7 +156,7 @@ fn models(files: &[(String, syn::File)]) -> Models {
         let Some(file) = by_path.get(path.as_str()) else {
             continue;
         };
-        let scope = Scope::build(file, &path);
+        let scope = Scope::build(file, &path).with_native_aliases(aliases);
         for item in &file.items {
             if let Item::Struct(item) = item
                 && let Some(table) = model_table(item, &scope)
@@ -572,7 +572,28 @@ impl Checker<'_> {
                 true
             }
             ["laravel", "model", "update"] => {
-                self.unknown("native model update macro requires receiver/connection evidence");
+                let target = mac.parse_body_with(|input: syn::parse::ParseStream<'_>| {
+                    let receiver = input.call(Expr::parse_without_eager_brace)?;
+                    let content;
+                    syn::braced!(content in input);
+                    let _ = content.parse_terminated(Expr::parse, syn::Token![,])?;
+                    Ok(receiver)
+                });
+                let table = target.ok().and_then(|receiver| {
+                    if let Expr::Path(path) = &receiver {
+                        return path.path.get_ident().and_then(|ident| self.locals.get(&ident.to_string())).cloned().flatten();
+                    }
+                    let mut methods = Vec::new();
+                    let Expr::Call(call) = chain(&receiver, &mut methods) else { return None };
+                    let Expr::Path(path) = unwrap(&call.func) else { return None };
+                    let mut model = path.path.clone();
+                    let operation = model.segments.pop()?.into_value().ident.to_string();
+                    if operation == "query" && methods.iter().all(|method| modifier(&method.method.to_string())) {
+                        self.model(&model).flatten()
+                    } else { None }
+                });
+                if let Some(table) = table { self.resource(table); }
+                else { self.unknown("native model update macro requires receiver/connection evidence"); }
                 true
             }
             _ => false,
@@ -647,6 +668,8 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                 matches!(chain(expression, &mut methods), Expr::Path(_))
                     && methods.len() == 1
                     && methods[0].args.is_empty()
+            } else if let syn::Stmt::Macro(statement) = statement {
+                self.scope.native(&statement.mac.path).is_some_and(|path| path == ["laravel","model","update"])
             } else {
                 false
             };
@@ -738,7 +761,8 @@ pub fn check(
     files: &[(String, syn::File)],
     workspace_modules: &BTreeMap<String, BTreeMap<Vec<String>, String>>,
 ) -> Vec<Evidence> {
-    let models = models(files);
+    let aliases = metadata.native_aliases(package);
+    let models = models(files, &aliases);
     let modules = canonical_modules(files);
     let Some(root) = package.manifest_path.parent() else {
         return Vec::new();
@@ -753,7 +777,7 @@ pub fn check(
             catalog,
             file: relative,
             feature: catalog.caller_feature(package, &path),
-            scope: Scope::build(file, relative),
+            scope: Scope::build(file, relative).with_native_aliases(&aliases),
             models: &models,
             modules: &modules,
             findings: Vec::new(),
@@ -774,8 +798,8 @@ mod tests {
         let root = std::env::temp_dir();
         let metadata: Metadata = serde_json::from_value(json!({
             "workspace_root":root, "build_directory":root.join("target"),
-            "workspace_members":["app"], "packages":[{"id":"app","name":"app","manifest_path":root.join("Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":2,"role":"application","features":{"billing":{"owns":["table:invoices"]},"accounts":{"owns":["table:accounts","redis-prefix:accounts"]}}}}}],
-            "resolve":{"nodes":[{"id":"app","deps":[]}]}
+            "workspace_members":["app"], "packages":[{"id":"app","name":"app","manifest_path":root.join("Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":2,"role":"application","features":{"billing":{"owns":["table:invoices"]},"accounts":{"owns":["table:accounts","redis-prefix:accounts"]}}}}},{"id":"framework","name":"laravel-rust","source":"registry","manifest_path":root.join("framework/Cargo.toml"),"targets":[],"metadata":{}}],
+            "resolve":{"nodes":[{"id":"app","deps":[{"pkg":"framework","name":"laravel","dep_kinds":[{"kind":null}]},{"pkg":"framework","name":"framework","dep_kinds":[{"kind":null}]}]},{"id":"framework","deps":[]}]}
         })).unwrap();
         let (catalog, findings) = Catalog::build(&metadata);
         assert!(findings.is_empty(), "{findings:?}");
@@ -807,7 +831,7 @@ mod tests {
     #[test]
     fn direct_foreign_mutations_and_private_imports_are_violations() {
         let findings = inspect(
-            r#"use laravel::db; use crate::features::accounts::actions::secret; async fn process() { db::table("accounts").delete().await; db::table("invoices").delete().await; laravel::redis::set("accounts:1","x").await; }"#,
+            r#"use framework::db; use crate::features::accounts::actions::secret; async fn process() { db::table("accounts").delete().await; db::table("invoices").delete().await; laravel::redis::set("accounts:1","x").await; }"#,
         );
         assert!(
             findings

@@ -299,7 +299,7 @@ impl Context<'_> {
         json!({
             "id":id, "engine":engine, "rule":rule, "file":file, "line":line, "message":message,
             "principle":policy.and_then(|entry| entry["summary"].as_str()).unwrap_or("Resolve the original Laravel Rust analysis diagnostic."),
-            "feature":qualified, "manifest":manifest, "resources":[], "resolution":"review_required", "classification":"violation",
+            "feature":qualified, "manifest":manifest, "package":package.map(|package| &package.name), "package_id":package.map(|package| &package.id), "resources":[], "resolution":"review_required", "classification":"violation",
             "risk":guidance["risk"].as_str().unwrap_or("semantic"), "remediation":remediation,
             "correct_example":guidance["correct_example"], "incorrect_example":guidance["incorrect_example"],
             "forbidden":guidance["forbidden"].as_str().unwrap_or("Do not suppress diagnostics, change analysis scope or weaken tests."),

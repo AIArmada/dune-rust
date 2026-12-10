@@ -146,7 +146,8 @@
       "limits": "Dynamic or indirect execution and runtime connection behavior require integration tests",
       "remediation": "Delegate through the responsible feature's public surface; preserve transactions and native APIs",
       "fixtures": [
-        "ownership::tests::direct_foreign_mutations_and_private_imports_are_violations"
+        "ownership::tests::direct_foreign_mutations_and_private_imports_are_violations",
+        "ownership::tests::direct_model_lookup_writes_are_not_lost_in_local_bindings"
       ],
       "diagnostics": {
         "risk": "semantic",
@@ -241,7 +242,7 @@
     },
     {
       "id": "deployment-domain",
-      "summary": "Local production dependencies are included in Cargo workspace governance",
+      "summary": "Production dependencies must belong to every declared deployment domain of their caller",
       "proof": "Resolved Cargo graph with exact local package IDs",
       "limits": "External crates are outside local feature proof",
       "remediation": "Include the real local member; do not hide a dependency",
@@ -253,8 +254,7 @@
         "correct_example": "Include the real local member; do not hide a dependency",
         "incorrect_example": "Change application behavior merely to satisfy the checker.",
         "forbidden": "Do not invent ownership, weaken tests, suppress diagnostics or replace native Laravel Rust behavior."
-      },
-      "description": "Production dependencies must belong to each declared deployment domain of their caller"
+      }
     }
   ],
   "native_diagnostics": {
