@@ -255,6 +255,22 @@
         "incorrect_example": "Change application behavior merely to satisfy the checker.",
         "forbidden": "Do not invent ownership, weaken tests, suppress diagnostics or replace native Laravel Rust behavior."
       }
+    },
+    {
+      "id": "schema-placement",
+      "summary": "Direct native runtime schema mutations belong at the native migration boundary",
+      "proof": "Resolved Laravel Rust connection facade followed directly by schema builder and DDL method in runtime source",
+      "limits": "Native migration contents, runtime-selected connections and indirect schema operations are not interpreted",
+      "remediation": "Keep the real schema change in a native migration rather than altering runtime feature behavior",
+      "fixtures": [
+        "ownership::tests::direct_runtime_schema_placement_is_distinct_from_native_queries"
+      ],
+      "diagnostics": {
+        "risk": "semantic",
+        "correct_example": "Delegate through the responsible feature's public surface; preserve transactions and native APIs",
+        "incorrect_example": "Change application behavior merely to satisfy the checker.",
+        "forbidden": "Do not invent ownership, weaken tests, suppress diagnostics or replace native Laravel Rust behavior."
+      }
     }
   ],
   "native_diagnostics": {

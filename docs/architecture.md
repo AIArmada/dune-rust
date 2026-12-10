@@ -7,3 +7,5 @@ Focused packages can own logical resources at their root. Modular members declar
 Ownership scopes are deployment domains: default shared workspace, or exact Cargo member directories declared under workspace.metadata.dune.domains. Same logical resource in separate domains is valid. Duplicate declarations in one domain are not. Native connections, prefixes, schema and routing are determined at runtime; tests must establish actual behavior.
 
 Known suppression directives, unreadable/escaping source and invalid declarations cannot be silently ignored. Unknown dynamic behavior is surfaced separately. Dune is not a Rust compiler or a Laravel Rust runtime interpreter.
+
+A workspace member must be included in each declared deployment domain of a member that reaches it through production dependencies. Dependencies are resolved using Cargo's actual aliases and package IDs, including renamed Laravel Rust dependencies. Unknown dynamic calls are reported separately.

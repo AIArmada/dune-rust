@@ -50,22 +50,12 @@ pub fn run_cli(arguments: impl Iterator<Item = String>) -> u8 {
     }
 }
 
-/// Run the development CLI using arguments after the executable name.
-pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
+fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let mut args = arguments.peekable();
     if args.peek().is_some_and(|arg| arg == "dune") {
         args.next();
     }
     let command = args.next().unwrap_or_else(|| "help".to_owned());
-    if matches!(
-        command.as_str(),
-        "diagnose" | "explain" | "check" | "architecture"
-    ) {
-        return match diagnostics::run(std::iter::once(command).chain(args)) {
-            0 => Ok(()),
-            status => Err(format!("diagnostic command exited with status {status}")),
-        };
-    }
     let mut manifest = PathBuf::from("Cargo.toml");
     let mut resource = None;
     let mut dry_run = false;
@@ -210,6 +200,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                 let (catalog, mut findings) = Catalog::build(&metadata);
                 let (structural, evidence) = architecture_findings(&metadata, &catalog);
                 findings.extend(structural);
+                let unknown = evidence.iter().filter(|row| row.classification == "unknown").count();
                 findings.extend(
                     evidence
                         .into_iter()
@@ -224,7 +215,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
                     return Err("architecture diagnostics changed during benchmark".into());
                 }
                 let packages = metadata.members().count();
-                samples.push(serde_json::json!({"elapsed_us": elapsed, "packages": packages, "findings": findings.len()}));
+                samples.push(serde_json::json!({"elapsed_us": elapsed, "packages": packages, "findings": findings.len() + unknown, "unknown": unknown, "violations": findings.len()}));
                 reference = Some(findings);
             }
             println!("{}", serde_json::to_string_pretty(&serde_json::json!({
@@ -278,15 +269,6 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         _ => return Err(format!("unknown command: {command}")),
     }
     Ok(())
-}
-
-/// Check the Laravel Rust structural boundaries without treating unknown evidence as a violation.
-pub fn check(manifest: &Path) -> Result<(), String> {
-    if diagnostics::gate(manifest, true) == 0 {
-        Ok(())
-    } else {
-        Err("Dune architecture checks failed".into())
-    }
 }
 
 fn architecture_findings(

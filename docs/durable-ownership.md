@@ -7,3 +7,5 @@ Direct literal native DB mutations, bounded literal SQL and direct native model/
 Unknown targets, indirect calls, dynamic namespaces, SQL fragments, relationships, callbacks and compiler-generated behavior require focused behavioral evidence. An unknown is not a violation or a verified pass. Preserve native ORM and transaction behavior. Test the actual connection, tenant authorization, concurrency, model relationships and rollback. Dune's absence of a finding is not runtime proof.
 
 Confirmed private dependencies and foreign writes must be resolved through the actual owning public API, without duplicating the implementation or changing resource ownership merely to silence a diagnostic.
+
+Direct native connection schema mutation in runtime source belongs at the native migration boundary. Migration contents and runtime connection selection remain native Laravel Rust responsibilities.
