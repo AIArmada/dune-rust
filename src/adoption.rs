@@ -46,7 +46,9 @@ pub fn scaffold(role: &str, feature: Option<&str>) -> Result<String, String> {
             metadata.push_str(&format!("feature = \"{name}\"\n"));
         }
         ("application" | "package" | "composition" | "adapter" | "shared" | "tooling", None) => {}
-        ("api" | "feature", None) => return Err(format!("scaffold {role} requires a feature name")),
+        ("api" | "feature", None) => {
+            return Err(format!("scaffold {role} requires a feature name"));
+        }
         ("composition" | "adapter" | "shared" | "tooling", Some(_)) => {
             return Err(format!("scaffold {role} does not accept a feature name"));
         }
