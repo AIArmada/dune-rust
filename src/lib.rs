@@ -61,6 +61,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     let mut dry_run = false;
     let mut json = false;
     let mut scaffold_role = None;
+    let mut scaffold_feature = None;
     let mut positional = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -90,6 +91,9 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
             _ if command == "scaffold" && scaffold_role.is_none() && !arg.starts_with('-') => {
                 scaffold_role = Some(arg);
             }
+            _ if command == "scaffold" && scaffold_feature.is_none() && !arg.starts_with('-') => {
+                scaffold_feature = Some(arg);
+            }
             _ if command == "inventory" && resource.is_none() && !arg.starts_with('-') => {
                 resource = Some(arg);
             }
@@ -99,7 +103,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
     match command.as_str() {
         "help" | "--help" | "-h" => {
             println!(
-                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold|verify:map|verify:run|routes:snapshot|routes:compare|commands:snapshot|commands:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
+                "cargo dune <check|inventory [resource]|rules|coverage|dependencies|ci|install|sync|doctor|scaffold [role] [feature]|verify:map|verify:run|routes:snapshot|routes:compare|commands:snapshot|commands:compare|tests|tests:discover|tests:shard|tests:reconcile|benchmark|eval:run> [--manifest-path Cargo.toml]"
             );
             return Ok(());
         }
@@ -130,7 +134,10 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<(), String> {
         "scaffold" => {
             print!(
                 "{}",
-                adoption::scaffold(scaffold_role.as_deref().unwrap_or("application"))?
+                adoption::scaffold(
+                    scaffold_role.as_deref().unwrap_or("application"),
+                    scaffold_feature.as_deref(),
+                )?
             );
             return Ok(());
         }
