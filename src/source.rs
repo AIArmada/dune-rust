@@ -313,9 +313,8 @@ fn scan(
             Ok(file) => {
                 let (mut attributes, references) = inspect_file(&file);
                 if let Some((package, catalog, package_root)) = context.runtime {
-                    let relative = path
-                        .strip_prefix(package_root)
-                        .unwrap_or(path)
+                    let relative = crate::paths::relative_to(package_root, path)
+                        .unwrap_or_else(|_| path.to_owned())
                         .to_string_lossy()
                         .replace('\\', "/");
                     runtime_files.push((relative, file.clone()));
@@ -363,7 +362,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             ));
             continue;
         };
-        let relative = match root.strip_prefix(&metadata.workspace_root) {
+        let relative = match crate::paths::relative_to(&metadata.workspace_root, root) {
             Ok(relative) => relative,
             Err(_) => {
                 findings.push(format!(
@@ -373,7 +372,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                 continue;
             }
         };
-        if let Err(error) = crate::paths::within(&metadata.workspace_root, relative) {
+        if let Err(error) = crate::paths::within(&metadata.workspace_root, &relative) {
             findings.push(format!("source-safety: {error}"));
             continue;
         }
@@ -405,7 +404,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
             }
         }
         for target in &package.targets {
-            let relative = match target.src_path.strip_prefix(root) {
+            let relative = match crate::paths::relative_to(root, &target.src_path) {
                 Ok(relative) => relative,
                 Err(_) => {
                     findings.push(format!(
@@ -415,7 +414,7 @@ pub fn check(metadata: &Metadata, catalog: &Catalog) -> Vec<String> {
                     continue;
                 }
             };
-            if let Err(error) = crate::paths::within(root, relative) {
+            if let Err(error) = crate::paths::within(root, &relative) {
                 findings.push(format!("source-safety: {error}"));
                 continue;
             }

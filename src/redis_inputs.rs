@@ -542,17 +542,35 @@ impl Calls<'_> {
         }
     }
 
-    fn escape_use(&mut self, tree: &UseTree) {
+    fn escape_use(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
         match tree {
             UseTree::Path(path) => {
-                self.escape_export(&path.ident.to_string());
-                self.escape_use(&path.tree);
+                prefix.push(path.ident.to_string());
+                self.escape_use(&path.tree, prefix);
+                prefix.pop();
             }
-            UseTree::Name(name) => self.escape_export(&name.ident.to_string()),
-            UseTree::Rename(rename) => self.escape_export(&rename.ident.to_string()),
+            UseTree::Name(name) => {
+                let name = name.ident.to_string();
+                if name == "self" {
+                    if let Some(parent) = prefix.last() {
+                        self.escape_export(parent);
+                    }
+                } else {
+                    self.escape_export(&name);
+                }
+            }
+            UseTree::Rename(rename) => {
+                if rename.ident == "self" {
+                    if let Some(parent) = prefix.last() {
+                        self.escape_export(parent);
+                    }
+                } else {
+                    self.escape_export(&rename.ident.to_string());
+                }
+            }
             UseTree::Group(group) => {
                 for item in &group.items {
-                    self.escape_use(item);
+                    self.escape_use(item, prefix);
                 }
             }
             UseTree::Glob(_) => {
@@ -623,7 +641,7 @@ impl<'ast> Visit<'ast> for Calls<'_> {
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
         if !matches!(item.vis, syn::Visibility::Inherited) {
-            self.escape_use(&item.tree);
+            self.escape_use(&item.tree, &mut Vec::new());
         } else {
             self.escape_renames(&item.tree);
         }

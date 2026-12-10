@@ -281,10 +281,7 @@ fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> 
             .parent()
             .ok_or("missing package root")?
             .to_owned();
-        let manifest = package
-            .manifest_path
-            .strip_prefix(&metadata.workspace_root)
-            .map_err(|error| error.to_string())?
+        let manifest = crate::paths::relative_to(&metadata.workspace_root, &package.manifest_path)?
             .to_string_lossy()
             .replace('\\', "/");
         let name = item["target"]["name"]
@@ -313,10 +310,7 @@ fn discover_executables(metadata: &Metadata) -> Result<Vec<Executable>, String> 
         }
     }
     for package in metadata.members() {
-        let manifest = package
-            .manifest_path
-            .strip_prefix(&metadata.workspace_root)
-            .map_err(|error| error.to_string())?
+        let manifest = crate::paths::relative_to(&metadata.workspace_root, &package.manifest_path)?
             .to_string_lossy()
             .replace('\\', "/");
         for target in &package.targets {
