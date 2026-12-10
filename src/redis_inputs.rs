@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
+use crate::scope::{Scope, canonical_modules, module_path};
+use std::{collections::{BTreeMap, BTreeSet}, rc::Rc};
 use syn::{Expr, Item, Lit, Pat, Stmt, UseTree, visit::Visit};
 
 fn literal(expression: &Expr) -> Option<String> {
@@ -102,15 +103,22 @@ impl<'ast> Visit<'ast> for HelperControl {
     }
 }
 
-#[derive(Clone, Default)]
-pub struct Constants {
+struct Helper {
+    parameters: Vec<Option<String>>,
+    body: Expr,
+    names: Names,
+}
+
+#[derive(Default)]
+struct Constants {
     scripts: BTreeMap<String, String>,
-    helpers: BTreeMap<String, (usize, Expr, Names)>,
+    helpers: BTreeMap<String, Helper>,
+    scope: Scope,
     opaque: bool,
 }
 
 impl Constants {
-    pub fn build(file: &syn::File) -> Self {
+    fn build(file: &syn::File, relative: &str) -> Self {
         let mut names = Names::default();
         let mut scripts = BTreeMap::new();
         let mut helpers = BTreeMap::new();
@@ -151,7 +159,19 @@ impl Constants {
                         if helpers
                             .insert(
                                 name.clone(),
-                                (function.sig.inputs.len(), expression.clone(), local),
+                                Helper {
+                                    parameters: function.sig.inputs.iter().map(|argument| {
+                                        let syn::FnArg::Typed(argument) = argument else { return None };
+                                        let Pat::Ident(binding) = &*argument.pat else { return None };
+                                        let name = binding.ident.to_string();
+                                        if binding.mutability.is_some() || binding.by_ref.is_some() || binding.subpat.is_some() || local.bindings.get(&name) != Some(&1) || local.imports.contains(&name) || !string_type(&argument.ty) {
+                                            return None;
+                                        }
+                                        Some(name)
+                                    }).collect(),
+                                    body: expression.clone(),
+                                    names: local,
+                                },
                             )
                             .is_some()
                         {
@@ -176,8 +196,50 @@ impl Constants {
         Self {
             scripts,
             helpers,
+            scope: Scope::build(file, relative),
             opaque: names.opaque || names.imports.contains("format"),
         }
+    }
+}
+
+fn string_type(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Reference(reference) if reference.mutability.is_none() => string_type(&reference.elem),
+        syn::Type::Path(path) if path.qself.is_none() => path.path.is_ident("str") || path.path.is_ident("String"),
+        _ => false,
+    }
+}
+
+#[derive(Default)]
+pub struct Catalog {
+    files: BTreeMap<String, Constants>,
+    modules: BTreeMap<Vec<String>, String>,
+}
+
+impl Catalog {
+    pub fn build(files: &[(String, syn::File)]) -> Self {
+        Self {
+            files: files.iter().map(|(relative, file)| (relative.clone(), Constants::build(file, relative))).collect(),
+            modules: canonical_modules(files),
+        }
+    }
+
+    fn helper<'a>(&'a self, relative: &str, path: &syn::Path) -> Option<(&'a str, &'a Helper)> {
+        let (current, constants) = self.files.get_key_value(relative)?;
+        if let Some(name) = path.get_ident()
+            && let Some(helper) = constants.helpers.get(&name.to_string())
+        {
+            return Some((current, helper));
+        }
+        let current_module = module_path(relative)?;
+        if self.modules.get(&current_module).map(String::as_str) != Some(relative) {
+            return None;
+        }
+        let resolved = constants.scope.resolve(path)?;
+        let (name, module) = resolved.split_last()?;
+        let target = self.modules.get(module)?;
+        let helper = self.files.get(target)?.helpers.get(name)?;
+        Some((target, helper))
     }
 }
 
@@ -189,7 +251,8 @@ fn singleton(resource: String) -> Resources {
 
 fn resolve(
     expression: &Expr,
-    constants: &Constants,
+    catalog: &Catalog,
+    relative: &str,
     names: &Names,
     keys: &BTreeMap<String, Resources>,
     direct: fn(&Expr) -> Option<String>,
@@ -198,7 +261,8 @@ fn resolve(
     if depth == 0 {
         return None;
     }
-    let next = |expression: &Expr| resolve(expression, constants, names, keys, direct, depth - 1);
+    let constants = catalog.files.get(relative)?;
+    let next = |expression: &Expr| resolve(expression, catalog, relative, names, keys, direct, depth - 1);
     match expression {
         Expr::Paren(value) => return next(&value.expr),
         Expr::Group(value) => return next(&value.expr),
@@ -239,15 +303,23 @@ fn resolve(
             let Expr::Path(path) = &*call.func else {
                 return None;
             };
-            let name = path.path.get_ident()?.to_string();
+            let name = path.path.segments.first()?.ident.to_string();
             if names.bindings.contains_key(&name) || names.imports.contains(&name) {
                 return None;
             }
-            let (arity, body, local) = constants.helpers.get(&name)?;
-            if *arity != call.args.len() || local.opaque {
+            let (target, helper) = catalog.helper(relative, &path.path)?;
+            if helper.parameters.len() != call.args.len() || helper.names.opaque {
                 return None;
             }
-            return resolve(body, constants, local, &BTreeMap::new(), direct, depth - 1);
+            let mut bindings = BTreeMap::new();
+            for (parameter, argument) in helper.parameters.iter().zip(&call.args) {
+                if let Some(parameter) = parameter
+                    && let Some(resources) = next(argument)
+                {
+                    bindings.insert(parameter.clone(), resources);
+                }
+            }
+            return resolve(&helper.body, catalog, target, &helper.names, &bindings, direct, depth - 1);
         }
         Expr::Macro(value) => {
             if names.opaque || constants.opaque || names.imports.contains("format") {
@@ -287,7 +359,8 @@ fn resolve(
 pub struct Inputs {
     scripts: BTreeMap<String, String>,
     candidates: BTreeSet<String>,
-    constants: Option<std::rc::Rc<Constants>>,
+    catalog: Option<Rc<Catalog>>,
+    relative: String,
     names: Names,
     keys: BTreeMap<String, Resources>,
     direct: Option<fn(&Expr) -> Option<String>>,
@@ -296,11 +369,15 @@ pub struct Inputs {
 impl Inputs {
     pub fn build(
         function: &syn::ItemFn,
-        constants: &std::rc::Rc<Constants>,
+        catalog: &Rc<Catalog>,
+        relative: &str,
         direct: fn(&Expr) -> Option<String>,
     ) -> Self {
         let mut names = Names::default();
         names.visit_item_fn(function);
+        let Some(constants) = catalog.files.get(relative) else {
+            return Self::default();
+        };
         let scripts = constants
             .scripts
             .iter()
@@ -333,7 +410,8 @@ impl Inputs {
         Self {
             scripts,
             candidates,
-            constants: Some(constants.clone()),
+            catalog: Some(catalog.clone()),
+            relative: relative.to_owned(),
             names,
             keys: BTreeMap::new(),
             direct: Some(direct),
@@ -366,7 +444,8 @@ impl Inputs {
     pub fn resource(&self, expression: &Expr) -> Option<Resources> {
         resolve(
             expression,
-            self.constants.as_deref()?,
+            self.catalog.as_deref()?,
+            &self.relative,
             &self.names,
             &self.keys,
             self.direct?,

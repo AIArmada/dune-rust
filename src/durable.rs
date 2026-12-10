@@ -285,7 +285,7 @@ impl Findings {
 struct Checker<'a> {
     writer: Option<String>,
     models: &'a crate::orm::Models,
-    model_scope: crate::orm::Scope,
+    model_scope: crate::scope::Scope,
     instances: crate::orm::InstanceBindings,
     redis_inputs: crate::redis_inputs::Inputs,
     allowed: &'a dyn Fn(&str, Option<&str>) -> bool,
@@ -999,24 +999,24 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
 }
 
-fn inspect(
+fn inspect_with_catalog(
     file: &syn::File,
     relative: &str,
     allowed: &dyn Fn(&str, Option<&str>) -> bool,
     transaction: &dyn Fn(Option<&str>) -> bool,
     models: &crate::orm::Models,
+    redis_catalog: &std::rc::Rc<crate::redis_inputs::Catalog>,
 ) -> BTreeSet<String> {
     let mut checker = Checker {
         writer: None,
         models,
-        model_scope: crate::orm::Scope::build(file, relative),
+        model_scope: crate::scope::Scope::build(file, relative),
         instances: crate::orm::InstanceBindings::default(),
         redis_inputs: crate::redis_inputs::Inputs::default(),
         allowed,
         transaction_allowed: transaction,
         findings: Findings::default(),
     };
-    let constants = std::rc::Rc::new(crate::redis_inputs::Constants::build(file));
     for item in &file.items {
         if let Item::Fn(function) = item {
             checker.writer = Some(format!("{relative}#{}", function.sig.ident));
@@ -1025,7 +1025,7 @@ fn inspect(
             checker.instances =
                 crate::orm::InstanceBindings::build(function, models, &checker.model_scope);
             checker.redis_inputs =
-                crate::redis_inputs::Inputs::build(function, &constants, Checker::redis_resource);
+                crate::redis_inputs::Inputs::build(function, redis_catalog, relative, Checker::redis_resource);
             for statement in &function.block.stmts {
                 checker.visit_stmt(statement);
                 checker.redis_inputs.activate(statement);
@@ -1047,14 +1047,28 @@ pub fn check(
     package: &Package,
     catalog: &Catalog,
     models: &crate::orm::Models,
+    redis_catalog: &std::rc::Rc<crate::redis_inputs::Catalog>,
 ) -> BTreeSet<String> {
-    inspect(
+    inspect_with_catalog(
         file,
         relative,
         &|resource, writer| catalog.writer_allowed(package, resource, writer),
         &|writer| catalog.transaction_allowed(package, writer),
         models,
+        redis_catalog,
     )
+}
+
+#[cfg(test)]
+fn inspect(
+    file: &syn::File,
+    relative: &str,
+    allowed: &dyn Fn(&str, Option<&str>) -> bool,
+    transaction: &dyn Fn(Option<&str>) -> bool,
+    models: &crate::orm::Models,
+) -> BTreeSet<String> {
+    let catalog = std::rc::Rc::new(crate::redis_inputs::Catalog::build(&[(relative.into(), file.clone())]));
+    inspect_with_catalog(file, relative, allowed, transaction, models, &catalog)
 }
 
 #[cfg(test)]
@@ -1138,6 +1152,34 @@ mod tests {
         ] {
             assert!(!check(code).is_empty(), "{code}");
         }
+    }
+
+    #[test]
+    fn redis_helpers_resolve_canonical_modules_and_forward_proven_arguments() {
+        let check = |keys: &str, actions: &str, root: &str| {
+            let files = [
+                ("src/lib.rs".into(), syn::parse_file(root).unwrap()),
+                ("src/keys.rs".into(), syn::parse_file(keys).unwrap()),
+                ("src/actions.rs".into(), syn::parse_file(actions).unwrap()),
+            ];
+            let catalog = std::rc::Rc::new(crate::redis_inputs::Catalog::build(&files));
+            inspect_with_catalog(
+                &files[2].1,
+                "src/actions.rs",
+                &|target, writer| target == "redis-prefix:rooms" && writer == Some("src/actions.rs#issue"),
+                &|_| false,
+                &crate::orm::Models::default(),
+                &catalog,
+            )
+        };
+        let helper = "pub fn namespace() -> &'static str { \"rooms\" } pub fn identity(key: String) -> String { key }";
+        let writer = r#"use crate::keys; async fn issue() { let key = keys::identity(format!("{}:party:1", keys::namespace())); redis::del(key).await?; }"#;
+        assert!(check(helper, writer, "mod keys; mod actions;").is_empty());
+        assert!(!check(helper, writer, "mod actions;").is_empty());
+        assert!(!check(helper, writer, "#[path = \"different.rs\"] mod keys; mod actions;").is_empty());
+        assert!(!check(helper, writer, "#[cfg(any())] mod keys; mod actions;").is_empty());
+        let shadow = r#"use crate::keys; async fn issue() { let keys = other; redis::del(keys::namespace()).await?; }"#;
+        assert!(!check(helper, shadow, "mod keys; mod actions;").is_empty());
     }
 
     #[test]

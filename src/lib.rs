@@ -16,6 +16,7 @@ mod postgres;
 mod provider;
 mod redis_inputs;
 mod redis_lua;
+mod scope;
 mod source;
 mod sql;
 mod test_inventory;

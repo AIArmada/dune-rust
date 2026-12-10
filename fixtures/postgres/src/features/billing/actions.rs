@@ -4,7 +4,7 @@ use laravel::{
     redis,
 };
 
-use super::models::Invoice;
+use super::{keys::reservation_key, models::Invoice};
 
 pub(super) async fn issue(cents: i64) -> laravel::Result<i64> {
     db::transaction(async |_| {
@@ -56,18 +56,6 @@ async fn clear_lines(invoice: &Invoice) -> laravel::Result<()> {
 pub(super) async fn clear(id: i64) -> laravel::Result<()> {
     let invoice = Invoice::find_or_fail(id).await?;
     clear_lines(&invoice).await
-}
-
-fn namespace() -> &'static str {
-    if laravel::config().app.env.is_local() {
-        "billing-local"
-    } else {
-        "billing"
-    }
-}
-
-fn reservation_key(id: i64) -> String {
-    format!("{}:{id}", namespace())
 }
 
 const RESERVE: &str = "if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end redis.call('SET', KEYS[1], ARGV[1]) return 1";
