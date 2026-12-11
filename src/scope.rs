@@ -3,7 +3,7 @@ use syn::{Item, visit::Visit};
 
 #[derive(Clone, Default)]
 pub struct Scope {
-    module: Vec<String>,
+    module: Option<Vec<String>>,
     imports: BTreeMap<String, Option<Vec<String>>>,
     modules: BTreeSet<String>,
     shadowed: BTreeSet<String>,
@@ -22,11 +22,15 @@ pub fn module_path(relative: &str) -> Option<Vec<String>> {
 }
 
 impl Scope {
-    pub fn unresolved() -> Self {
-        Self {
-            opaque: true,
+    pub fn for_inline_module(&self, module: &syn::ItemMod) -> Self {
+        let mut scope = Self {
+            native_aliases: self.native_aliases.clone(),
             ..Self::default()
+        };
+        if let Some((_, items)) = &module.content {
+            scope.collect_items(items);
         }
+        scope
     }
 
     pub fn build(file: &syn::File, relative: &str, aliases: &BTreeSet<String>) -> Self {
@@ -38,26 +42,30 @@ impl Scope {
             };
         };
         let mut scope = Self {
-            module,
+            module: Some(module),
             native_aliases: aliases.clone(),
             ..Self::default()
         };
-        for item in &file.items {
+        scope.collect_items(&file.items);
+        scope
+    }
+
+    fn collect_items(&mut self, items: &[Item]) {
+        for item in items {
             match item {
                 Item::Use(item) => {
                     if item.attrs.is_empty() {
-                        scope.import(&item.tree, &mut Vec::new());
+                        self.import(&item.tree, &mut Vec::new());
                     } else {
-                        scope.opaque = true;
+                        self.opaque = true;
                     }
                 }
                 Item::Mod(item) => {
-                    scope.modules.insert(item.ident.to_string());
+                    self.modules.insert(item.ident.to_string());
                 }
                 _ => {}
             }
         }
-        scope
     }
 
     fn record(&mut self, name: String, path: Vec<String>) {
@@ -112,6 +120,7 @@ impl Scope {
             "crate" => Some(rest.to_vec()),
             "self" => Some(
                 self.module
+                    .as_ref()?
                     .iter()
                     .cloned()
                     .chain(rest.iter().cloned())
@@ -122,9 +131,10 @@ impl Scope {
                     .iter()
                     .take_while(|part| part.as_str() == "super")
                     .count();
-                let parent = self.module.len().checked_sub(up)?;
+                let module = self.module.as_ref()?;
+                let parent = module.len().checked_sub(up)?;
                 Some(
-                    self.module[..parent]
+                    module[..parent]
                         .iter()
                         .cloned()
                         .chain(parts[up..].iter().cloned())
@@ -157,8 +167,9 @@ impl Scope {
         if let Some(import) = self.imports.get(first) {
             let import = import.as_ref()?;
             let mut resolved = self.qualified(import).or_else(|| {
+                let module = self.module.as_ref()?;
                 self.modules.contains(import.first()?).then(|| {
-                    self.module
+                    module
                         .iter()
                         .cloned()
                         .chain(import.iter().cloned())
@@ -171,7 +182,7 @@ impl Scope {
         if parts.len() > 1 && !self.modules.contains(first) {
             return None;
         }
-        Some(self.module.iter().cloned().chain(parts).collect())
+        Some(self.module.as_ref()?.iter().cloned().chain(parts).collect())
     }
 
     pub fn external(&self, path: &syn::Path) -> Option<Vec<String>> {

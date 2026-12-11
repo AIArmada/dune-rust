@@ -45,6 +45,6 @@ cargo dune check
 cargo dune ci
 ```
 
-Architecture blocks confirmed structural violations and incomplete tools. Dynamic/undeclared resource evidence is reported separately as unknown; it does not require rewriting native code or imply safety. The full check additionally verifies managed agent files and locked, workspace-wide Clippy with denied warnings. CI also reconciles all native libtest and rustdoc identities; consumer workflows control execution and service allocation.
+Architecture blocks confirmed structural violations and incomplete tools. Dynamic/undeclared resources and explicitly selected connection candidates are reported separately as unknown; it does not require rewriting native code or imply safety. The full check additionally verifies managed agent files and locked, workspace-wide Clippy with denied warnings. CI also reconciles all native libtest and rustdoc identities; consumer workflows control execution and service allocation.
 
 See [architecture](docs/architecture.md), [ownership](docs/durable-ownership.md), [diagnostics](docs/diagnostics.md), [verification](docs/verification.md), [package development](docs/laravel-package-development.md) and [security](docs/security.md). The [rectification contract](docs/laravel-native-rectification.md) explains the upstream alignment.

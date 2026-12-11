@@ -61,6 +61,58 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     app::remove(id).await.unwrap();
     app.assert_database_empty("invoices").await;
     app.assert_database_empty("accounts").await;
+
+    let default = laravel::db::default_connection().unwrap();
+    let name = default.name().to_owned();
+    laravel::db::manager().add_connection("alternate", default.configuration().clone());
+    let alternate = laravel::db::connection("alternate").unwrap();
+    alternate
+        .schema()
+        .create("dune_selected_connection_probe", |table| {
+            table.id();
+            table.big_integer("cents");
+        })
+        .await
+        .unwrap();
+    let rejected: laravel::Result<()> = alternate
+        .transaction(async |tx| {
+            laravel::db::query!(
+                tx,
+                "INSERT INTO dune_selected_connection_probe (cents) VALUES (77)"
+            )
+            .insert()
+            .await
+            .unwrap();
+            assert_eq!(
+                laravel::db::using_connection("alternate", async {
+                    assert_eq!(laravel::db::default_connection()?.name(), "alternate");
+                    laravel::db::table("dune_selected_connection_probe")
+                        .count()
+                        .await
+                })
+                .await
+                .unwrap(),
+                1
+            );
+            Err(laravel::abort(409))
+        })
+        .await;
+    assert!(rejected.is_err());
+    assert_eq!(
+        alternate
+            .table("dune_selected_connection_probe")
+            .count()
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(laravel::db::default_connection().unwrap().name(), name);
+    alternate
+        .schema()
+        .drop("dune_selected_connection_probe")
+        .await
+        .unwrap();
+    laravel::db::manager().remove_connection("alternate");
 }
 
 fn local_namespace_app() -> Application {

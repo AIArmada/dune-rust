@@ -105,6 +105,18 @@ impl Report {
     }
 
     fn finish(mut self, options: &Options) -> (Value, u8) {
+        for finding in &mut self.findings {
+            let record = finding.as_object_mut().expect("finding is an object");
+            record.remove("id");
+            let identity = serde_json::to_string(record).expect("finding serializes");
+            record.insert(
+                "id".into(),
+                json!(format!(
+                    "DUNE-{}",
+                    crate::evidence::digest(identity.as_bytes())
+                )),
+            );
+        }
         self.findings.sort_by(|a, b| {
             let key = |value: &Value| {
                 (
@@ -116,7 +128,7 @@ impl Report {
             };
             key(a).cmp(&key(b))
         });
-        self.findings.dedup_by(|a, b| a["id"] == b["id"]);
+        self.findings.dedup();
         let total = self.findings.len();
         let unknown = self
             .findings
@@ -179,6 +191,38 @@ fn normalized(root: &Path, path: &Path) -> String {
         .unwrap_or_else(|_| path.to_owned())
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+fn normalize_native_paths(root: &Path, value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            for (key, value) in object {
+                if matches!(key.as_str(), "file_name" | "src_path")
+                    && let Some(path) = value.as_str()
+                {
+                    let path = Path::new(path);
+                    if path.is_absolute() {
+                        *value = json!(normalized(root, path));
+                    }
+                } else {
+                    normalize_native_paths(root, value);
+                }
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                normalize_native_paths(root, value);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn valid_target_kinds(kinds: &[Value]) -> bool {
+    !kinds.is_empty()
+        && kinds
+            .iter()
+            .all(|kind| kind.as_str().is_some_and(|kind| !kind.is_empty()))
 }
 
 fn member_for_file<'a>(metadata: &'a Metadata, file: &Path) -> Option<&'a Package> {
@@ -279,11 +323,6 @@ impl Context<'_> {
         let file = path
             .as_deref()
             .map(|path| normalized(&self.metadata.workspace_root, path));
-        let identity = json!([engine, rule, file, line, message]);
-        let id = format!(
-            "DUNE-{}",
-            crate::evidence::digest(identity.to_string().as_bytes())
-        );
         let policy = self.registry["rules"]
             .as_array()
             .and_then(|rules| rules.iter().find(|entry| entry["id"] == rule))
@@ -297,7 +336,7 @@ impl Context<'_> {
                 "Inspect the original Laravel Rust diagnostic and preserve native behavior.",
             );
         json!({
-            "id":id, "engine":engine, "rule":rule, "file":file, "line":line, "message":message,
+            "engine":engine, "rule":rule, "file":file, "line":line, "message":message,
             "principle":policy.and_then(|entry| entry["summary"].as_str()).unwrap_or("Resolve the original Laravel Rust analysis diagnostic."),
             "feature":qualified, "manifest":manifest, "package":package.map(|package| &package.name), "package_id":package.map(|package| &package.id), "resources":[], "resolution":"review_required", "classification":"violation",
             "risk":guidance["risk"].as_str().unwrap_or("semantic"), "remediation":remediation,
@@ -380,8 +419,7 @@ impl Context<'_> {
                         record["filenames"].as_array(),
                     ) && !id.is_empty()
                         && !name.is_empty()
-                        && !kinds.is_empty()
-                        && kinds.iter().all(Value::is_string)
+                        && valid_target_kinds(kinds)
                         && files.iter().all(Value::is_string)
                     {
                         artifacts.insert(id.to_owned());
@@ -408,6 +446,10 @@ impl Context<'_> {
                     };
                     if id.is_empty()
                         || message.is_empty()
+                        || record["target"]["name"].as_str().is_none_or(str::is_empty)
+                        || !record["target"]["kind"]
+                            .as_array()
+                            .is_some_and(|kinds| valid_target_kinds(kinds))
                         || !record["message"].as_object().is_some_and(|object| {
                             object.get("code").is_some_and(|code| {
                                 code.is_null()
@@ -472,13 +514,25 @@ impl Context<'_> {
                     let rule = record["message"]["code"]["code"]
                         .as_str()
                         .unwrap_or("rustc.unidentified");
-                    report.findings.push(self.finding(
+                    let mut finding = self.finding(
                         "clippy",
                         rule,
                         message,
                         (Some(package), location.clone()),
                         location.map(|_| line),
-                    ));
+                    );
+                    let mut native = record["message"].clone();
+                    native
+                        .as_object_mut()
+                        .expect("validated compiler message")
+                        .remove("rendered");
+                    let mut native = json!({
+                        "target": record["target"],
+                        "message": native,
+                    });
+                    normalize_native_paths(&self.metadata.workspace_root, &mut native);
+                    finding["native"] = native;
+                    report.findings.push(finding);
                 }
                 _ => malformed = true,
             }
@@ -564,8 +618,9 @@ fn diagnose(options: &Options) -> Report {
                 row.rule,
                 &row.message,
                 (package, path),
-                None,
+                Some(row.line),
             );
+            finding["column"] = json!(row.column);
             finding["classification"] = json!(row.classification);
             finding["resource"] = json!(row.resource);
             finding["domain"] = json!(row.domain);
@@ -707,6 +762,42 @@ mod tests {
             .is_err()
         );
         assert!(parse(["explain", "invalid"].map(str::to_owned).into_iter()).is_err());
+    }
+
+    #[test]
+    fn exact_deduplication_preserves_distinct_evidence_and_explanations() {
+        let options = parse(["diagnose"].map(str::to_owned).into_iter()).unwrap();
+        let first = json!({
+            "rule":"write-owner", "file":"src/lib.rs", "line":1,
+            "message":"same", "classification":"violation", "domain":"first"
+        });
+        let mut second = first.clone();
+        second["domain"] = json!("second");
+        let mut third = first.clone();
+        third["classification"] = json!("unknown");
+        let report = Report {
+            findings: vec![first.clone(), second, first, third],
+            ..Report::default()
+        };
+        let (value, status) = report.finish(&options);
+        assert_eq!(status, 1);
+        assert_eq!(value["total_findings"], 3);
+        assert_eq!(value["total_violations"], 2);
+        assert_eq!(value["total_unknown"], 1);
+        let rows = value["findings"].as_array().unwrap();
+        let ids: BTreeSet<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), 3);
+        for row in rows {
+            let mut finding = row.clone();
+            let id = finding.as_object_mut().unwrap().remove("id").unwrap();
+            let options =
+                parse(["explain".to_owned(), id.as_str().unwrap().to_owned()].into_iter()).unwrap();
+            let report = Report {
+                findings: vec![finding],
+                ..Report::default()
+            };
+            assert_eq!(report.finish(&options).0["findings"], json!([row]));
+        }
     }
 
     #[test]

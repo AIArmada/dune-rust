@@ -54,6 +54,21 @@ try:
     finding = ownership("table:unowned", "unknown", unknown)
     assert finding["resources"][0]["owner"] is None
     assert unknown["status"] == "unknown" and unknown["total_violations"] == 0
+    actions.write_text(original_actions + '''
+async fn selected_connection_probe() -> laravel::Result<()> {
+    db::connection("other")?.table("accounts").delete().await?;
+    db::connection("other")?.query("DELETE FROM accounts").delete().await?;
+    db::using_connection("other", async {
+        db::table("invoices").delete().await?;
+        Ok::<_, laravel::Error>(())
+    }).await?;
+    Ok(())
+}
+''')
+    selected = invoke("architecture")
+    candidates = [f for f in selected["findings"] if f.get("resource") in {"table:accounts", "table:invoices"} and f["classification"] == "unknown"]
+    assert len(candidates) == 3 and len({(f["line"], f["column"]) for f in candidates}) == 3, selected
+    assert all(f["domain"] is None and f["resources"][0]["owner"] is None for f in candidates), selected
     actions.write_text(original_actions)
     actions.write_text(original_actions + '\nasync fn foreign_redis() { laravel::redis::set("accounts:1", "value").await; }\n')
     manifest.write_text(original_manifest.replace('owns = ["table:accounts"]', 'owns = ["table:accounts", "redis-prefix:accounts"]'))
@@ -113,6 +128,28 @@ try:
         report_file.write_bytes(cargo_stream([artifact, finished]))
         assert invoke("diagnose", env=env)["status"] == "unknown"
         error_record = {"reason": "compiler-message", "package_id": package, "message": {"level": "error", "message": "fixture error", "code": {"code": "E0308"}, "spans": [{"is_primary": True, "file_name": "src/lib.rs", "line_start": 1}]}}
+        error_record["target"] = {"name": "app", "kind": ["lib"]}
+        second_target = json.loads(json.dumps(error_record))
+        second_target["target"] = {"name": "other", "kind": ["bin"]}
+        second_span = json.loads(json.dumps(error_record))
+        second_span["message"]["spans"][0]["column_start"] = 8
+        report_file.write_bytes(cargo_stream([error_record, second_target, error_record, second_span, {"reason": "build-finished", "success": False}]))
+        distinct = invoke("diagnose", expected=1, env=dict(env, DUNE_TEST_EXIT="101"))
+        compiler_rows = [f for f in distinct["findings"] if f["engine"] == "clippy"]
+        assert len(compiler_rows) == 3 and len({f["id"] for f in compiler_rows}) == 3, distinct
+        assert {f["native"]["target"]["name"] for f in compiler_rows} == {"app", "other"}
+        absolute = json.loads(json.dumps(error_record))
+        absolute["target"]["src_path"] = str(root / "src/lib.rs")
+        absolute["message"]["spans"][0]["file_name"] = str(root / "src/lib.rs")
+        absolute["message"]["spans"][0]["expansion"] = {"span": {"file_name": str(root / "src/features/billing/actions.rs")}}
+        absolute["message"]["children"] = [{"spans": [{"file_name": str(root / "src/lib.rs")}]}]
+        report_file.write_bytes(cargo_stream([absolute, {"reason": "build-finished", "success": False}]))
+        normalized = invoke("diagnose", expected=1, env=dict(env, DUNE_TEST_EXIT="101"))
+        native = next(f["native"] for f in normalized["findings"] if f["engine"] == "clippy")
+        assert native["target"]["src_path"] == "src/lib.rs", native
+        assert native["message"]["spans"][0]["file_name"] == "src/lib.rs", native
+        assert native["message"]["spans"][0]["expansion"]["span"]["file_name"] == "src/features/billing/actions.rs", native
+        assert native["message"]["children"][0]["spans"][0]["file_name"] == "src/lib.rs", native
         external = json.loads(json.dumps(error_record))
         external["message"]["spans"][0]["file_name"] = str(Path(temporary) / "generated.rs")
         report_file.write_bytes(cargo_stream([external, {"reason": "build-finished", "success": False}]))
@@ -123,7 +160,13 @@ try:
         invalid_span["message"]["spans"].append({"is_primary": False, "file_name": "src/lib.rs", "line_start": 0})
         missing_code = json.loads(json.dumps(error_record))
         del missing_code["message"]["code"]
-        for data in [b"invalid JSON\n", b"\xff\n", cargo_stream([artifact]), cargo_stream([artifact, finished, artifact]), cargo_stream([invalid_span, finished]), cargo_stream([missing_code, finished])]:
+        missing_target = json.loads(json.dumps(error_record))
+        del missing_target["target"]
+        empty_kind = json.loads(json.dumps(error_record))
+        empty_kind["target"]["kind"] = [""]
+        empty_artifact_kind = json.loads(json.dumps(artifact))
+        empty_artifact_kind["target"]["kind"] = [""]
+        for data in [b"invalid JSON\n", b"\xff\n", cargo_stream([artifact]), cargo_stream([artifact, finished, artifact]), cargo_stream([invalid_span, finished]), cargo_stream([missing_code, finished]), cargo_stream([missing_target, finished]), cargo_stream([empty_kind, finished]), cargo_stream([empty_artifact_kind, finished])]:
             report_file.write_bytes(data)
             result = invoke("diagnose", expected=2, env=env)
             assert result["status"] == "blocked" and "clippy" not in result["checks"], result
