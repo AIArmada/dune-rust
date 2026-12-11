@@ -143,7 +143,7 @@
       "id": "write-owner",
       "summary": "Confirmed direct foreign durable mutations",
       "proof": "Direct native literal DB/store/Redis and explicit model identity evidence, scoped to declared ownership domains",
-      "limits": "Dynamic or indirect execution and runtime connection behavior require integration tests",
+      "limits": "Explicitly selected connections and SQL receivers do not prove default logical domain ownership; indirect execution and runtime connection behavior require integration tests",
       "remediation": "Delegate through the responsible feature's public surface; preserve transactions and native APIs",
       "fixtures": [
         "ownership::tests::direct_foreign_mutations_and_private_imports_are_violations",
@@ -212,7 +212,7 @@
       "id": "ownership-unknown",
       "summary": "Unresolved native durable mutation evidence",
       "proof": "Typed evidence from recognized native calls with unresolved target or undeclared logical owner",
-      "limits": "Unknown is neither a violation nor a verified safe operation",
+      "limits": "Candidate resources on explicitly selected connections remain unknown without a proven domain; unknown is neither a violation nor a verified safe operation",
       "remediation": "Keep native implementation; verify actual resource, connection, authorization and behavior",
       "fixtures": [
         "ownership::tests::dynamic_native_operations_remain_unknown"

@@ -1,14 +1,11 @@
-# Laravel Rust rectification
+# Native analysis evidence
 
-Reference: AIArmada/dune PR #21, d8369f613ebe3efb069403b134768d596ae7b22fc9a335f5ccd41da9c8901899.
+Reference: AIArmada/dune PR #24, ed59e8cd0cbd6d18414cd7861bb9830d20deb0f094e7f6a8a1e315b86ebc07c8.
 
-W0: upstream intent and subtractive scope.
-W1: canonical Cargo member and deployment ownership schema.
-W2: direct ownership and private dependency evidence; retire implementation interpreter.
-W3: independent CLI and consumer-owned tooling.
-W4: inventory, context, classified diagnostics and explanations.
-W5: strict native Clippy and test reconciliation.
-W6: purpose audit and coherent guidance.
-W7: exact-head CI, native application/package/workspace, PostgreSQL 19/Redis, archive install and host proof.
+W0: map upstream intent to native Cargo/Clippy; no PHP-specific mechanism.
+W1: retain distinct compiler target, source and ownership evidence; exact record deduplication after validation.
+W2: distinguish explicit native connection selection from default logical resource proof; preserve candidate evidence and default foreign gates.
+W3: synchronize canonical guidance and verification, without introducing runtime dependencies or suppressions.
+W4: full exact-head CI, native consumer and independent review; downstream adoption remains separate.
 
-The PR records exact-head acceptance and outstanding work. Downstream adoption and registry publication are separate.
+The PR records exact-head acceptance and outstanding work.

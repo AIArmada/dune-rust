@@ -203,6 +203,7 @@ struct Checker<'a> {
     modules: &'a BTreeMap<Vec<String>, String>,
     findings: Vec<Evidence>,
     locals: BTreeMap<String, Option<String>>,
+    selected_connection: bool,
 }
 
 impl Checker<'_> {
@@ -240,7 +241,22 @@ impl Checker<'_> {
         );
     }
 
+    fn connection_candidate(&mut self, resource: String) {
+        self.report(
+            "ownership-unknown",
+            "unknown",
+            format!("native database connection is unresolved for {resource}"),
+            Some(resource),
+            None,
+            None,
+        );
+    }
+
     fn resource(&mut self, resource: String) {
+        if self.selected_connection && resource.starts_with("table:") {
+            self.connection_candidate(resource);
+            return;
+        }
         let owners: Vec<_> = self
             .catalog
             .owners(self.package, &resource)
@@ -515,6 +531,29 @@ impl Checker<'_> {
             {
                 self.report("schema-placement", "violation", "direct native schema mutation in runtime source; use the native migration boundary".into(), None, None, None);
             }
+            ("db", "connection" | "default_connection")
+                if names.first().is_some_and(|name| name == "table")
+                    && names.iter().any(|name| mutation(name)) =>
+            {
+                let table = methods
+                    .last()
+                    .and_then(|method| method.args.first())
+                    .and_then(syntax::string_literal)
+                    .map(LitStr::value)
+                    .filter(|name| crate::policy::valid_name(name));
+                let direct = names.last().is_some_and(|name| mutation(name))
+                    && names[1..names.len() - 1].iter().all(|name| modifier(name));
+                if let Some(table) = table.filter(|_| direct) {
+                    let resource = format!("table:{table}");
+                    if operation == "default_connection" {
+                        self.resource(resource);
+                    } else {
+                        self.connection_candidate(resource);
+                    }
+                } else {
+                    self.unknown("unresolved native connection table mutation");
+                }
+            }
             ("db", "table") if names.iter().any(|name| mutation(name)) => {
                 let known = names.last().is_some_and(|name| mutation(name))
                     && names[..names.len() - 1].iter().all(|name| modifier(name));
@@ -636,9 +675,16 @@ impl Checker<'_> {
             .as_slice()
         {
             ["laravel", "db", "query"] => {
+                let explicit = mac.parse_body_with(|input: syn::parse::ParseStream<'_>| {
+                    let receiver: Expr = input.parse()?;
+                    input.parse::<syn::Token![,]>()?;
+                    let sql: LitStr = input.parse()?;
+                    Ok((receiver, sql))
+                });
                 let parsed = mac
                     .parse_body::<LitStr>()
                     .ok()
+                    .or_else(|| explicit.as_ref().ok().map(|(_, sql)| sql.clone()))
                     .and_then(|sql| sql::parse(&sql.value()).ok());
                 match parsed {
                     Some(query) if query.operation == sql::Operation::Select => {}
@@ -647,9 +693,17 @@ impl Checker<'_> {
                             .iter()
                             .any(|method| mutation(&method.method.to_string())) =>
                     {
-                        self.resource(format!("table:{}", query.table))
+                        let resource = format!("table:{}", query.table);
+                        if explicit.is_ok() {
+                            self.connection_candidate(resource);
+                        } else {
+                            self.resource(resource);
+                        }
                     }
                     _ => self.unknown("unresolved native SQL target or execution form"),
+                }
+                if let Ok((receiver, _)) = explicit {
+                    self.visit_expr(&receiver);
                 }
                 true
             }
@@ -866,8 +920,14 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     if self.model_call(&path.path, &methods)
                         || self.native_call(&path.path, &call.args, &methods)
                     {
-                        for arg in &call.args {
+                        let selected = self.scope.native(&path.path).is_some_and(|path| {
+                            path == ["laravel", "db", "using_connection"]
+                        });
+                        for (index, arg) in call.args.iter().enumerate() {
+                            let previous = self.selected_connection;
+                            self.selected_connection |= selected && index == 1;
                             self.visit_expr(arg);
+                            self.selected_connection = previous;
                         }
                         true
                     } else {
@@ -924,6 +984,7 @@ pub fn check(
             modules: &modules,
             findings: Vec::new(),
             locals: BTreeMap::new(),
+            selected_connection: false,
         };
         checker.visit_file(file);
         findings.extend(checker.findings);
@@ -1137,6 +1198,35 @@ mod tests {
             findings
                 .iter()
                 .any(|row| row.rule == "schema-placement" && row.classification == "violation")
+        );
+    }
+
+    #[test]
+    fn selected_connections_retain_candidates_without_default_domain_proof() {
+        let findings = inspect(
+            r#"use laravel::db; use super::models::Account;
+            async fn process() {
+                db::connection("other")?.table("accounts").delete().await?;
+                db::connection(name)?.table("invoices").delete().await?;
+                db::query!(tx, "DELETE FROM accounts WHERE id = {id}").delete().await?;
+                db::using_connection("other", async {
+                    db::table("accounts").delete().await?;
+                    Account::query().delete().await?;
+                }).await;
+                db::default_connection()?.table("accounts").delete().await?;
+                db::table("accounts").delete().await?;
+            }"#,
+        );
+        let candidates: Vec<_> = findings
+            .iter()
+            .filter(|row| row.resource.is_some() && row.classification == "unknown")
+            .collect();
+        assert_eq!(candidates.len(), 5, "{findings:?}");
+        assert!(candidates.iter().all(|row| row.domain.is_none() && row.owner.is_none()));
+        assert_eq!(
+            findings.iter().filter(|row| row.rule == "write-owner").count(),
+            2,
+            "{findings:?}"
         );
     }
 

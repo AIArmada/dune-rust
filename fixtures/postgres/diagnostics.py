@@ -113,6 +113,16 @@ try:
         report_file.write_bytes(cargo_stream([artifact, finished]))
         assert invoke("diagnose", env=env)["status"] == "unknown"
         error_record = {"reason": "compiler-message", "package_id": package, "message": {"level": "error", "message": "fixture error", "code": {"code": "E0308"}, "spans": [{"is_primary": True, "file_name": "src/lib.rs", "line_start": 1}]}}
+        error_record["target"] = {"name": "app", "kind": ["lib"]}
+        second_target = json.loads(json.dumps(error_record))
+        second_target["target"] = {"name": "other", "kind": ["bin"]}
+        second_span = json.loads(json.dumps(error_record))
+        second_span["message"]["spans"][0]["column_start"] = 8
+        report_file.write_bytes(cargo_stream([error_record, second_target, error_record, second_span, {"reason": "build-finished", "success": False}]))
+        distinct = invoke("diagnose", expected=1, env=dict(env, DUNE_TEST_EXIT="101"))
+        compiler_rows = [f for f in distinct["findings"] if f["engine"] == "clippy"]
+        assert len(compiler_rows) == 3 and len({f["id"] for f in compiler_rows}) == 3, distinct
+        assert {f["native"]["target"]["name"] for f in compiler_rows} == {"app", "other"}
         external = json.loads(json.dumps(error_record))
         external["message"]["spans"][0]["file_name"] = str(Path(temporary) / "generated.rs")
         report_file.write_bytes(cargo_stream([external, {"reason": "build-finished", "success": False}]))
