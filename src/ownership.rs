@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
-use syn::{Expr, Item, LitStr, Meta, Path as SynPath, visit::Visit};
+use syn::{Expr, Item, LitStr, Meta, Path as SynPath, spanned::Spanned, visit::Visit};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Evidence {
@@ -17,6 +17,8 @@ pub struct Evidence {
     pub package: String,
     pub package_id: String,
     pub file: String,
+    pub line: u64,
+    pub column: u64,
     pub feature: Option<String>,
     pub resource: Option<String>,
     pub domain: Option<String>,
@@ -204,6 +206,7 @@ struct Checker<'a> {
     findings: Vec<Evidence>,
     locals: BTreeMap<String, Option<String>>,
     selected_connection: bool,
+    position: proc_macro2::LineColumn,
 }
 
 impl Checker<'_> {
@@ -222,6 +225,8 @@ impl Checker<'_> {
             package: self.package.name.clone(),
             package_id: self.package.id.clone(),
             file: self.file.into(),
+            line: self.position.line as u64,
+            column: self.position.column as u64 + 1,
             feature: self.feature.clone(),
             resource,
             domain,
@@ -250,6 +255,14 @@ impl Checker<'_> {
             None,
             None,
         );
+    }
+
+    fn database_resource(&mut self, resource: String, explicit_connection: bool) {
+        if explicit_connection {
+            self.connection_candidate(resource);
+        } else {
+            self.resource(resource);
+        }
     }
 
     fn resource(&mut self, resource: String) {
@@ -545,14 +558,20 @@ impl Checker<'_> {
                     && names[1..names.len() - 1].iter().all(|name| modifier(name));
                 if let Some(table) = table.filter(|_| direct) {
                     let resource = format!("table:{table}");
-                    if operation == "default_connection" {
-                        self.resource(resource);
-                    } else {
-                        self.connection_candidate(resource);
-                    }
+                    self.database_resource(resource, operation == "connection");
                 } else {
                     self.unknown("unresolved native connection table mutation");
                 }
+            }
+            ("db", "connection" | "default_connection")
+                if names.first().is_some_and(|name| name == "query") =>
+            {
+                let query = methods
+                    .last()
+                    .and_then(|method| method.args.first())
+                    .and_then(syntax::string_literal)
+                    .and_then(|sql| sql::parse(&sql.value()).ok());
+                self.sql_query(query, methods, operation == "connection");
             }
             ("db", "table") if names.iter().any(|name| mutation(name)) => {
                 let known = names.last().is_some_and(|name| mutation(name))
@@ -664,6 +683,28 @@ impl Checker<'_> {
         true
     }
 
+    fn sql_query(
+        &mut self,
+        query: Option<sql::Query>,
+        methods: &[&syn::ExprMethodCall],
+        explicit_connection: bool,
+    ) {
+        match query {
+            Some(query) if query.operation == sql::Operation::Select => {}
+            Some(query)
+                if methods
+                    .iter()
+                    .any(|method| mutation(&method.method.to_string())) =>
+            {
+                self.database_resource(format!("table:{}", query.table), explicit_connection);
+            }
+            Some(query) if explicit_connection || self.selected_connection => {
+                self.connection_candidate(format!("table:{}", query.table));
+            }
+            _ => self.unknown("unresolved native SQL target or execution form"),
+        }
+    }
+
     fn native_macro(&mut self, mac: &syn::Macro, methods: &[&syn::ExprMethodCall]) -> bool {
         let Some(native) = self.scope.native(&mac.path) else {
             return false;
@@ -686,22 +727,7 @@ impl Checker<'_> {
                     .ok()
                     .or_else(|| explicit.as_ref().ok().map(|(_, sql)| sql.clone()))
                     .and_then(|sql| sql::parse(&sql.value()).ok());
-                match parsed {
-                    Some(query) if query.operation == sql::Operation::Select => {}
-                    Some(query)
-                        if methods
-                            .iter()
-                            .any(|method| mutation(&method.method.to_string())) =>
-                    {
-                        let resource = format!("table:{}", query.table);
-                        if explicit.is_ok() {
-                            self.connection_candidate(resource);
-                        } else {
-                            self.resource(resource);
-                        }
-                    }
-                    _ => self.unknown("unresolved native SQL target or execution form"),
-                }
+                self.sql_query(parsed, methods, explicit.is_ok());
                 if let Ok((receiver, _)) = explicit {
                     self.visit_expr(&receiver);
                 }
@@ -820,11 +846,15 @@ impl Checker<'_> {
 
 impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        let previous = std::mem::replace(&mut self.position, item.span().start());
         self.use_tree(&item.tree, &mut Vec::new());
+        self.position = previous;
     }
     fn visit_path(&mut self, path: &'ast SynPath) {
+        let previous = std::mem::replace(&mut self.position, path.span().start());
         self.boundary(path);
         syn::visit::visit_path(self, path);
+        self.position = previous;
     }
     fn visit_block(&mut self, block: &'ast syn::Block) {
         let previous = self.locals.clone();
@@ -896,8 +926,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         let scope = self.scope.for_function(function);
         let previous = std::mem::replace(&mut self.scope, scope);
         let locals = std::mem::take(&mut self.locals);
+        let selected = std::mem::take(&mut self.selected_connection);
         syn::visit::visit_item_fn(self, function);
         self.locals = locals;
+        self.selected_connection = selected;
         self.scope = previous;
     }
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
@@ -911,6 +943,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         }
     }
     fn visit_expr(&mut self, expression: &'ast Expr) {
+        let previous_position = std::mem::replace(&mut self.position, expression.span().start());
         let mut methods = Vec::new();
         let root = chain(expression, &mut methods);
         let handled = match root {
@@ -920,12 +953,14 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     if self.model_call(&path.path, &methods)
                         || self.native_call(&path.path, &call.args, &methods)
                     {
-                        let selected = self.scope.native(&path.path).is_some_and(|path| {
-                            path == ["laravel", "db", "using_connection"]
-                        });
+                        let selected = self
+                            .scope
+                            .native(&path.path)
+                            .is_some_and(|path| path == ["laravel", "db", "using_connection"]);
                         for (index, arg) in call.args.iter().enumerate() {
                             let previous = self.selected_connection;
-                            self.selected_connection |= selected && index == 1;
+                            self.selected_connection |=
+                                selected && index == 1 && matches!(unwrap(arg), Expr::Async(_));
                             self.visit_expr(arg);
                             self.selected_connection = previous;
                         }
@@ -950,9 +985,12 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         } else {
             syn::visit::visit_expr(self, expression);
         }
+        self.position = previous_position;
     }
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        let previous = std::mem::replace(&mut self.position, mac.span().start());
         self.native_macro(mac, &[]);
+        self.position = previous;
     }
 }
 
@@ -985,6 +1023,7 @@ pub fn check(
             findings: Vec::new(),
             locals: BTreeMap::new(),
             selected_connection: false,
+            position: proc_macro2::LineColumn { line: 1, column: 0 },
         };
         checker.visit_file(file);
         findings.extend(checker.findings);
@@ -1209,25 +1248,48 @@ mod tests {
                 db::connection("other")?.table("accounts").delete().await?;
                 db::connection(name)?.table("invoices").delete().await?;
                 db::query!(tx, "DELETE FROM accounts WHERE id = {id}").delete().await?;
+                db::connection("other")?.query("DELETE FROM accounts WHERE id = 1").delete().await?;
                 db::using_connection("other", async {
                     db::table("accounts").delete().await?;
                     Account::query().delete().await?;
                 }).await;
                 db::default_connection()?.table("accounts").delete().await?;
+                db::default_connection()?.query("DELETE FROM accounts WHERE id = 1").delete().await?;
                 db::table("accounts").delete().await?;
+                db::using_connection("other", {
+                    db::table("accounts").delete().await?;
+                    async {}
+                }).await;
+                db::using_connection("other", async {
+                    async fn later() {
+                        db::table("accounts").delete().await?;
+                    }
+                }).await;
             }"#,
         );
         let candidates: Vec<_> = findings
             .iter()
             .filter(|row| row.resource.is_some() && row.classification == "unknown")
             .collect();
-        assert_eq!(candidates.len(), 5, "{findings:?}");
-        assert!(candidates.iter().all(|row| row.domain.is_none() && row.owner.is_none()));
+        assert_eq!(candidates.len(), 6, "{findings:?}");
+        assert!(
+            candidates
+                .iter()
+                .all(|row| row.domain.is_none() && row.owner.is_none())
+        );
         assert_eq!(
-            findings.iter().filter(|row| row.rule == "write-owner").count(),
-            2,
+            findings
+                .iter()
+                .filter(|row| row.rule == "write-owner")
+                .count(),
+            5,
             "{findings:?}"
         );
+        let positions: BTreeSet<_> = candidates
+            .iter()
+            .map(|row| (row.line, row.column))
+            .collect();
+        assert_eq!(positions.len(), candidates.len());
     }
 
     #[test]

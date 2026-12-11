@@ -54,6 +54,21 @@ try:
     finding = ownership("table:unowned", "unknown", unknown)
     assert finding["resources"][0]["owner"] is None
     assert unknown["status"] == "unknown" and unknown["total_violations"] == 0
+    actions.write_text(original_actions + '''
+async fn selected_connection_probe() -> laravel::Result<()> {
+    db::connection("other")?.table("accounts").delete().await?;
+    db::connection("other")?.query("DELETE FROM accounts").delete().await?;
+    db::using_connection("other", async {
+        db::table("invoices").delete().await?;
+        Ok::<_, laravel::Error>(())
+    }).await?;
+    Ok(())
+}
+''')
+    selected = invoke("architecture")
+    candidates = [f for f in selected["findings"] if f.get("resource") in {"table:accounts", "table:invoices"} and f["classification"] == "unknown"]
+    assert len(candidates) == 3 and len({(f["line"], f["column"]) for f in candidates}) == 3, selected
+    assert all(f["domain"] is None and f["resources"][0]["owner"] is None for f in candidates), selected
     actions.write_text(original_actions)
     actions.write_text(original_actions + '\nasync fn foreign_redis() { laravel::redis::set("accounts:1", "value").await; }\n')
     manifest.write_text(original_manifest.replace('owns = ["table:accounts"]', 'owns = ["table:accounts", "redis-prefix:accounts"]'))
@@ -133,7 +148,9 @@ try:
         invalid_span["message"]["spans"].append({"is_primary": False, "file_name": "src/lib.rs", "line_start": 0})
         missing_code = json.loads(json.dumps(error_record))
         del missing_code["message"]["code"]
-        for data in [b"invalid JSON\n", b"\xff\n", cargo_stream([artifact]), cargo_stream([artifact, finished, artifact]), cargo_stream([invalid_span, finished]), cargo_stream([missing_code, finished])]:
+        missing_target = json.loads(json.dumps(error_record))
+        del missing_target["target"]
+        for data in [b"invalid JSON\n", b"\xff\n", cargo_stream([artifact]), cargo_stream([artifact, finished, artifact]), cargo_stream([invalid_span, finished]), cargo_stream([missing_code, finished]), cargo_stream([missing_target, finished])]:
             report_file.write_bytes(data)
             result = invoke("diagnose", expected=2, env=env)
             assert result["status"] == "blocked" and "clippy" not in result["checks"], result

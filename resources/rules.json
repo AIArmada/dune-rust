@@ -147,7 +147,7 @@
       "remediation": "Delegate through the responsible feature's public surface; preserve transactions and native APIs",
       "fixtures": [
         "ownership::tests::direct_foreign_mutations_and_private_imports_are_violations",
-        "ownership::tests::direct_model_lookup_writes_are_not_lost_in_local_bindings"
+        "ownership::tests::direct_model_lookup_writes_are_not_lost_in_local_bindings", "ownership::tests::selected_connections_retain_candidates_without_default_domain_proof"
       ],
       "diagnostics": {
         "risk": "semantic",
@@ -215,7 +215,7 @@
       "limits": "Candidate resources on explicitly selected connections remain unknown without a proven domain; unknown is neither a violation nor a verified safe operation",
       "remediation": "Keep native implementation; verify actual resource, connection, authorization and behavior",
       "fixtures": [
-        "ownership::tests::dynamic_native_operations_remain_unknown"
+        "ownership::tests::dynamic_native_operations_remain_unknown", "ownership::tests::selected_connections_retain_candidates_without_default_domain_proof"
       ],
       "diagnostics": {
         "risk": "semantic",

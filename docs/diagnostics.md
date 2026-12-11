@@ -1,6 +1,6 @@
 # Classified diagnostics
 
-All architecture, check, diagnose and explain commands use one canonical analysis. Schema 2 output contains status, completed checks, total_findings, total_violations, total_unknown, selected_findings, findings and blockers. Each finding carries deterministic ID, rule, known location, member and feature, classification, resource/domain evidence where known, remediation, preservation and verification obligations. No owner is inferred from diagnostic text.
+All architecture, check, diagnose and explain commands use one canonical analysis. Schema 2 output contains status, completed checks, total_findings, total_violations, total_unknown, selected_findings, findings and blockers. Each finding carries deterministic ID, rule, known location, member and feature (ownership syntax positions use one-based line and column), classification, resource/domain evidence where known, remediation, preservation and verification obligations. No owner is inferred from diagnostic text.
 
 ```sh
 cargo dune architecture --json

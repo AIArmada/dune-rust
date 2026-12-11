@@ -108,7 +108,7 @@ impl Report {
         for finding in &mut self.findings {
             let record = finding.as_object_mut().expect("finding is an object");
             record.remove("id");
-            let identity = serde_json::to_string(&record).expect("finding serializes");
+            let identity = serde_json::to_string(record).expect("finding serializes");
             record.insert(
                 "id".into(),
                 json!(format!(
@@ -415,6 +415,10 @@ impl Context<'_> {
                     };
                     if id.is_empty()
                         || message.is_empty()
+                        || record["target"]["name"].as_str().is_none_or(str::is_empty)
+                        || !record["target"]["kind"].as_array().is_some_and(|kinds| {
+                            !kinds.is_empty() && kinds.iter().all(Value::is_string)
+                        })
                         || !record["message"].as_object().is_some_and(|object| {
                             object.get("code").is_some_and(|code| {
                                 code.is_null()
@@ -581,8 +585,9 @@ fn diagnose(options: &Options) -> Report {
                 row.rule,
                 &row.message,
                 (package, path),
-                None,
+                Some(row.line),
             );
+            finding["column"] = json!(row.column);
             finding["classification"] = json!(row.classification);
             finding["resource"] = json!(row.resource);
             finding["domain"] = json!(row.domain);
@@ -752,10 +757,8 @@ mod tests {
         for row in rows {
             let mut finding = row.clone();
             let id = finding.as_object_mut().unwrap().remove("id").unwrap();
-            let options = parse(
-                ["explain".to_owned(), id.as_str().unwrap().to_owned()].into_iter(),
-            )
-            .unwrap();
+            let options =
+                parse(["explain".to_owned(), id.as_str().unwrap().to_owned()].into_iter()).unwrap();
             let report = Report {
                 findings: vec![finding],
                 ..Report::default()
