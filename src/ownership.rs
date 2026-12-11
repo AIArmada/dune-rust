@@ -968,8 +968,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                             .is_some_and(|path| path == ["laravel", "db", "using_connection"]);
                         for (index, arg) in call.args.iter().enumerate() {
                             let previous = self.selected_connection;
-                            self.selected_connection |=
-                                selected && index == 1 && inline_async(arg);
+                            self.selected_connection |= selected && index == 1 && inline_async(arg);
                             self.visit_expr(arg);
                             self.selected_connection = previous;
                         }
@@ -1307,8 +1306,10 @@ mod tests {
                 }).await;
             }"#,
         );
-        assert!(nested.iter().any(|row| row.rule == "write-owner"
-            && row.resource.as_deref() == Some("table:accounts")));
+        assert!(
+            nested.iter().any(|row| row.rule == "write-owner"
+                && row.resource.as_deref() == Some("table:accounts"))
+        );
     }
 
     #[test]
