@@ -1411,7 +1411,11 @@ mod tests {
             6,
             "{findings:?}"
         );
-        assert!(findings[6..].iter().all(|row| row.classification == "unknown"));
+        assert!(
+            findings[6..]
+                .iter()
+                .all(|row| row.classification == "unknown")
+        );
     }
 
     #[test]
