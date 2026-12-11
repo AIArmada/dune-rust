@@ -76,7 +76,10 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
         .unwrap();
     let rejected: laravel::Result<()> = alternate
         .transaction(async |tx| {
-            laravel::db::query!(tx, "INSERT INTO dune_selected_connection_probe (cents) VALUES (77)")
+            laravel::db::query!(
+                tx,
+                "INSERT INTO dune_selected_connection_probe (cents) VALUES (77)"
+            )
                 .insert()
                 .await
                 .unwrap();

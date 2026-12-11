@@ -138,6 +138,18 @@ async fn selected_connection_probe() -> laravel::Result<()> {
         compiler_rows = [f for f in distinct["findings"] if f["engine"] == "clippy"]
         assert len(compiler_rows) == 3 and len({f["id"] for f in compiler_rows}) == 3, distinct
         assert {f["native"]["target"]["name"] for f in compiler_rows} == {"app", "other"}
+        absolute = json.loads(json.dumps(error_record))
+        absolute["target"]["src_path"] = str(root / "src/lib.rs")
+        absolute["message"]["spans"][0]["file_name"] = str(root / "src/lib.rs")
+        absolute["message"]["spans"][0]["expansion"] = {"span": {"file_name": str(root / "src/features/billing/actions.rs")}}
+        absolute["message"]["children"] = [{"spans": [{"file_name": str(root / "src/lib.rs")}]}]
+        report_file.write_bytes(cargo_stream([absolute, {"reason": "build-finished", "success": False}]))
+        normalized = invoke("diagnose", expected=1, env=dict(env, DUNE_TEST_EXIT="101"))
+        native = next(f["native"] for f in normalized["findings"] if f["engine"] == "clippy")
+        assert native["target"]["src_path"] == "src/lib.rs", native
+        assert native["message"]["spans"][0]["file_name"] == "src/lib.rs", native
+        assert native["message"]["spans"][0]["expansion"]["span"]["file_name"] == "src/features/billing/actions.rs", native
+        assert native["message"]["children"][0]["spans"][0]["file_name"] == "src/lib.rs", native
         external = json.loads(json.dumps(error_record))
         external["message"]["spans"][0]["file_name"] = str(Path(temporary) / "generated.rs")
         report_file.write_bytes(cargo_stream([external, {"reason": "build-finished", "success": False}]))
@@ -150,7 +162,11 @@ async fn selected_connection_probe() -> laravel::Result<()> {
         del missing_code["message"]["code"]
         missing_target = json.loads(json.dumps(error_record))
         del missing_target["target"]
-        for data in [b"invalid JSON\n", b"\xff\n", cargo_stream([artifact]), cargo_stream([artifact, finished, artifact]), cargo_stream([invalid_span, finished]), cargo_stream([missing_code, finished]), cargo_stream([missing_target, finished])]:
+        empty_kind = json.loads(json.dumps(error_record))
+        empty_kind["target"]["kind"] = [""]
+        empty_artifact_kind = json.loads(json.dumps(artifact))
+        empty_artifact_kind["target"]["kind"] = [""]
+        for data in [b"invalid JSON\n", b"\xff\n", cargo_stream([artifact]), cargo_stream([artifact, finished, artifact]), cargo_stream([invalid_span, finished]), cargo_stream([missing_code, finished]), cargo_stream([missing_target, finished]), cargo_stream([empty_kind, finished]), cargo_stream([empty_artifact_kind, finished])]:
             report_file.write_bytes(data)
             result = invoke("diagnose", expected=2, env=env)
             assert result["status"] == "blocked" and "clippy" not in result["checks"], result

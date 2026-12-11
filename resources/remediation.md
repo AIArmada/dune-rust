@@ -3,3 +3,5 @@ Use inventory and feature:context to identify the exact member, domain, owner an
 ## Independent source comment review
 
 Review the source diff separately. Remove narrative comments that merely describe code, tasks or history. Preserve legally required, generated, machine-required or genuinely necessary non-obvious invariant explanations; justify each exception against actual code evidence. Do not enforce comment counting by regex.
+
+Recognized inline selected-connection scopes do not add redundant unknowns; deferred closures and separately declared items are not proof of execution in that scope. Opaque futures remain unknown.

@@ -22,11 +22,24 @@ pub fn module_path(relative: &str) -> Option<Vec<String>> {
 }
 
 impl Scope {
-    pub fn unresolved() -> Self {
-        Self {
+    pub fn for_inline_module(&self, module: &syn::ItemMod) -> Self {
+        let mut scope = Self {
             opaque: true,
+            native_aliases: self.native_aliases.clone(),
             ..Self::default()
+        };
+        if let Some((_, items)) = &module.content {
+            for item in items {
+                match item {
+                    Item::Use(item) => scope.import(&item.tree, &mut Vec::new()),
+                    Item::Mod(item) => {
+                        scope.modules.insert(item.ident.to_string());
+                    }
+                    _ => {}
+                }
+            }
         }
+        scope
     }
 
     pub fn build(file: &syn::File, relative: &str, aliases: &BTreeSet<String>) -> Self {

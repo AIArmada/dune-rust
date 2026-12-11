@@ -193,6 +193,38 @@ fn normalized(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+fn normalize_native_paths(root: &Path, value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            for (key, value) in object {
+                if matches!(key.as_str(), "file_name" | "src_path")
+                    && let Some(path) = value.as_str()
+                {
+                    let path = Path::new(path);
+                    if path.is_absolute() {
+                        *value = json!(normalized(root, path));
+                    }
+                } else {
+                    normalize_native_paths(root, value);
+                }
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                normalize_native_paths(root, value);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn valid_target_kinds(kinds: &[Value]) -> bool {
+    !kinds.is_empty()
+        && kinds
+            .iter()
+            .all(|kind| kind.as_str().is_some_and(|kind| !kind.is_empty()))
+}
+
 fn member_for_file<'a>(metadata: &'a Metadata, file: &Path) -> Option<&'a Package> {
     metadata
         .members()
@@ -387,8 +419,7 @@ impl Context<'_> {
                         record["filenames"].as_array(),
                     ) && !id.is_empty()
                         && !name.is_empty()
-                        && !kinds.is_empty()
-                        && kinds.iter().all(Value::is_string)
+                        && valid_target_kinds(kinds)
                         && files.iter().all(Value::is_string)
                     {
                         artifacts.insert(id.to_owned());
@@ -416,9 +447,9 @@ impl Context<'_> {
                     if id.is_empty()
                         || message.is_empty()
                         || record["target"]["name"].as_str().is_none_or(str::is_empty)
-                        || !record["target"]["kind"].as_array().is_some_and(|kinds| {
-                            !kinds.is_empty() && kinds.iter().all(Value::is_string)
-                        })
+                        || !record["target"]["kind"]
+                            .as_array()
+                            .is_some_and(|kinds| valid_target_kinds(kinds))
                         || !record["message"].as_object().is_some_and(|object| {
                             object.get("code").is_some_and(|code| {
                                 code.is_null()
@@ -495,10 +526,12 @@ impl Context<'_> {
                         .as_object_mut()
                         .expect("validated compiler message")
                         .remove("rendered");
-                    finding["native"] = json!({
+                    let mut native = json!({
                         "target": record["target"],
                         "message": native,
                     });
+                    normalize_native_paths(&self.metadata.workspace_root, &mut native);
+                    finding["native"] = native;
                     report.findings.push(finding);
                 }
                 _ => malformed = true,

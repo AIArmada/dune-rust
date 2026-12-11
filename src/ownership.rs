@@ -274,6 +274,17 @@ impl Checker<'_> {
         }
     }
 
+    fn detached_execution(&mut self, captures: bool, visit: impl FnOnce(&mut Self)) {
+        let selected = std::mem::take(&mut self.selected_connection);
+        let locals = std::mem::take(&mut self.locals);
+        if captures {
+            self.locals = locals.keys().map(|name| (name.clone(), None)).collect();
+        }
+        visit(self);
+        self.locals = locals;
+        self.selected_connection = selected;
+    }
+
     fn resource(&mut self, resource: String) {
         if self.selected_connection && resource.starts_with("table:") {
             self.connection_candidate(resource);
@@ -681,6 +692,8 @@ impl Checker<'_> {
             ("cache" | "storage", _) => {
                 self.unknown("native default store operation requires resource evidence");
             }
+            ("db", "using_connection")
+                if args.len() == 2 && args.last().is_some_and(inline_async) => {}
             (
                 "db",
                 "connection" | "default_connection" | "using_connection" | "statement"
@@ -725,20 +738,21 @@ impl Checker<'_> {
             .as_slice()
         {
             ["laravel", "db", "query"] => {
-                let explicit = mac.parse_body_with(|input: syn::parse::ParseStream<'_>| {
-                    let receiver: Expr = input.parse()?;
-                    input.parse::<syn::Token![,]>()?;
-                    let sql: LitStr = input.parse()?;
-                    Ok((receiver, sql))
-                });
-                let parsed = mac
-                    .parse_body::<LitStr>()
-                    .ok()
-                    .or_else(|| explicit.as_ref().ok().map(|(_, sql)| sql.clone()))
+                let args = mac.parse_body_with(
+                    syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+                );
+                if let Ok(args) = args {
+                    let parsed = match args.len() {
+                        1 | 2 => args.last().and_then(syntax::string_literal),
+                        _ => None,
+                    }
                     .and_then(|sql| sql::parse(&sql.value()).ok());
-                self.sql_query(parsed, methods, explicit.is_ok());
-                if let Ok((receiver, _)) = explicit {
-                    self.visit_expr(&receiver);
+                    self.sql_query(parsed, methods, args.len() == 2);
+                    for arg in &args {
+                        self.visit_expr(arg);
+                    }
+                } else {
+                    self.unknown("unresolved native SQL target or execution form");
                 }
                 true
             }
@@ -934,20 +948,40 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         }
         let scope = self.scope.for_function(function);
         let previous = std::mem::replace(&mut self.scope, scope);
-        let locals = std::mem::take(&mut self.locals);
-        let selected = std::mem::take(&mut self.selected_connection);
-        syn::visit::visit_item_fn(self, function);
-        self.locals = locals;
-        self.selected_connection = selected;
+        self.detached_execution(false, |checker| {
+            syn::visit::visit_item_fn(checker, function);
+        });
         self.scope = previous;
+    }
+    fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
+        if !syntax::test_only(&function.attrs) {
+            self.detached_execution(false, |checker| {
+                syn::visit::visit_impl_item_fn(checker, function);
+            });
+        }
+    }
+    fn visit_trait_item_fn(&mut self, function: &'ast syn::TraitItemFn) {
+        if !syntax::test_only(&function.attrs) {
+            self.detached_execution(false, |checker| {
+                syn::visit::visit_trait_item_fn(checker, function);
+            });
+        }
+    }
+    fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+        self.detached_execution(true, |checker| {
+            syn::visit::visit_expr_closure(checker, closure);
+        });
     }
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
         if syntax::test_only(&module.attrs) {
             return;
         }
         if module.content.is_some() {
-            let previous = std::mem::replace(&mut self.scope, Scope::unresolved());
-            syn::visit::visit_item_mod(self, module);
+            let scope = self.scope.for_inline_module(module);
+            let previous = std::mem::replace(&mut self.scope, scope);
+            self.detached_execution(false, |checker| {
+                syn::visit::visit_item_mod(checker, module);
+            });
             self.scope = previous;
         }
     }
@@ -968,7 +1002,8 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                             .is_some_and(|path| path == ["laravel", "db", "using_connection"]);
                         for (index, arg) in call.args.iter().enumerate() {
                             let previous = self.selected_connection;
-                            self.selected_connection |= selected && index == 1 && inline_async(arg);
+                            self.selected_connection |=
+                                selected && call.args.len() == 2 && index == 1 && inline_async(arg);
                             self.visit_expr(arg);
                             self.selected_connection = previous;
                         }
@@ -1310,6 +1345,85 @@ mod tests {
             nested.iter().any(|row| row.rule == "write-owner"
                 && row.resource.as_deref() == Some("table:accounts"))
         );
+    }
+
+    #[test]
+    fn selected_scope_does_not_leak_to_deferred_execution() {
+        let findings = inspect(
+            r#"async fn process() {
+                laravel::db::using_connection("other", async {
+                    struct Later;
+                    impl Later {
+                        async fn run() {
+                            laravel::db::table("accounts").delete().await;
+                        }
+                    }
+                    trait Deferred {
+                        async fn run() {
+                            laravel::db::table("accounts").delete().await;
+                        }
+                    }
+                    mod nested {
+                        async fn run() {
+                            laravel::db::table("accounts").delete().await;
+                        }
+                    }
+                    let deferred = || async {
+                        laravel::db::table("accounts").delete().await;
+                    };
+                    laravel::db::table("accounts").delete().await;
+                }).await;
+            }"#,
+        );
+        assert_eq!(findings.len(), 5, "{findings:?}");
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|row| row.rule == "write-owner")
+                .count(),
+            4,
+            "{findings:?}"
+        );
+        assert_eq!(findings.last().unwrap().classification, "unknown");
+    }
+
+    #[test]
+    fn recognized_scopes_do_not_duplicate_evidence() {
+        let findings = inspect(
+            r#"async fn process() {
+                laravel::db::using_connection("other", async {
+                    laravel::db::table("accounts").get().await;
+                }).await;
+                laravel::db::using_connection("other", async {
+                    laravel::db::table("accounts").delete().await;
+                }).await;
+                laravel::db::using_connection("other", opaque_future()).await;
+            }"#,
+        );
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert_eq!(findings[0].resource.as_deref(), Some("table:accounts"));
+        assert!(findings[1].resource.is_none());
+        assert!(findings.iter().all(|row| row.classification == "unknown"));
+    }
+
+    #[test]
+    fn sql_macro_preserves_argument_evidence_and_trailing_commas() {
+        let findings = inspect(
+            r#"async fn process() {
+                laravel::db::query!("DELETE FROM accounts",).delete().await;
+                laravel::db::query!(tx, "DELETE FROM accounts",).delete().await;
+                laravel::db::query!({
+                    laravel::db::table("accounts").delete().await;
+                    tx
+                }, dynamic_sql,).delete().await;
+            }"#,
+        );
+        assert_eq!(findings.len(), 4, "{findings:?}");
+        assert_eq!(findings[0].classification, "violation");
+        assert_eq!(findings[1].resource.as_deref(), Some("table:accounts"));
+        assert_eq!(findings[1].classification, "unknown");
+        assert!(findings[2].resource.is_none());
+        assert_eq!(findings[3].classification, "violation");
     }
 
     #[test]
