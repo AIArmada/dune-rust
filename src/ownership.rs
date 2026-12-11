@@ -43,6 +43,15 @@ fn unwrap(expression: &Expr) -> &Expr {
     }
 }
 
+fn inline_async(expression: &Expr) -> bool {
+    match expression {
+        Expr::Async(_) => true,
+        Expr::Paren(value) => inline_async(&value.expr),
+        Expr::Group(value) => inline_async(&value.expr),
+        _ => false,
+    }
+}
+
 fn chain<'a>(expression: &'a Expr, methods: &mut Vec<&'a syn::ExprMethodCall>) -> &'a Expr {
     let expression = unwrap(expression);
     if let Expr::MethodCall(method) = expression {
@@ -960,7 +969,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                         for (index, arg) in call.args.iter().enumerate() {
                             let previous = self.selected_connection;
                             self.selected_connection |=
-                                selected && index == 1 && matches!(unwrap(arg), Expr::Async(_));
+                                selected && index == 1 && inline_async(arg);
                             self.visit_expr(arg);
                             self.selected_connection = previous;
                         }
@@ -1260,11 +1269,10 @@ mod tests {
                     db::table("accounts").delete().await?;
                     async {}
                 }).await;
-                db::using_connection("other", async {
-                    async fn later() {
-                        db::table("accounts").delete().await?;
-                    }
-                }).await;
+                db::using_connection("other", (async {
+                    db::table("accounts").delete().await?;
+                    async {}
+                }).await).await;
             }"#,
         );
         let candidates: Vec<_> = findings
@@ -1290,6 +1298,17 @@ mod tests {
             .map(|row| (row.line, row.column))
             .collect();
         assert_eq!(positions.len(), candidates.len());
+        let nested = inspect(
+            r#"async fn process() {
+                laravel::db::using_connection("other", async {
+                    async fn later() {
+                        laravel::db::table("accounts").delete().await?;
+                    }
+                }).await;
+            }"#,
+        );
+        assert!(nested.iter().any(|row| row.rule == "write-owner"
+            && row.resource.as_deref() == Some("table:accounts")));
     }
 
     #[test]
