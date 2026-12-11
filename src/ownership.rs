@@ -43,12 +43,12 @@ fn unwrap(expression: &Expr) -> &Expr {
     }
 }
 
-fn inline_async(expression: &Expr) -> bool {
+fn inline_async(expression: &Expr) -> Option<&syn::ExprAsync> {
     match expression {
-        Expr::Async(_) => true,
+        Expr::Async(future) => Some(future),
         Expr::Paren(value) => inline_async(&value.expr),
         Expr::Group(value) => inline_async(&value.expr),
-        _ => false,
+        _ => None,
     }
 }
 
@@ -693,7 +693,7 @@ impl Checker<'_> {
                 self.unknown("native default store operation requires resource evidence");
             }
             ("db", "using_connection")
-                if args.len() == 2 && args.last().is_some_and(inline_async) => {}
+                if args.len() == 2 && args.last().and_then(inline_async).is_some() => {}
             (
                 "db",
                 "connection" | "default_connection" | "using_connection" | "statement"
@@ -972,6 +972,11 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             syn::visit::visit_expr_closure(checker, closure);
         });
     }
+    fn visit_expr_async(&mut self, future: &'ast syn::ExprAsync) {
+        self.detached_execution(true, |checker| {
+            syn::visit::visit_expr_async(checker, future);
+        });
+    }
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
         if syntax::test_only(&module.attrs) {
             return;
@@ -987,6 +992,13 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     }
     fn visit_expr(&mut self, expression: &'ast Expr) {
         let previous_position = std::mem::replace(&mut self.position, expression.span().start());
+        if let Expr::Await(awaited) = expression
+            && let Some(future) = inline_async(&awaited.base)
+        {
+            syn::visit::visit_expr_async(self, future);
+            self.position = previous_position;
+            return;
+        }
         let mut methods = Vec::new();
         let root = chain(expression, &mut methods);
         let handled = match root {
@@ -1001,11 +1013,18 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                             .native(&path.path)
                             .is_some_and(|path| path == ["laravel", "db", "using_connection"]);
                         for (index, arg) in call.args.iter().enumerate() {
-                            let previous = self.selected_connection;
-                            self.selected_connection |=
-                                selected && call.args.len() == 2 && index == 1 && inline_async(arg);
-                            self.visit_expr(arg);
-                            self.selected_connection = previous;
+                            if selected
+                                && call.args.len() == 2
+                                && index == 1
+                                && let Some(future) = inline_async(arg)
+                            {
+                                let previous = self.selected_connection;
+                                self.selected_connection = true;
+                                syn::visit::visit_expr_async(self, future);
+                                self.selected_connection = previous;
+                            } else {
+                                self.visit_expr(arg);
+                            }
                         }
                         true
                     } else {
@@ -1364,27 +1383,35 @@ mod tests {
                         }
                     }
                     mod nested {
+                        use framework::db as nested_db;
                         async fn run() {
                             laravel::db::table("accounts").delete().await;
+                            nested_db::table("accounts").delete().await;
                         }
                     }
                     let deferred = || async {
                         laravel::db::table("accounts").delete().await;
                     };
+                    let detached_future = async {
+                        laravel::db::table("accounts").delete().await;
+                    };
+                    (async {
+                        laravel::db::table("accounts").delete().await;
+                    }).await;
                     laravel::db::table("accounts").delete().await;
                 }).await;
             }"#,
         );
-        assert_eq!(findings.len(), 5, "{findings:?}");
+        assert_eq!(findings.len(), 8, "{findings:?}");
         assert_eq!(
             findings
                 .iter()
                 .filter(|row| row.rule == "write-owner")
                 .count(),
-            4,
+            6,
             "{findings:?}"
         );
-        assert_eq!(findings.last().unwrap().classification, "unknown");
+        assert!(findings[6..].iter().all(|row| row.classification == "unknown"));
     }
 
     #[test]
