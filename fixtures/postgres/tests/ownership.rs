@@ -80,9 +80,9 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
                 tx,
                 "INSERT INTO dune_selected_connection_probe (cents) VALUES (77)"
             )
-                .insert()
-                .await
-                .unwrap();
+            .insert()
+            .await
+            .unwrap();
             assert_eq!(
                 laravel::db::using_connection("alternate", async {
                     assert_eq!(laravel::db::default_connection()?.name(), "alternate");
