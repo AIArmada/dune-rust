@@ -1139,6 +1139,36 @@ mod tests {
     }
 
     #[test]
+    fn native_test_boundaries_do_not_exempt_runtime_helpers() {
+        let findings = inspect(
+            r#"#[cfg(test)]
+            mod test_support {
+                async fn exercise() {
+                    laravel::db::table("accounts").delete().await;
+                }
+            }
+            #[cfg(all(test, unix))]
+            async fn test_helper() {
+                laravel::db::table("accounts").delete().await;
+            }
+            #[cfg(any(test, unix))]
+            async fn mixed_helper() {
+                laravel::db::table("accounts").delete().await;
+            }
+            mod tests {
+                async fn runtime_helper() {
+                    laravel::db::table("accounts").delete().await;
+                }
+            }
+            "#,
+        );
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings.iter().all(|row| row.rule == "write-owner"
+            && row.classification == "violation"
+            && row.resource.as_deref() == Some("table:accounts")));
+    }
+
+    #[test]
     fn cross_crate_models_follow_cargo_dependency_aliases() {
         let root = std::env::temp_dir();
         let metadata: Metadata = serde_json::from_value(json!({
