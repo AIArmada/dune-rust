@@ -618,6 +618,21 @@ mod tests {
     }
 
     #[test]
+    fn test_support_is_not_exempt_from_source_safety() {
+        let result = inspect_text(
+            "#[cfg(test)] mod support { #[allow(dead_code)] fn helper() {} #[ignore] #[test] fn case() {} }",
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            BTreeSet::from([
+                "no-suppression: allow".into(),
+                "no-suppression: ignore".into(),
+            ])
+        );
+    }
+
+    #[test]
     fn rejects_recursively_nested_conditional_suppressions() {
         let result =
             inspect_text("#![cfg_attr(unix, cfg_attr(test, expect(dead_code), ignore))]").unwrap();
