@@ -21,3 +21,7 @@ Run these commands from a trusted clean workspace with evidence in an ignored ta
     cargo dune tests:reconcile target/dune/inventory.json target/dune/shard-1.json target/dune/shard-2.json
 
 Each shard rediscovers the same source, lockfile, toolchain and test identities. Reconciliation parses exact libtest stdout and SHA-256-bound receipts, rejects duplicates and omissions, and requires zero ignored, failed or measured tests. Rustdoc suites are indivisible execution groups; standard libtest binaries are shardable by individual test identity. CI owns trusted checkouts, toolchains, environment and artifact transport. Receipts are not signatures or proof against malicious test code impersonating native output. Custom harnesses are unsupported.
+
+## Native test-support boundary
+
+Cargo test, example and bench targets outside runtime source are checked for source safety, not treated as application ownership writers solely because they exercise foreign resources. Inline modules and functions whose `cfg` predicate necessarily requires `test` are outside runtime ownership checks. Mixed predicates such as `cfg(any(test, unix))` do not qualify. A directory or module named `Testing` or `tests` inside runtime source is not an ownership exemption. Dune does not import arbitrary lint or path exclusions; all-target Clippy, suppression checks and native test reconciliation remain mandatory. Test-only helpers should use explicit native test boundaries rather than naming conventions.
