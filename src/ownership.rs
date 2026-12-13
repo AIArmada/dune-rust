@@ -1186,10 +1186,7 @@ impl Checker<'_> {
             .map(|method| method.method.to_string())
             .collect();
         let resource = query.as_ref().and_then(query_resource);
-        if names.is_empty() {
-            return;
-        }
-        if names.iter().all(|name| sql_preparation(name)) {
+        if names.is_empty() || names.iter().all(|name| sql_preparation(name)) {
             if !self.deferred_query && self.escaping {
                 self.unknown_candidate(
                     "prepared native SQL query escapes without execution evidence",
@@ -1298,22 +1295,6 @@ impl Checker<'_> {
                         || args
                             .first()
                             .is_some_and(|receiver| self.exact_receiver(receiver));
-                    if methods.is_empty() && !self.deferred_query {
-                        match &parsed {
-                            Some(query) if query.operation != sql::Operation::Select => self
-                                .unknown_candidate(
-                                    "detached native SQL mutation requires execution evidence",
-                                    "unconfirmed_target",
-                                    query_resource(query),
-                                    None,
-                                ),
-                            None => self.unknown_reason(
-                                "unresolved native SQL target or execution form",
-                                "unsupported_operation",
-                            ),
-                            _ => {}
-                        }
-                    }
                     self.sql_query(parsed, methods, args.len() == 2, exact, None);
                     let deferred = self.deferred_query;
                     self.deferred_query = true;
@@ -2387,6 +2368,31 @@ mod tests {
             "{findings:?}"
         );
         assert_eq!(findings.len(), 2, "{findings:?}");
+    }
+
+    #[test]
+    fn empty_preparation_chains_escape_with_candidate_evidence() {
+        let findings = inspect(
+            r#"use laravel::db;
+            fn consume<T>(_: T) {}
+            fn direct() -> laravel::Result<laravel::db::Query<'static>> {
+                Ok(db::default_connection()?.query("DELETE FROM accounts"))
+            }
+            async fn process() -> laravel::Result<()> {
+                consume(db::default_connection()?.query("DELETE FROM accounts"));
+                db::default_connection()?.query("DELETE FROM accounts");
+                Ok(())
+            }"#,
+        );
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings.iter().all(|row| {
+                row.rule == "ownership-unknown"
+                    && row.reason == Some("unconfirmed_target")
+                    && row.resource.as_deref() == Some("table:accounts")
+            }),
+            "{findings:?}"
+        );
     }
 
     #[test]

@@ -239,7 +239,8 @@
         "ownership::tests::shadowed_native_receivers_never_prove_exact_dispatch",
         "scope::tests::conditional_aliases_remain_ambiguous_for_native_evidence",
         "ownership::tests::generic_parameters_shadow_native_receivers_in_functions_and_impls",
-        "ownership::tests::nonfirst_query_selectors_do_not_prove_native_connection_dispatch"
+        "ownership::tests::nonfirst_query_selectors_do_not_prove_native_connection_dispatch",
+        "ownership::tests::empty_preparation_chains_escape_with_candidate_evidence"
       ],
       "diagnostics": {
         "risk": "semantic",
