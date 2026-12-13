@@ -63,8 +63,8 @@ pub async fn delete_using_select(id: i64) -> Result<(), IssueError> {
         .map_err(|_| IssueError)
 }
 
-pub async fn alternate_cents(id: i64) -> Result<Option<i64>, IssueError> {
-    super::actions::alternate_cents(id)
+pub async fn alternate_probe(id: i64) -> Result<Option<i64>, IssueError> {
+    super::actions::alternate_probe(id)
         .await
         .map_err(|_| IssueError)
 }

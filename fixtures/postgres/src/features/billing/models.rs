@@ -14,8 +14,8 @@ pub(super) struct Invoice {
     pub related: BelongsToMany<Invoice>,
 }
 
-#[model(table = "invoices", connection = "alternate")]
-pub(super) struct AlternateInvoice {
+#[model(table = "dune_selected_connection_probe", connection = "alternate")]
+pub(super) struct AlternateProbe {
     pub id: i64,
     pub cents: i64,
 }

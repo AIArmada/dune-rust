@@ -70,9 +70,6 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     let name = default.name().to_owned();
     laravel::db::manager().add_connection("alternate", default.configuration().clone());
     let alternate = laravel::db::connection("alternate").unwrap();
-    let alternate_id = app::issue(321).await.unwrap();
-    assert_eq!(app::alternate_cents(alternate_id).await.unwrap(), Some(321));
-    app::remove(alternate_id).await.unwrap();
     alternate
         .schema()
         .create("dune_selected_connection_probe", |table| {
@@ -81,6 +78,15 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
         })
         .await
         .unwrap();
+    let probe = laravel::db::query!(
+        alternate,
+        "INSERT INTO dune_selected_connection_probe (cents) VALUES (321) RETURNING id"
+    )
+    .insert_returning_id()
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(app::alternate_probe(probe).await.unwrap(), Some(321));
     let rejected: laravel::Result<()> = alternate
         .transaction(async |tx| {
             laravel::db::query!(
@@ -99,7 +105,7 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
                 })
                 .await
                 .unwrap(),
-                1
+                2
             );
             Err(laravel::abort(409))
         })
@@ -111,7 +117,7 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
             .count()
             .await
             .unwrap(),
-        0
+        1
     );
     assert_eq!(laravel::db::default_connection().unwrap().name(), name);
     alternate

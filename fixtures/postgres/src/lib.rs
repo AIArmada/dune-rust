@@ -64,6 +64,6 @@ pub async fn delete_using_select(id: i64) -> Result<(), IssueError> {
     features::billing::api::delete_using_select(id).await
 }
 
-pub async fn alternate_cents(id: i64) -> Result<Option<i64>, IssueError> {
-    features::billing::api::alternate_cents(id).await
+pub async fn alternate_probe(id: i64) -> Result<Option<i64>, IssueError> {
+    features::billing::api::alternate_probe(id).await
 }

@@ -6,7 +6,7 @@ use laravel::{
 
 use super::{
     keys::reservation_key,
-    models::{AlternateInvoice, Invoice},
+    models::{AlternateProbe, Invoice},
 };
 
 pub(super) async fn issue(cents: i64) -> laravel::Result<i64> {
@@ -113,9 +113,7 @@ pub(super) async fn query_terminals(id: i64, cents: i64) -> laravel::Result<()> 
         .select()
         .await?;
     assert_eq!(rows.len(), 1);
-    db::query!("SELECT id FROM invoices WHERE id = {id}")
-        .unprepared()
-        .await?;
+    db::query!("SELECT id FROM invoices").unprepared().await?;
     db::query!("SELECT id FROM invoices WHERE id = {id}")
         .statement()
         .await?;
@@ -130,10 +128,10 @@ pub(super) async fn delete_using_select(id: i64) -> laravel::Result<()> {
     Ok(())
 }
 
-pub(super) async fn alternate_cents(id: i64) -> laravel::Result<Option<i64>> {
-    let invoice = AlternateInvoice::find(id).await?;
-    match invoice {
-        Some(invoice) => Ok(Some(invoice.cents)),
+pub(super) async fn alternate_probe(id: i64) -> laravel::Result<Option<i64>> {
+    let probe = AlternateProbe::find(id).await?;
+    match probe {
+        Some(probe) => Ok(Some(probe.cents)),
         None => Ok(None),
     }
 }
