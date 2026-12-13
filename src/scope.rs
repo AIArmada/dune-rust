@@ -323,6 +323,10 @@ impl Scope {
         }
     }
 
+    pub fn shadow_type(&mut self, name: &str) {
+        self.shadowed.insert(name.to_owned());
+    }
+
     pub fn native_receiver(&self, name: &str) -> bool {
         self.receivers.contains(name)
     }
@@ -330,6 +334,11 @@ impl Scope {
     pub fn for_signature(&self, signature: &syn::Signature) -> Self {
         let mut scope = self.clone();
         scope.receivers.clear();
+        for parameter in &signature.generics.params {
+            if let syn::GenericParam::Type(parameter) = parameter {
+                scope.shadowed.insert(parameter.ident.to_string());
+            }
+        }
         for input in &signature.inputs {
             let syn::FnArg::Typed(typed) = input else {
                 continue;
@@ -337,7 +346,7 @@ impl Scope {
             let syn::Pat::Ident(pattern) = &*typed.pat else {
                 continue;
             };
-            if self.native_receiver_type(&typed.ty) {
+            if scope.native_receiver_type(&typed.ty) {
                 scope.receivers.insert(pattern.ident.to_string());
             }
         }

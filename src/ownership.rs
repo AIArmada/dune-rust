@@ -1032,15 +1032,28 @@ impl Checker<'_> {
                 }
             }
             ("db", "connection" | "default_connection")
-                if names.first().is_some_and(|name| name == "query") =>
+                if methods
+                    .iter()
+                    .filter(|method| method.method == "query")
+                    .count()
+                    == 1 =>
             {
-                let query = methods
-                    .last()
-                    .and_then(|method| method.args.first())
+                let selected = methods
+                    .iter()
+                    .position(|method| method.method == "query")
+                    .expect("one query selector");
+                let query = methods[selected]
+                    .args
+                    .first()
                     .and_then(syntax::string_literal)
                     .and_then(|sql| sql::parse(&sql.value()).ok());
-                let methods = methods.split_last().map_or(&[][..], |(_, rest)| rest);
-                self.sql_query(query, methods, operation == "connection", true, None);
+                let filtered: Vec<_> = methods
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| *index != selected)
+                    .map(|(_, method)| *method)
+                    .collect();
+                self.sql_query(query, &filtered, operation == "connection", true, None);
             }
             ("db", "table") if names.iter().any(|name| mutation(name)) => {
                 let known = names.last().is_some_and(|name| mutation(name))
@@ -1516,7 +1529,7 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         let previous_locals = self.locals.clone();
         let previous_queries = self.queries.clone();
         let previous_shadowed = self.shadowed_receivers.clone();
-        for statement in &block.stmts {
+        for (index, statement) in block.stmts.iter().enumerate() {
             let mut bound_names = Vec::new();
             if let syn::Stmt::Local(local) = statement {
                 pattern_names(&local.pat, &mut bound_names);
@@ -1595,7 +1608,12 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             }
             let deferred = self.deferred_query;
             self.deferred_query |= query_binding.is_some();
+            let escaping = self.escaping;
+            if index + 1 == block.stmts.len() && matches!(statement, syn::Stmt::Expr(_, None)) {
+                self.escaping = true;
+            }
             self.visit_stmt(statement);
+            self.escaping = escaping;
             self.deferred_query = deferred;
             for model in self.locals.values_mut() {
                 *model = model.as_ref().map(|model| model.unresolved());
@@ -1705,6 +1723,36 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         self.detached_execution(true, |checker| {
             syn::visit::visit_expr_async(checker, future);
         });
+    }
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        let shadowed = self.shadowed_receivers.clone();
+        let mut scope = self.scope.clone();
+        for parameter in &item.generics.params {
+            if let syn::GenericParam::Type(parameter) = parameter {
+                let name = parameter.ident.to_string();
+                scope.shadow_type(&name);
+                self.shadowed_receivers.insert(name);
+            }
+        }
+        let previous = std::mem::replace(&mut self.scope, scope);
+        syn::visit::visit_item_impl(self, item);
+        self.scope = previous;
+        self.shadowed_receivers = shadowed;
+    }
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        let shadowed = self.shadowed_receivers.clone();
+        let mut scope = self.scope.clone();
+        for parameter in &item.generics.params {
+            if let syn::GenericParam::Type(parameter) = parameter {
+                let name = parameter.ident.to_string();
+                scope.shadow_type(&name);
+                self.shadowed_receivers.insert(name);
+            }
+        }
+        let previous = std::mem::replace(&mut self.scope, scope);
+        syn::visit::visit_item_trait(self, item);
+        self.scope = previous;
+        self.shadowed_receivers = shadowed;
     }
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
         if syntax::test_only(&module.attrs) {
@@ -2307,26 +2355,23 @@ mod tests {
     fn immediate_preparation_before_execution_preserves_exact_mutation() {
         let findings = inspect(
             r#"use laravel::db;
-            async fn process(id: i64) -> laravel::Result<()> {
+            async fn delete_prepared(id: i64) -> laravel::Result<()> {
                 let query = db::query!("DELETE FROM accounts");
                 query.bind(id).delete().await?;
+                Ok(())
+            }
+            async fn read_prepared(id: i64) -> laravel::Result<()> {
+                let query = db::query!("SELECT id FROM accounts");
                 query.bind(id).select().await?;
                 Ok(())
             }"#,
         );
+        assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(
-            findings.iter().any(|row| {
+            findings.iter().all(|row| {
                 row.rule == "write-owner"
                     && row.resource.as_deref() == Some("table:accounts")
                     && row.reason == Some("confirmed_foreign_write")
-            }),
-            "{findings:?}"
-        );
-        assert!(
-            findings.iter().any(|row| {
-                row.rule == "ownership-unknown"
-                    && row.reason == Some("unconfirmed_target")
-                    && row.resource.as_deref() == Some("table:accounts")
             }),
             "{findings:?}"
         );
@@ -2336,14 +2381,20 @@ mod tests {
     fn prepared_queries_escaping_through_return_or_arguments_stay_unknown() {
         let findings = inspect(
             r#"use laravel::db;
+            fn consume<T>(_: T) {}
+            fn prepared(id: i64) -> laravel::db::Query<'static> {
+                db::query!("DELETE FROM accounts").bind(id)
+            }
+            fn prepared_connection(id: i64) -> laravel::Result<laravel::db::Query<'static>> {
+                Ok(db::default_connection()?.query("DELETE FROM accounts").bind(id))
+            }
             async fn process(id: i64) -> laravel::Result<()> {
-                return db::query!("DELETE FROM accounts").bind(id);
                 consume(db::query!("DELETE FROM accounts").bind(id));
                 db::query!("DELETE FROM accounts").bind(id);
                 Ok(())
             }"#,
         );
-        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert_eq!(findings.len(), 3, "{findings:?}");
         assert!(
             findings.iter().all(|row| {
                 row.rule == "ownership-unknown"
@@ -2352,6 +2403,36 @@ mod tests {
             }),
             "{findings:?}"
         );
+    }
+
+    #[test]
+    fn generic_parameters_shadow_native_receivers_in_functions_and_impls() {
+        let findings = inspect(
+            r#"use laravel::db; use laravel::db::Connection;
+            fn direct<Connection>(tx: &Connection) {
+                db::query!(tx, "SELECT id FROM accounts").select();
+            }
+            struct Wrapper;
+            impl<Connection> Wrapper {
+                fn method(tx: &Connection) {
+                    db::query!(tx, "SELECT id FROM accounts").select();
+                }
+            }
+            trait Deferred<Connection> {
+                fn method(tx: &Connection) {
+                    db::query!(tx, "SELECT id FROM accounts").select();
+                }
+            }"#,
+        );
+        assert!(
+            findings.iter().all(|row| {
+                row.rule == "ownership-unknown"
+                    && row.reason == Some("unresolved_connection")
+                    && row.resource.as_deref() == Some("table:accounts")
+            }),
+            "{findings:?}"
+        );
+        assert_eq!(findings.len(), 3, "{findings:?}");
     }
 
     #[test]
