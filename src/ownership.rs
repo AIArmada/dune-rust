@@ -28,6 +28,46 @@ pub struct Evidence {
     pub message: String,
 }
 
+fn pattern_names(pattern: &syn::Pat, names: &mut Vec<String>) {
+    match pattern {
+        syn::Pat::Ident(pattern) => {
+            names.push(pattern.ident.to_string());
+            if let Some((_, pattern)) = &pattern.subpat {
+                pattern_names(pattern, names);
+            }
+        }
+        syn::Pat::Tuple(pattern) => {
+            for element in &pattern.elems {
+                pattern_names(element, names);
+            }
+        }
+        syn::Pat::TupleStruct(pattern) => {
+            for element in &pattern.elems {
+                pattern_names(element, names);
+            }
+        }
+        syn::Pat::Struct(pattern) => {
+            for field in &pattern.fields {
+                pattern_names(&field.pat, names);
+            }
+        }
+        syn::Pat::Slice(pattern) => {
+            for element in &pattern.elems {
+                pattern_names(element, names);
+            }
+        }
+        syn::Pat::Reference(pattern) => pattern_names(&pattern.pat, names),
+        syn::Pat::Type(pattern) => pattern_names(&pattern.pat, names),
+        syn::Pat::Or(pattern) => {
+            for case in &pattern.cases {
+                pattern_names(case, names);
+            }
+        }
+        syn::Pat::Paren(pattern) => pattern_names(&pattern.pat, names),
+        _ => {}
+    }
+}
+
 fn parts(path: &SynPath) -> Vec<String> {
     path.segments
         .iter()
@@ -340,6 +380,7 @@ struct Checker<'a> {
     findings: Vec<Evidence>,
     locals: BTreeMap<String, Option<ModelInfo>>,
     queries: BTreeMap<String, QueryInfo>,
+    shadowed_receivers: BTreeSet<String>,
     deferred_query: bool,
     selected_connection: bool,
     position: proc_macro2::LineColumn,
@@ -647,10 +688,10 @@ impl Checker<'_> {
     fn exact_receiver(&self, expression: &Expr) -> bool {
         match unwrap(expression) {
             Expr::Reference(reference) => self.exact_receiver(&reference.expr),
-            Expr::Path(path) => path
-                .path
-                .get_ident()
-                .is_some_and(|name| self.scope.native_receiver(&name.to_string())),
+            Expr::Path(path) => path.path.get_ident().is_some_and(|name| {
+                let name = name.to_string();
+                self.scope.native_receiver(&name) && !self.shadowed_receivers.contains(&name)
+            }),
             _ => false,
         }
     }
@@ -978,6 +1019,7 @@ impl Checker<'_> {
                     .and_then(|method| method.args.first())
                     .and_then(syntax::string_literal)
                     .and_then(|sql| sql::parse(&sql.value()).ok());
+                let methods = methods.split_last().map_or(&[][..], |(_, rest)| rest);
                 self.sql_query(query, methods, operation == "connection", true, None);
             }
             ("db", "table") if names.iter().any(|name| mutation(name)) => {
@@ -1118,14 +1160,11 @@ impl Checker<'_> {
         exact_receiver: bool,
         model_candidate: Option<String>,
     ) {
-        let mut names: Vec<_> = methods
+        let names: Vec<_> = methods
             .iter()
             .rev()
             .map(|method| method.method.to_string())
             .collect();
-        if names.first().is_some_and(|name| name == "query") {
-            names.remove(0);
-        }
         if names.is_empty() || names.iter().all(|name| sql_preparation(name)) {
             return;
         }
@@ -1433,7 +1472,12 @@ impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_block(&mut self, block: &'ast syn::Block) {
         let previous_locals = self.locals.clone();
         let previous_queries = self.queries.clone();
+        let previous_shadowed = self.shadowed_receivers.clone();
         for statement in &block.stmts {
+            let mut bound_names = Vec::new();
+            if let syn::Stmt::Local(local) = statement {
+                pattern_names(&local.pat, &mut bound_names);
+            }
             let (model_binding, query_binding) = if let syn::Stmt::Local(local) = statement
                 && let syn::Pat::Ident(pattern) = &local.pat
                 && pattern.subpat.is_none()
@@ -1516,6 +1560,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             for query in self.queries.values_mut() {
                 query.escaped = true;
             }
+            for name in &bound_names {
+                self.locals.remove(name);
+                self.queries.remove(name);
+            }
             if let Some((name, query)) = query_binding {
                 self.locals.remove(&name);
                 self.queries.insert(name, query);
@@ -1528,9 +1576,15 @@ impl<'ast> Visit<'ast> for Checker<'_> {
                     self.locals.insert(name, None);
                 }
             }
+            for name in bound_names {
+                if self.scope.native_receiver(&name) {
+                    self.shadowed_receivers.insert(name);
+                }
+            }
         }
         self.locals = previous_locals;
         self.queries = previous_queries;
+        self.shadowed_receivers = previous_shadowed;
     }
 
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
@@ -1539,23 +1593,29 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         }
         let scope = self.scope.for_function(function);
         let previous = std::mem::replace(&mut self.scope, scope);
+        let shadowed = std::mem::take(&mut self.shadowed_receivers);
         self.detached_execution(false, |checker| {
             syn::visit::visit_item_fn(checker, function);
         });
+        self.shadowed_receivers = shadowed;
         self.scope = previous;
     }
     fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
         if !syntax::test_only(&function.attrs) {
+            let shadowed = std::mem::take(&mut self.shadowed_receivers);
             self.detached_execution(false, |checker| {
                 syn::visit::visit_impl_item_fn(checker, function);
             });
+            self.shadowed_receivers = shadowed;
         }
     }
     fn visit_trait_item_fn(&mut self, function: &'ast syn::TraitItemFn) {
         if !syntax::test_only(&function.attrs) {
+            let shadowed = std::mem::take(&mut self.shadowed_receivers);
             self.detached_execution(false, |checker| {
                 syn::visit::visit_trait_item_fn(checker, function);
             });
+            self.shadowed_receivers = shadowed;
         }
     }
     fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
@@ -1676,6 +1736,7 @@ pub fn check(
             findings: Vec::new(),
             locals: BTreeMap::new(),
             queries: BTreeMap::new(),
+            shadowed_receivers: BTreeSet::new(),
             deferred_query: false,
             selected_connection: false,
             position: proc_macro2::LineColumn { line: 1, column: 0 },
@@ -2056,6 +2117,80 @@ mod tests {
             }),
             "{findings:?}"
         );
+    }
+
+    #[test]
+    fn query_named_extension_methods_do_not_become_read_exemptions() {
+        let findings = inspect(
+            r#"use laravel::db;
+            async fn process() -> laravel::Result<()> {
+                let query = db::query!("SELECT id FROM accounts");
+                query.query("SELECT id FROM accounts").select().await?;
+                db::query!("DELETE FROM accounts").query("SELECT 1").select().await?;
+                Ok(())
+            }"#,
+        );
+        assert!(
+            !findings.iter().any(|row| row.rule == "write-owner"),
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().all(|row| {
+                row.rule == "ownership-unknown"
+                    && matches!(
+                        row.reason,
+                        Some("unsupported_operation") | Some("unconfirmed_target")
+                    )
+            }),
+            "{findings:?}"
+        );
+        assert_eq!(findings.len(), 2, "{findings:?}");
+    }
+
+    #[test]
+    fn shadowed_local_bindings_remove_stale_candidates() {
+        let findings = inspect(
+            r#"use laravel::db;
+            async fn process() -> laravel::Result<()> {
+                let query = db::query!("DELETE FROM accounts");
+                let (query, other) = (5, 6);
+                query.delete().await?;
+                let _ = other;
+                let model = super::models::Account::find_or_fail(1).await?;
+                let model = 7;
+                model.delete().await?;
+                Ok(())
+            }"#,
+        );
+        assert_eq!(findings.len(), 0, "{findings:?}");
+    }
+
+    #[test]
+    fn shadowed_native_receivers_never_prove_exact_dispatch() {
+        let findings = inspect(
+            r#"use laravel::db; use laravel::db::Transaction;
+            async fn process(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+                let tx = custom_connection();
+                db::query!(tx, "SELECT id FROM accounts").select().await?;
+                let task = || {
+                    let tx = custom_connection();
+                    db::query!(tx, "DELETE FROM accounts").select().await
+                };
+                task().await?;
+                Ok(())
+            }"#,
+        );
+        assert!(
+            !findings.iter().any(|row| row.rule == "write-owner"),
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().all(|row| row.rule == "ownership-unknown"
+                && row.reason == Some("unresolved_connection")
+                && row.resource.as_deref() == Some("table:accounts")),
+            "{findings:?}"
+        );
+        assert_eq!(findings.len(), 2, "{findings:?}");
     }
 
     #[test]
