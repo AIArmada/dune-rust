@@ -1,6 +1,6 @@
 # Rectification contract
 
-Upstream: AIArmada/dune main 78bd9f76a27a3953d266a4b9a84b408605fda466df2260e96701fe000783e473 (PR #25).
+Upstream: AIArmada/dune main 54b63215eda7ac8408c66c794a14df216a50f9e4def5baf7cf045b814deb1fcc (#26–#34).
 
 Dune Rust is exclusively a development navigation, modular governance and verification tool for Laravel Rust. The architecture gate establishes mechanically defensible structural facts, not arbitrary implementation mandates. Native runtime behavior and domain integrity are non-negotiable. Unknown evidence is neither violation nor proof of safety. No parallel implementation, backward compatibility, legacy, backfill or suppression.
 
