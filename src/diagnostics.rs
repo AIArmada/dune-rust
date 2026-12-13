@@ -624,6 +624,12 @@ fn diagnose(options: &Options) -> Report {
             finding["classification"] = json!(row.classification);
             finding["resource"] = json!(row.resource);
             finding["domain"] = json!(row.domain);
+            if let Some(reason) = row.reason {
+                finding["reason"] = json!(reason);
+            }
+            if let Some(candidate) = row.model_candidate {
+                finding["model_candidate"] = json!(candidate);
+            }
             if row.resource.is_some() {
                 finding["resources"] =
                     json!([{"resource":row.resource,"domain":row.domain,"owner":row.owner}]);
