@@ -99,13 +99,7 @@ impl Scope {
                 }
             }
             syn::UseTree::Rename(rename) => {
-                if rename.ident == "self" {
-                    if let Some(name) = prefix.last() {
-                        self.imports.insert(name.clone(), None);
-                    }
-                } else {
-                    self.imports.insert(rename.rename.to_string(), None);
-                }
+                self.imports.insert(rename.rename.to_string(), None);
             }
             syn::UseTree::Glob(_) => self.opaque = true,
         }
@@ -502,6 +496,7 @@ mod tests {
         for source in [
             "#[cfg(feature = \"custom\")] use custom as laravel;",
             "#[cfg(feature = \"custom\")] use custom::laravel::{self};",
+            "#[cfg(feature = \"custom\")] use custom::foo::{self as laravel};",
         ] {
             let file = syn::parse_file(source).unwrap();
             let scope = Scope::build(&file, "src/lib.rs", &BTreeSet::from(["laravel".into()]));
