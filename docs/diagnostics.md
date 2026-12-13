@@ -2,6 +2,8 @@
 
 All architecture, check, diagnose and explain commands use one canonical analysis. Schema 2 output contains status, completed checks, total_findings, total_violations, total_unknown, selected_findings, findings and blockers. Each finding carries deterministic ID, rule, known location, member and feature (ownership syntax positions use one-based line and column), classification, resource/domain evidence where known, remediation, preservation and verification obligations. No owner is inferred from diagnostic text.
 
+Ownership findings include one closed `reason`. Violations use `confirmed_foreign_write`; unknowns use `unsupported_operation`, `unresolved_connection`, `unconfirmed_target`, `unresolved_resource`, `unresolved_model_table`, `undeclared_resource` or `unresolved_caller`. Unknown model evidence also carries `model_candidate` with its member package and native module identity. The candidate never confirms a table or connection. Invalid reason or candidate metadata blocks analysis instead of weakening a finding. Distinct candidates on one source position keep distinct IDs; explain resolves only the exact current record.
+
 ```sh
 cargo dune architecture --json
 cargo dune diagnose --json --rule=write-owner --feature=billing

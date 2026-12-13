@@ -168,7 +168,27 @@ fn sql_preparation(name: &str) -> bool {
 }
 
 fn sql_write_terminal(name: &str) -> bool {
-    mutation(name) || matches!(name, "statement" | "unprepared")
+    matches!(
+        name,
+        "statement"
+            | "unprepared"
+            | "insert"
+            | "insert_returning"
+            | "insert_returning_all"
+            | "insert_returning_as"
+            | "insert_returning_all_as"
+            | "insert_returning_id"
+            | "update"
+            | "update_returning"
+            | "update_returning_all"
+            | "update_returning_as"
+            | "update_returning_all_as"
+            | "delete"
+            | "delete_returning"
+            | "delete_returning_all"
+            | "delete_returning_as"
+            | "delete_returning_all_as"
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -176,6 +196,7 @@ pub(crate) struct ModelInfo {
     pub(crate) identity: String,
     pub(crate) table: Option<String>,
     pub(crate) connection: Option<String>,
+    pub(crate) retargetable: bool,
     pub(crate) escaped: bool,
 }
 
@@ -193,6 +214,7 @@ impl ModelInfo {
             identity: self.identity.clone(),
             table: None,
             connection: None,
+            retargetable: self.retargetable,
             escaped: true,
         }
     }
@@ -207,6 +229,7 @@ fn model_options(item: &syn::ItemStruct, scope: &Scope) -> Option<ModelInfo> {
     let mut table = None;
     let mut connection = None;
     let mut opaque = false;
+    let mut retargetable = false;
     if let Meta::List(list) = &attr.meta {
         match list
             .parse_args_with(syn::punctuated::Punctuated::<Meta, syn::Token![,]>::parse_terminated)
@@ -238,8 +261,8 @@ fn model_options(item: &syn::ItemStruct, scope: &Scope) -> Option<ModelInfo> {
                             _ => opaque = true,
                         },
                         "route_key" | "morph" if literal.is_some() => {}
-                        "hooks" if matches!(option, Meta::Path(_)) => {}
-                        "searchable" => {}
+                        "hooks" if matches!(option, Meta::Path(_)) => retargetable = true,
+                        "searchable" => retargetable = true,
                         _ => opaque = true,
                     }
                 }
@@ -255,6 +278,7 @@ fn model_options(item: &syn::ItemStruct, scope: &Scope) -> Option<ModelInfo> {
             .filter(|name| !opaque && crate::policy::valid_name(name))
             .map(|name| format!("table:{name}")),
         connection: connection.filter(|_| !opaque),
+        retargetable: retargetable || opaque,
         escaped: false,
     })
 }
@@ -286,6 +310,14 @@ pub(crate) fn models(files: &[(String, syn::File)], aliases: &BTreeSet<String>) 
     models
 }
 
+#[derive(Clone, Debug)]
+struct QueryInfo {
+    query: Option<sql::Query>,
+    explicit_connection: bool,
+    exact_receiver: bool,
+    escaped: bool,
+}
+
 #[derive(Default)]
 struct Details {
     resource: Option<String>,
@@ -307,7 +339,8 @@ struct Checker<'a> {
     modules: &'a BTreeMap<Vec<String>, String>,
     findings: Vec<Evidence>,
     locals: BTreeMap<String, Option<ModelInfo>>,
-    queries: BTreeMap<String, Option<sql::Query>>,
+    queries: BTreeMap<String, QueryInfo>,
+    deferred_query: bool,
     selected_connection: bool,
     position: proc_macro2::LineColumn,
 }
@@ -397,8 +430,18 @@ impl Checker<'_> {
         let locals = std::mem::take(&mut self.locals);
         let queries = std::mem::take(&mut self.queries);
         if captures {
-            self.locals = locals.keys().map(|name| (name.clone(), None)).collect();
-            self.queries = queries.keys().map(|name| (name.clone(), None)).collect();
+            self.locals = locals
+                .iter()
+                .map(|(name, model)| (name.clone(), model.as_ref().map(|model| model.unresolved())))
+                .collect();
+            self.queries = queries
+                .iter()
+                .map(|(name, query)| {
+                    let mut query = query.clone();
+                    query.escaped = true;
+                    (name.clone(), query)
+                })
+                .collect();
         }
         visit(self);
         self.locals = locals;
@@ -423,6 +466,23 @@ impl Checker<'_> {
                 Some(owner)
                     if owner.package_id == self.package.id
                         && self.feature.as_deref() == Some(owner.feature.as_str()) => {}
+                Some(owner) if owner.package_id == self.package.id && self.feature.is_none() => {
+                    self.report(
+                        "ownership-unknown",
+                        "unknown",
+                        format!(
+                            "unresolved caller feature for {resource} owned by {}::{} in {domain}",
+                            owner.package, owner.feature
+                        ),
+                        Details {
+                            resource: Some(resource.clone()),
+                            domain: Some(domain),
+                            owner: Some(owner.clone()),
+                            reason: Some("unresolved_caller"),
+                            model_candidate: model_candidate.clone(),
+                        },
+                    )
+                }
                 Some(owner) => self.report(
                     "write-owner",
                     "violation",
@@ -438,19 +498,34 @@ impl Checker<'_> {
                         model_candidate: model_candidate.clone(),
                     },
                 ),
-                None => self.unknown_candidate(
+                None => self.report(
+                    "ownership-unknown",
+                    "unknown",
                     format!("undeclared logical resource {resource} in {domain}"),
-                    "undeclared_resource",
-                    Some(resource.clone()),
-                    model_candidate.clone(),
+                    Details {
+                        resource: Some(resource.clone()),
+                        domain: Some(domain),
+                        reason: Some("undeclared_resource"),
+                        model_candidate: model_candidate.clone(),
+                        ..Details::default()
+                    },
                 ),
             }
         }
     }
 
     fn boundary(&mut self, path: &SynPath) {
-        let resolved_local = self.scope.resolve(path);
         let external = self.scope.external(path);
+        self.boundary_with(path, external);
+    }
+
+    fn boundary_use(&mut self, path: &SynPath) {
+        let external = self.scope.external_use(path);
+        self.boundary_with(path, external);
+    }
+
+    fn boundary_with(&mut self, path: &SynPath, external: Option<Vec<String>>) {
+        let resolved_local = self.scope.resolve(path);
         let target = external
             .as_ref()
             .and_then(|parts| parts.first())
@@ -526,17 +601,22 @@ impl Checker<'_> {
                 .first()
                 .and_then(|alias| self.metadata.dependency(self.package, alias))
         {
-            return self
+            let mut model = self
                 .workspace_models
                 .get(&target.id)?
-                .get(&external[1..])
-                .cloned();
+                .get(&external[1..])?
+                .clone();
+            model.identity = format!("{}::{}", target.name, model.identity);
+            return Some(model);
         }
         let resolved = self.scope.resolve(path)?;
-        self.workspace_models
+        let mut model = self
+            .workspace_models
             .get(&self.package.id)?
-            .get(&resolved)
-            .cloned()
+            .get(&resolved)?
+            .clone();
+        model.identity = format!("{}::{}", self.package.name, model.identity);
+        Some(model)
     }
 
     fn lookup_resource(&self, expression: &Expr) -> Option<ModelInfo> {
@@ -564,36 +644,18 @@ impl Checker<'_> {
         Some(if direct { model } else { model.unresolved() })
     }
 
-    fn is_query_expression(&self, expression: &Expr) -> bool {
-        let mut methods = Vec::new();
-        match chain(expression, &mut methods) {
-            Expr::Macro(mac) => self
-                .scope
-                .native(&mac.mac.path)
-                .is_some_and(|path| path == ["laravel", "db", "query"]),
-            Expr::Call(call) => {
-                let Expr::Path(path) = unwrap(&call.func) else {
-                    return false;
-                };
-                let Some(native) = self.scope.native(&path.path) else {
-                    return false;
-                };
-                matches!(
-                    native
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .as_slice(),
-                    ["laravel", "db", "connection"] | ["laravel", "db", "default_connection"]
-                ) && methods
-                    .last()
-                    .is_some_and(|method| method.method == "query")
-            }
+    fn exact_receiver(&self, expression: &Expr) -> bool {
+        match unwrap(expression) {
+            Expr::Reference(reference) => self.exact_receiver(&reference.expr),
+            Expr::Path(path) => path
+                .path
+                .get_ident()
+                .is_some_and(|name| self.scope.native_receiver(&name.to_string())),
             _ => false,
         }
     }
 
-    fn lookup_query(&self, expression: &Expr) -> Option<sql::Query> {
+    fn query_provenance(&self, expression: &Expr) -> Option<QueryInfo> {
         let mut methods = Vec::new();
         let prepared = |methods: &[&syn::ExprMethodCall]| {
             methods
@@ -611,27 +673,45 @@ impl Checker<'_> {
                         syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
                     )
                     .ok()?;
-                match args.len() {
-                    1 | 2 => args
+                if !matches!(args.len(), 1 | 2) {
+                    return None;
+                }
+                Some(QueryInfo {
+                    query: args
                         .last()
                         .and_then(syntax::string_literal)
                         .and_then(|sql| sql::parse(&sql.value()).ok()),
-                    _ => None,
-                }
+                    explicit_connection: args.len() == 2,
+                    exact_receiver: args.len() == 1
+                        || args
+                            .first()
+                            .is_some_and(|receiver| self.exact_receiver(receiver)),
+                    escaped: false,
+                })
             }
             Expr::Call(call) => {
                 let Expr::Path(path) = unwrap(&call.func) else {
                     return None;
                 };
                 let native = self.scope.native(&path.path)?;
-                if !matches!(
+                let explicit_connection = matches!(
                     native
                         .iter()
                         .map(String::as_str)
                         .collect::<Vec<_>>()
                         .as_slice(),
-                    ["laravel", "db", "connection"] | ["laravel", "db", "default_connection"]
-                ) {
+                    ["laravel", "db", "connection"]
+                );
+                if !explicit_connection
+                    && !matches!(
+                        native
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>()
+                            .as_slice(),
+                        ["laravel", "db", "default_connection"]
+                    )
+                {
                     return None;
                 }
                 let query = methods.last()?;
@@ -639,11 +719,16 @@ impl Checker<'_> {
                 {
                     return None;
                 }
-                query
-                    .args
-                    .first()
-                    .and_then(syntax::string_literal)
-                    .and_then(|sql| sql::parse(&sql.value()).ok())
+                Some(QueryInfo {
+                    query: query
+                        .args
+                        .first()
+                        .and_then(syntax::string_literal)
+                        .and_then(|sql| sql::parse(&sql.value()).ok()),
+                    explicit_connection,
+                    exact_receiver: true,
+                    escaped: false,
+                })
             }
             _ => None,
         }
@@ -655,16 +740,35 @@ impl Checker<'_> {
         };
         if let Some(query) = self.queries.get(&name).cloned() {
             if methods.is_empty() {
+                if !self.deferred_query {
+                    self.unknown_candidate(
+                        format!(
+                            "native SQL query value through local {name} requires execution evidence"
+                        ),
+                        "unconfirmed_target",
+                        query.query.map(|query| format!("table:{}", query.table)),
+                        None,
+                    );
+                }
                 return true;
             }
-            match query {
-                Some(query) => self.sql_query(Some(query), methods, false, None),
-                None => self.unknown_reason(
+            if query.escaped {
+                self.unknown_candidate(
                     format!(
                         "detached native SQL query through local {name} requires execution evidence"
                     ),
                     "unconfirmed_target",
-                ),
+                    query.query.map(|query| format!("table:{}", query.table)),
+                    None,
+                );
+            } else {
+                self.sql_query(
+                    query.query,
+                    methods,
+                    query.explicit_connection,
+                    query.exact_receiver,
+                    None,
+                );
             }
             return true;
         }
@@ -695,7 +799,7 @@ impl Checker<'_> {
             && let Some(model) = model
         {
             match model.table {
-                _ if model.escaped => self.unknown_candidate(
+                _ if model.escaped || model.retargetable => self.unknown_candidate(
                     format!("native model mutation through unresolved local {name}"),
                     "unconfirmed_target",
                     resource,
@@ -789,6 +893,12 @@ impl Checker<'_> {
                 Some(table),
                 candidate,
             ),
+            Some(table) if direct && model.retargetable => self.unknown_candidate(
+                format!("native model dispatch is unresolved for {label}"),
+                "unconfirmed_target",
+                Some(table),
+                candidate,
+            ),
             Some(table) if direct => self.resource(table, candidate),
             Some(table) => self.unknown_candidate(
                 format!("unconfirmed native model mutation {label}"),
@@ -868,7 +978,7 @@ impl Checker<'_> {
                     .and_then(|method| method.args.first())
                     .and_then(syntax::string_literal)
                     .and_then(|sql| sql::parse(&sql.value()).ok());
-                self.sql_query(query, methods, operation == "connection", None);
+                self.sql_query(query, methods, operation == "connection", true, None);
             }
             ("db", "table") if names.iter().any(|name| mutation(name)) => {
                 let known = names.last().is_some_and(|name| mutation(name))
@@ -1005,21 +1115,36 @@ impl Checker<'_> {
         query: Option<sql::Query>,
         methods: &[&syn::ExprMethodCall],
         explicit_connection: bool,
+        exact_receiver: bool,
         model_candidate: Option<String>,
     ) {
-        let names: Vec<_> = methods
+        let mut names: Vec<_> = methods
             .iter()
             .rev()
             .map(|method| method.method.to_string())
             .collect();
-        let names = names.strip_prefix(&["query".to_owned()]).unwrap_or(&names);
+        if names.first().is_some_and(|name| name == "query") {
+            names.remove(0);
+        }
+        if names.is_empty() || names.iter().all(|name| sql_preparation(name)) {
+            return;
+        }
         let Some((terminal, prepared)) = names.split_last() else {
             return;
         };
-        if sql_preparation(terminal) {
+        let prepared = prepared.iter().all(|name| sql_preparation(name));
+        let resource = query
+            .as_ref()
+            .and_then(|query| (!query.table.is_empty()).then(|| format!("table:{}", query.table)));
+        if !exact_receiver {
+            self.unknown_candidate(
+                "native SQL execution requires an exact native Connection or Transaction receiver",
+                "unresolved_connection",
+                resource,
+                model_candidate,
+            );
             return;
         }
-        let prepared = prepared.iter().all(|name| sql_preparation(name));
         let Some(query) = query else {
             self.unknown_reason(
                 "unresolved native SQL target or execution form",
@@ -1086,10 +1211,34 @@ impl Checker<'_> {
                         _ => None,
                     }
                     .and_then(|sql| sql::parse(&sql.value()).ok());
-                    self.sql_query(parsed, methods, args.len() == 2, None);
+                    let exact = args.len() < 2
+                        || args
+                            .first()
+                            .is_some_and(|receiver| self.exact_receiver(receiver));
+                    if methods.is_empty() && !self.deferred_query {
+                        match &parsed {
+                            Some(query) if query.operation != sql::Operation::Select => self
+                                .unknown_candidate(
+                                    "detached native SQL mutation requires execution evidence",
+                                    "unconfirmed_target",
+                                    (!query.table.is_empty())
+                                        .then(|| format!("table:{}", query.table)),
+                                    None,
+                                ),
+                            None => self.unknown_reason(
+                                "unresolved native SQL target or execution form",
+                                "unsupported_operation",
+                            ),
+                            _ => {}
+                        }
+                    }
+                    self.sql_query(parsed, methods, args.len() == 2, exact, None);
+                    let deferred = self.deferred_query;
+                    self.deferred_query = true;
                     for arg in &args {
                         self.visit_expr(arg);
                     }
+                    self.deferred_query = deferred;
                 } else {
                     self.unknown_reason(
                         "unresolved native SQL target or execution form",
@@ -1108,15 +1257,20 @@ impl Checker<'_> {
                     if let Some(model) = self.model(&model.path) {
                         let candidate = Some(model.candidate());
                         match model.table.clone() {
-                            Some(table) if direct && !model.selected_connection() => {
+                            Some(table)
+                                if direct
+                                    && !model.selected_connection()
+                                    && !model.retargetable =>
+                            {
                                 self.resource(table, candidate);
                             }
-                            Some(table) if direct => self.unknown_candidate(
-                                format!("native database connection is unresolved for {table}"),
-                                "unresolved_connection",
-                                Some(table),
-                                candidate,
-                            ),
+                            Some(table) if direct && model.selected_connection() => self
+                                .unknown_candidate(
+                                    format!("native database connection is unresolved for {table}"),
+                                    "unresolved_connection",
+                                    Some(table),
+                                    candidate,
+                                ),
                             Some(table) => self.unknown_candidate(
                                 "native model creation requires a direct literal construction",
                                 "unconfirmed_target",
@@ -1187,6 +1341,12 @@ impl Checker<'_> {
                 if let Some(model) = model {
                     let candidate = Some(model.candidate());
                     match model.table.clone() {
+                        _ if model.escaped || model.retargetable => self.unknown_candidate(
+                            "native model update macro requires confirmed receiver provenance",
+                            "unconfirmed_target",
+                            model.table.clone(),
+                            candidate,
+                        ),
                         Some(table) if model.selected_connection() => self.unknown_candidate(
                             format!("native database connection is unresolved for {table}"),
                             "unresolved_connection",
@@ -1237,7 +1397,7 @@ impl Checker<'_> {
                     path.push(name.ident.to_string());
                 }
                 if let Ok(path) = syn::parse_str::<SynPath>(&path.join("::")) {
-                    self.boundary(&path);
+                    self.boundary_use(&path);
                 }
             }
             syn::UseTree::Rename(name) => {
@@ -1246,12 +1406,12 @@ impl Checker<'_> {
                     path.push(name.ident.to_string());
                 }
                 if let Ok(path) = syn::parse_str::<SynPath>(&path.join("::")) {
-                    self.boundary(&path);
+                    self.boundary_use(&path);
                 }
             }
             syn::UseTree::Glob(_) => {
                 if let Ok(path) = syn::parse_str::<SynPath>(&prefix.join("::")) {
-                    self.boundary(&path);
+                    self.boundary_use(&path);
                 }
             }
         }
@@ -1280,14 +1440,17 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             {
                 let name = pattern.ident.to_string();
                 let query = local.init.as_ref().and_then(|init| {
-                    if self.is_query_expression(&init.expr) {
-                        return Some(self.lookup_query(&init.expr));
+                    if let Some(query) = self.query_provenance(&init.expr) {
+                        return Some(query);
                     }
                     let Expr::Path(path) = unwrap(&init.expr) else {
                         return None;
                     };
                     let source = path.path.get_ident()?.to_string();
-                    self.queries.get(&source).cloned()
+                    self.queries.get(&source).cloned().map(|mut query| {
+                        query.escaped = true;
+                        query
+                    })
                 });
                 let model = if query.is_some() {
                     None
@@ -1337,18 +1500,21 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             };
             if !direct {
                 for model in self.locals.values_mut() {
-                    *model = None;
+                    *model = model.as_ref().map(|model| model.unresolved());
                 }
                 for query in self.queries.values_mut() {
-                    *query = None;
+                    query.escaped = true;
                 }
             }
+            let deferred = self.deferred_query;
+            self.deferred_query |= query_binding.is_some();
             self.visit_stmt(statement);
+            self.deferred_query = deferred;
             for model in self.locals.values_mut() {
-                *model = None;
+                *model = model.as_ref().map(|model| model.unresolved());
             }
             for query in self.queries.values_mut() {
-                *query = None;
+                query.escaped = true;
             }
             if let Some((name, query)) = query_binding {
                 self.locals.remove(&name);
@@ -1510,6 +1676,7 @@ pub fn check(
             findings: Vec::new(),
             locals: BTreeMap::new(),
             queries: BTreeMap::new(),
+            deferred_query: false,
             selected_connection: false,
             position: proc_macro2::LineColumn { line: 1, column: 0 },
         };
@@ -1525,6 +1692,10 @@ mod tests {
     use serde_json::json;
 
     fn inspect(source: &str) -> Vec<Evidence> {
+        inspect_at("src/features/billing/actions.rs", source)
+    }
+
+    fn inspect_at(path: &str, source: &str) -> Vec<Evidence> {
         let root = std::env::temp_dir();
         let metadata: Metadata = serde_json::from_value(json!({
             "workspace_root":root, "build_directory":root.join("target"),
@@ -1550,7 +1721,7 @@ mod tests {
                 #[model(table = "accounts", connection = "other")] pub(super) struct RemoteAccount {}
                 #[model] pub(super) struct DefaultAccount {}"#,
             ),
-            ("src/features/billing/actions.rs", source),
+            (path, source),
         ]
         .map(|(path, source)| (path.into(), syn::parse_file(source).unwrap()));
         let package = metadata.members().next().unwrap();
@@ -1840,18 +2011,214 @@ mod tests {
         assert!(findings.iter().any(|row| row.rule == "ownership-unknown"
             && row.reason == Some("unresolved_connection")
             && row.resource.as_deref() == Some("table:accounts")
-            && row.model_candidate.as_deref() == Some("features::billing::models::RemoteAccount")));
+            && row.model_candidate.as_deref()
+                == Some("app::features::billing::models::RemoteAccount")));
         assert!(findings.iter().any(|row| row.rule == "ownership-unknown"
             && row.reason == Some("unresolved_model_table")
             && row.model_candidate.as_deref()
-                == Some("features::billing::models::DefaultAccount")));
+                == Some("app::features::billing::models::DefaultAccount")));
         assert!(findings.iter().any(|row| row.rule == "ownership-unknown"
             && row.reason == Some("unconfirmed_target")
-            && row.model_candidate.as_deref() == Some("features::billing::models::Account")));
+            && row.model_candidate.as_deref() == Some("app::features::billing::models::Account")));
         assert!(
             !findings.iter().any(|row| row.rule == "write-owner"
                 && row.resource.as_deref() == Some("table:invoices"))
         );
+    }
+
+    #[test]
+    fn detached_query_explicit_receivers_never_fall_back_to_default_ownership() {
+        let findings = inspect(
+            r#"use laravel::db; use laravel::db::Transaction;
+            async fn process(tx: &mut Transaction<'_>, custom: Connectish) -> laravel::Result<()> {
+                let selected = db::query!(tx, "DELETE FROM accounts");
+                selected.select().await?;
+                let custom = db::query!(custom, "DELETE FROM accounts");
+                custom.select().await?;
+                db::query!(custom, "SELECT id FROM accounts").select().await?;
+                Ok(())
+            }"#,
+        );
+        assert!(
+            !findings.iter().any(|row| row.rule == "write-owner"),
+            "{findings:?}"
+        );
+        let unresolved = findings
+            .iter()
+            .filter(|row| row.rule == "ownership-unknown")
+            .collect::<Vec<_>>();
+        assert!(unresolved.len() >= 3, "{findings:?}");
+        assert!(
+            unresolved.iter().all(|row| {
+                row.classification == "unknown"
+                    && row.reason == Some("unresolved_connection")
+                    && row.resource.as_deref() == Some("table:accounts")
+            }),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn escaped_queries_retain_candidates_without_manufacturing_proof() {
+        let findings = inspect(
+            r#"use laravel::db;
+            async fn process() -> laravel::Result<()> {
+                let query = db::query!("DELETE FROM accounts");
+                let alias = query;
+                alias.delete().await?;
+                let delayed = db::query!("DELETE FROM accounts");
+                let unrelated = 1;
+                delayed.delete().await?;
+                consume(db::query!("DELETE FROM accounts"));
+                Ok(())
+            }"#,
+        );
+        assert!(
+            !findings.iter().any(|row| row.rule == "write-owner"),
+            "{findings:?}"
+        );
+        assert!(findings.iter().all(|row| {
+            row.rule == "ownership-unknown"
+                && row.classification == "unknown"
+                && row.reason == Some("unconfirmed_target")
+        }));
+        assert!(
+            findings
+                .iter()
+                .all(|row| row.resource.as_deref() == Some("table:accounts"))
+        );
+        assert_eq!(findings.len(), 3, "{findings:?}");
+    }
+
+    #[test]
+    fn conditional_optional_dependencies_remain_governed_by_the_all_features_graph() {
+        let root = std::env::temp_dir();
+        let metadata: Metadata = serde_json::from_value(json!({
+            "workspace_root":root, "build_directory":root.join("target"),
+            "workspace_members":["app","billing"],
+            "packages":[
+                {"id":"app","name":"app","manifest_path":root.join("app/Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":2,"role":"application","owns":[]}}},
+                {"id":"billing","name":"billing","manifest_path":root.join("billing/Cargo.toml"),"targets":[],"metadata":{"dune":{"schema":2,"role":"package","features":{"reports":{"owns":[]}}}}},
+                {"id":"framework","name":"laravel-rust","source":"registry","manifest_path":root.join("framework/Cargo.toml"),"targets":[],"metadata":{}}
+            ],
+            "resolve":{"nodes":[
+                {"id":"app","deps":[{"pkg":"billing","name":"shared","dep_kinds":[{"kind":null}]}]},
+                {"id":"billing","deps":[{"pkg":"framework","name":"framework","dep_kinds":[{"kind":null}]}]},
+                {"id":"framework","deps":[]}
+            ]}
+        })).unwrap();
+        let (catalog, findings) = Catalog::build(&metadata);
+        assert!(findings.is_empty(), "{findings:?}");
+        let app = metadata
+            .members()
+            .find(|package| package.id == "app")
+            .unwrap();
+        let billing = metadata
+            .members()
+            .find(|package| package.id == "billing")
+            .unwrap();
+        let billing_files = [
+            (
+                "src/lib.rs".into(),
+                syn::parse_file("pub mod features;").unwrap(),
+            ),
+            (
+                "src/features/mod.rs".into(),
+                syn::parse_file("pub mod reports;").unwrap(),
+            ),
+            (
+                "src/features/reports/mod.rs".into(),
+                syn::parse_file("pub mod private;").unwrap(),
+            ),
+            (
+                "src/features/reports/private.rs".into(),
+                syn::parse_file("pub fn probe() {}").unwrap(),
+            ),
+        ];
+        let files = [(
+            "src/lib.rs".into(),
+            syn::parse_file(
+                "#[cfg(feature = \"off\")] use shared::features::reports::private::probe; async fn process() {}",
+            )
+            .unwrap(),
+        )];
+        let workspace_modules = BTreeMap::from([
+            ("app".into(), boundary_modules(&files)),
+            ("billing".into(), boundary_modules(&billing_files)),
+        ]);
+        let findings = check(
+            &metadata,
+            app,
+            &catalog,
+            &files,
+            &workspace_modules,
+            &BTreeMap::new(),
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|row| row.rule == "module-boundary" && row.classification == "violation"),
+            "{findings:?}"
+        );
+        let _ = billing;
+    }
+
+    #[test]
+    fn same_member_unknown_caller_is_not_a_confirmed_foreign_write() {
+        let findings = inspect_at(
+            "src/lib.rs",
+            "use laravel::db; async fn outside() -> laravel::Result<()> { db::table(\"invoices\").delete().await?; Ok(()) }",
+        );
+        assert!(
+            findings.iter().any(|row| {
+                row.rule == "ownership-unknown"
+                    && row.classification == "unknown"
+                    && row.reason == Some("unresolved_caller")
+                    && row.resource.as_deref() == Some("table:invoices")
+                    && row.domain.as_deref() == Some("workspace")
+            }),
+            "{findings:?}"
+        );
+        assert!(!findings.iter().any(|row| row.rule == "write-owner"));
+    }
+
+    #[test]
+    fn undeclared_resources_retain_their_deployment_domain() {
+        let findings = inspect(
+            "use laravel::db; async fn process() { db::table(\"unclaimed\").delete().await; }",
+        );
+        assert!(
+            findings.iter().any(|row| {
+                row.rule == "ownership-unknown"
+                    && row.reason == Some("undeclared_resource")
+                    && row.domain.as_deref() == Some("workspace")
+                    && row.resource.as_deref() == Some("table:unclaimed")
+            }),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn escaped_model_update_macro_stays_unconfirmed() {
+        let findings = inspect(
+            r#"use super::models::Account; use laravel::model::update;
+            async fn process() -> laravel::Result<()> {
+                let account = Account::find_or_fail(1).await?;
+                let escaped = account;
+                update!(escaped { cents += 1 }).await?;
+                Ok(())
+            }"#,
+        );
+        assert!(
+            findings.iter().any(|row| {
+                row.rule == "ownership-unknown"
+                    && row.reason == Some("unconfirmed_target")
+                    && row.model_candidate.as_deref()
+                        == Some("app::features::billing::models::Account")
+            }),
+            "{findings:?}"
+        );
+        assert!(!findings.iter().any(|row| row.rule == "write-owner"));
     }
 
     #[test]

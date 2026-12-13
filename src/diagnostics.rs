@@ -565,6 +565,30 @@ impl Context<'_> {
     }
 }
 
+const UNKNOWN_REASONS: [&str; 7] = [
+    "unsupported_operation",
+    "unresolved_connection",
+    "unconfirmed_target",
+    "unresolved_resource",
+    "unresolved_model_table",
+    "undeclared_resource",
+    "unresolved_caller",
+];
+
+fn valid_ownership_reason(rule: &str, reason: Option<&str>, model_candidate: Option<&str>) -> bool {
+    match rule {
+        "write-owner" => {
+            reason == Some("confirmed_foreign_write")
+                && model_candidate.is_none_or(|candidate| !candidate.is_empty())
+        }
+        "ownership-unknown" => {
+            reason.is_some_and(|reason| UNKNOWN_REASONS.contains(&reason))
+                && model_candidate.is_none_or(|candidate| !candidate.is_empty())
+        }
+        _ => reason.is_none() && model_candidate.is_none(),
+    }
+}
+
 fn diagnose(options: &Options) -> Report {
     let mut report = Report::default();
     let manifest = match std::fs::canonicalize(&options.manifest) {
@@ -607,6 +631,16 @@ fn diagnose(options: &Options) -> Report {
         let (structural, evidence) = crate::architecture_findings(&metadata, &catalog);
         context.architecture(structural, &mut report);
         for row in evidence {
+            if !valid_ownership_reason(row.rule, row.reason, row.model_candidate.as_deref()) {
+                report.block(
+                    "architecture",
+                    format!(
+                        "invalid structured ownership evidence at {}:{}:{}",
+                        row.file, row.line, row.column
+                    ),
+                );
+                continue;
+            }
             let package = metadata
                 .members()
                 .find(|package| package.id == row.package_id);
@@ -859,6 +893,72 @@ mod tests {
             assert_eq!(finding["feature"], "billing::billing");
             assert_eq!(finding["manifest"], "billing/Cargo.toml");
             assert_eq!(finding["file"], "billing/Cargo.toml");
+        }
+    }
+
+    #[test]
+    fn structured_ownership_reasons_are_closed_and_same_location_evidence_stays_distinct() {
+        for reason in UNKNOWN_REASONS {
+            assert!(valid_ownership_reason(
+                "ownership-unknown",
+                Some(reason),
+                Some("package::Feature")
+            ));
+        }
+        assert!(!valid_ownership_reason(
+            "ownership-unknown",
+            Some("confirmed_foreign_write"),
+            None
+        ));
+        assert!(!valid_ownership_reason("ownership-unknown", None, None));
+        assert!(valid_ownership_reason(
+            "write-owner",
+            Some("confirmed_foreign_write"),
+            None
+        ));
+        assert!(valid_ownership_reason(
+            "write-owner",
+            Some("confirmed_foreign_write"),
+            Some("package::Model")
+        ));
+        assert!(!valid_ownership_reason(
+            "write-owner",
+            Some("unresolved_resource"),
+            None
+        ));
+        assert!(!valid_ownership_reason(
+            "boundary-unknown",
+            Some("unresolved_resource"),
+            None
+        ));
+        let options = parse(["diagnose"].map(str::to_owned).into_iter()).unwrap();
+        let first = json!({
+            "rule":"ownership-unknown", "file":"src/lib.rs", "line":4,
+            "message":"unconfirmed", "classification":"unknown",
+            "reason":"unconfirmed_target", "model_candidate":"a::Model"
+        });
+        let mut second = first.clone();
+        second["model_candidate"] = json!("b::Model");
+        let report = Report {
+            findings: vec![first.clone(), second.clone(), first, second],
+            ..Report::default()
+        };
+        let (value, status) = report.finish(&options);
+        assert_eq!(status, 0);
+        assert_eq!(value["total_findings"], 2);
+        let rows = value["findings"].as_array().unwrap();
+        let ids: BTreeSet<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), 2);
+        for row in rows {
+            let id = row["id"].as_str().unwrap().to_owned();
+            let report = Report {
+                findings: vec![row.clone()],
+                ..Report::default()
+            };
+            let (explained, _) =
+                report.finish(&parse(["explain".to_owned(), id].into_iter()).unwrap());
+            assert_eq!(explained["findings"], json!([row]));
+            assert_eq!(explained["findings"][0]["reason"], "unconfirmed_target");
         }
     }
 

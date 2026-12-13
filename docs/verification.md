@@ -9,7 +9,7 @@ Optional feature maps under verify/feature-map require Sub-features, How to get 
 routes:snapshot/compare and commands:snapshot/compare inspect native Laravel Rust behavior for the selected application manifest. Exercise native application and package tests, rollback, model operations, Redis namespace isolation and production dependency graphs. Unknown architecture evidence requires relevant integration verification, not a false static safety claim.
 
 
-Unknown-only diagnostics intentionally exit zero, matching PHP Dune's merged native rectification contract. This is not a behavioral acceptance receipt. Recognized opaque operations require targeted native integration proof; unrecognized terminal methods on recognized table or model receivers are reported as unknown, not interpreted as writes. CI smoke tests for the clean billing fixture must remain clean.
+Unknown-only diagnostics intentionally exit zero, matching PHP Dune's merged native rectification contract. This is not a behavioral acceptance receipt. Each ownership unknown names one closed reason and any member-qualified model candidate; escape, custom-receiver, conventional-table and retargeting evidence is retained without default-domain confirmation. Recognized opaque operations require targeted native integration proof; unrecognized terminal methods on recognized table or model receivers are reported as unknown, not interpreted as writes. CI smoke tests for the clean billing fixture must remain clean. Cargo owns compiler and cache state; no Dune analysis cache exists to warm or invalidate.
 
 ## Distributed test receipts
 

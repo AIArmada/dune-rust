@@ -130,7 +130,8 @@
       "limits": "Unresolved aliases, macro expansions and dynamic calls are not proofs",
       "remediation": "Use the actual public native API or explicitly exported file; preserve native types",
       "fixtures": [
-        "ownership::tests::direct_foreign_mutations_and_private_imports_are_violations"
+        "ownership::tests::direct_foreign_mutations_and_private_imports_are_violations",
+        "ownership::tests::conditional_optional_dependencies_remain_governed_by_the_all_features_graph"
       ],
       "diagnostics": {
         "risk": "semantic",
@@ -142,12 +143,16 @@
     {
       "id": "write-owner",
       "summary": "Confirmed direct foreign durable mutations",
-      "proof": "Direct native literal DB/store/Redis and explicit model identity evidence, scoped to declared ownership domains",
-      "limits": "Explicitly selected connections and SQL receivers do not prove default logical domain ownership; indirect execution and runtime connection behavior require integration tests",
+      "proof": "Direct native literal DB/store/Redis and explicit model identity evidence with literal model tables and proven default connections, scoped to declared ownership domains; exact native SQL execution terminals and receivers, including mutation through read-shaped terminals",
+      "limits": "Explicitly selected connections, custom receivers, escaped query/model instances, conditional or conventional model metadata and dynamic SQL retain unknowns; indirect execution and runtime connection behavior require integration tests",
       "remediation": "Delegate through the responsible feature's public surface; preserve transactions and native APIs",
       "fixtures": [
         "ownership::tests::direct_foreign_mutations_and_private_imports_are_violations",
-        "ownership::tests::direct_model_lookup_writes_are_not_lost_in_local_bindings", "ownership::tests::selected_connections_retain_candidates_without_default_domain_proof", "ownership::tests::selected_scope_does_not_leak_to_deferred_execution", "ownership::tests::sql_macro_preserves_argument_evidence_and_trailing_commas"
+        "ownership::tests::direct_model_lookup_writes_are_not_lost_in_local_bindings",
+        "ownership::tests::selected_connections_retain_candidates_without_default_domain_proof",
+        "ownership::tests::selected_scope_does_not_leak_to_deferred_execution",
+        "ownership::tests::sql_macro_preserves_argument_evidence_and_trailing_commas",
+        "ownership::tests::sql_mutations_are_not_lost_through_read_shaped_terminals"
       ],
       "diagnostics": {
         "risk": "semantic",
@@ -211,11 +216,19 @@
     {
       "id": "ownership-unknown",
       "summary": "Unresolved native durable mutation evidence",
-      "proof": "Typed evidence from recognized native calls with unresolved target or undeclared logical owner",
-      "limits": "Candidate resources on explicitly selected connections remain unknown without a proven domain; unknown is neither a violation nor a verified safe operation",
+      "proof": "Typed evidence from recognized native calls with unresolved target, receiver, model metadata or undeclared logical owner; one closed structured reason per finding and member-qualified model candidates",
+      "limits": "Candidate resources on explicitly selected connections remain unknown without a proven domain; custom receivers, escaped values, conventional table names and retargeting options remain unconfirmed; unknown is neither a violation nor a verified safe operation",
       "remediation": "Keep native implementation; verify actual resource, connection, authorization and behavior",
       "fixtures": [
-        "ownership::tests::dynamic_native_operations_remain_unknown", "ownership::tests::selected_connections_retain_candidates_without_default_domain_proof"
+        "ownership::tests::dynamic_native_operations_remain_unknown",
+        "ownership::tests::selected_connections_retain_candidates_without_default_domain_proof",
+        "ownership::tests::sql_read_exemption_requires_exact_native_execution_grammar",
+        "ownership::tests::detached_query_explicit_receivers_never_fall_back_to_default_ownership",
+        "ownership::tests::escaped_queries_retain_candidates_without_manufacturing_proof",
+        "ownership::tests::model_provenance_reports_closed_reasons_without_inventing_tables",
+        "ownership::tests::same_member_unknown_caller_is_not_a_confirmed_foreign_write",
+        "ownership::tests::escaped_model_update_macro_stays_unconfirmed",
+        "diagnostics::tests::structured_ownership_reasons_are_closed_and_same_location_evidence_stays_distinct"
       ],
       "diagnostics": {
         "risk": "semantic",

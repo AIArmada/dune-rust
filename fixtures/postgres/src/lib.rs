@@ -55,3 +55,15 @@ pub async fn create_linked(id: i64, cents: i64) -> Result<i64, IssueError> {
 pub async fn increase(id: i64, cents: i64) -> Result<(), IssueError> {
     features::billing::api::increase(id, cents).await
 }
+
+pub async fn query_terminals(id: i64, cents: i64) -> Result<(), IssueError> {
+    features::billing::api::query_terminals(id, cents).await
+}
+
+pub async fn delete_using_select(id: i64) -> Result<(), IssueError> {
+    features::billing::api::delete_using_select(id).await
+}
+
+pub async fn alternate_cents(id: i64) -> Result<Option<i64>, IssueError> {
+    features::billing::api::alternate_cents(id).await
+}

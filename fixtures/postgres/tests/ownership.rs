@@ -58,7 +58,11 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     app::increase(id, 25).await.unwrap();
     app.assert_database_has("invoices", json!({ "id": id, "cents": 775 }))
         .await;
+    app::query_terminals(id, 775).await.unwrap();
     app::remove(id).await.unwrap();
+    app.assert_database_empty("invoices").await;
+    let deleted = app::issue(88).await.unwrap();
+    app::delete_using_select(deleted).await.unwrap();
     app.assert_database_empty("invoices").await;
     app.assert_database_empty("accounts").await;
 
@@ -66,6 +70,9 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     let name = default.name().to_owned();
     laravel::db::manager().add_connection("alternate", default.configuration().clone());
     let alternate = laravel::db::connection("alternate").unwrap();
+    let alternate_id = app::issue(321).await.unwrap();
+    assert_eq!(app::alternate_cents(alternate_id).await.unwrap(), Some(321));
+    app::remove(alternate_id).await.unwrap();
     alternate
         .schema()
         .create("dune_selected_connection_probe", |table| {
