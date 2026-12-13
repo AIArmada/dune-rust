@@ -4,12 +4,14 @@ pub enum Operation {
     Insert,
     Update,
     Delete,
+    TransactionControl,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     pub table: String,
     pub operation: Operation,
+    pub locking: bool,
 }
 
 fn identifier(value: &str) -> bool {
@@ -202,9 +204,72 @@ impl Parser {
         }
         Ok(())
     }
+
+    fn locking(&mut self) -> Result<bool, String> {
+        if !self.take("for") {
+            return Ok(false);
+        }
+        if self.take("update") || self.take("share") {
+        } else if self.take("no") {
+            self.require("key")?;
+            self.require("update")?;
+        } else if self.take("key") {
+            self.require("share")?;
+        } else {
+            return Err("unsupported SQL locking clause".into());
+        }
+        if !self.take("nowait") && self.take("skip") {
+            self.require("locked")?;
+        }
+        Ok(true)
+    }
+}
+
+pub fn read_only_transaction_control(sql: &str) -> bool {
+    let sql = sql.trim();
+    let sql = sql.strip_suffix(';').unwrap_or(sql).trim_end();
+    if sql.contains(';') {
+        return false;
+    }
+    let words: Vec<_> = sql.split_ascii_whitespace().collect();
+    let at = |index: usize, word: &str| {
+        words
+            .get(index)
+            .is_some_and(|value| value.eq_ignore_ascii_case(word))
+    };
+    if !at(0, "set") || !at(1, "transaction") {
+        return false;
+    }
+    let mut position = 2;
+    if at(position, "isolation") {
+        if !at(position + 1, "level") {
+            return false;
+        }
+        position += 2;
+        let two_word = (at(position, "read")
+            && (at(position + 1, "committed") || at(position + 1, "uncommitted")))
+            || (at(position, "repeatable") && at(position + 1, "read"));
+        if two_word {
+            position += 2;
+        } else if at(position, "serializable") {
+            position += 1;
+        } else {
+            return false;
+        }
+    }
+    at(position, "read") && at(position + 1, "only") && position + 2 == words.len()
 }
 
 pub fn parse(sql: &str) -> Result<Query, String> {
+    if read_only_transaction_control(sql) {
+        return Ok(Query {
+            table: String::new(),
+            operation: Operation::TransactionControl,
+            locking: false,
+        });
+    }
+    let sql = sql.trim();
+    let sql = sql.strip_suffix(';').unwrap_or(sql).trim_end();
     let mut parser = Parser {
         tokens: tokenize(sql)?,
         position: 0,
@@ -214,13 +279,18 @@ pub fn parse(sql: &str) -> Result<Query, String> {
         "insert" => Operation::Insert,
         "update" => Operation::Update,
         "delete" => Operation::Delete,
+        "set" => Operation::TransactionControl,
         _ => {
             return Err(
                 "unsupported SQL statement; schema changes belong in native migrations".into(),
             );
         }
     };
+    let mut locking = false;
     let table = match operation {
+        Operation::TransactionControl => {
+            return Err("only exact read-only transaction control is supported".into());
+        }
         Operation::Select => {
             if !parser.take("*") {
                 parser.columns()?;
@@ -231,6 +301,7 @@ pub fn parse(sql: &str) -> Result<Query, String> {
             if parser.take("limit") {
                 parser.value()?;
             }
+            locking = parser.locking()?;
             table
         }
         Operation::Insert => {
@@ -266,7 +337,11 @@ pub fn parse(sql: &str) -> Result<Query, String> {
     if parser.position != parser.tokens.len() {
         return Err("unexpected trailing SQL tokens or unsupported SQL clause".into());
     }
-    Ok(Query { table, operation })
+    Ok(Query {
+        table,
+        operation,
+        locking,
+    })
 }
 
 #[cfg(test)]
@@ -279,7 +354,8 @@ mod tests {
             parse("SELECT id, name FROM users WHERE id = {input.id}").unwrap(),
             Query {
                 table: "users".into(),
-                operation: Operation::Select
+                operation: Operation::Select,
+                locking: false
             }
         );
         assert_eq!(
@@ -300,6 +376,61 @@ mod tests {
                 .operation,
             Operation::Delete
         );
+    }
+
+    #[test]
+    fn recognizes_only_the_exact_read_only_transaction_control_grammar() {
+        for sql in [
+            "SET TRANSACTION READ ONLY",
+            "set transaction read only;",
+            " SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY ",
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+            "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE READ ONLY",
+            "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED READ ONLY",
+        ] {
+            assert!(read_only_transaction_control(sql), "{sql}");
+            assert_eq!(parse(sql).unwrap().operation, Operation::TransactionControl);
+        }
+        for sql in [
+            "SET TRANSACTION READ WRITE",
+            "SET TRANSACTION",
+            "SET TRANSACTION READ ONLY; DELETE FROM invoices",
+            "SET TRANSACTION READ ONLY; SET TRANSACTION READ WRITE",
+            "SET foo = 1",
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+            "SELECT 1",
+        ] {
+            assert!(!read_only_transaction_control(sql), "{sql}");
+            assert!(parse(sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn parses_single_statement_locking_selects_but_not_stacked_ones() {
+        for sql in [
+            "SELECT id FROM invoices FOR UPDATE",
+            "SELECT id FROM invoices FOR NO KEY UPDATE",
+            "SELECT id FROM invoices FOR SHARE",
+            "SELECT id FROM invoices FOR KEY SHARE NOWAIT",
+            "SELECT id FROM invoices FOR UPDATE SKIP LOCKED;",
+        ] {
+            assert_eq!(
+                parse(sql).unwrap(),
+                Query {
+                    table: "invoices".into(),
+                    operation: Operation::Select,
+                    locking: true
+                },
+                "{sql}"
+            );
+        }
+        for sql in [
+            "SELECT id FROM invoices FOR UPDATE; DELETE FROM invoices",
+            "SELECT id FROM invoices FOR",
+            "SELECT id FROM invoices FOR SOMETHING",
+        ] {
+            assert!(parse(sql).is_err(), "{sql}");
+        }
     }
 
     #[test]
