@@ -58,7 +58,7 @@ impl Scope {
                     if item.attrs.is_empty() {
                         self.import(&item.tree, &mut Vec::new());
                     } else {
-                        self.ambiguous_import(&item.tree);
+                        self.ambiguous_import(&item.tree, &mut Vec::new());
                     }
                 }
                 Item::Mod(item) => {
@@ -76,22 +76,36 @@ impl Scope {
             .or_insert(Some(path));
     }
 
-    fn ambiguous_import(&mut self, tree: &syn::UseTree) {
+    fn ambiguous_import(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
         match tree {
-            syn::UseTree::Path(path) => self.ambiguous_import(&path.tree),
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.ambiguous_import(&path.tree, prefix);
+                prefix.pop();
+            }
             syn::UseTree::Group(group) => {
                 for item in &group.items {
-                    self.ambiguous_import(item);
+                    self.ambiguous_import(item, prefix);
                 }
             }
             syn::UseTree::Name(name) => {
                 let name = name.ident.to_string();
-                if name != "self" {
+                if name == "self" {
+                    if let Some(name) = prefix.last() {
+                        self.imports.insert(name.clone(), None);
+                    }
+                } else {
                     self.imports.insert(name, None);
                 }
             }
             syn::UseTree::Rename(rename) => {
-                self.imports.insert(rename.rename.to_string(), None);
+                if rename.ident == "self" {
+                    if let Some(name) = prefix.last() {
+                        self.imports.insert(name.clone(), None);
+                    }
+                } else {
+                    self.imports.insert(rename.rename.to_string(), None);
+                }
             }
             syn::UseTree::Glob(_) => self.opaque = true,
         }
@@ -313,6 +327,23 @@ impl Scope {
         self.receivers.contains(name)
     }
 
+    pub fn for_signature(&self, signature: &syn::Signature) -> Self {
+        let mut scope = self.clone();
+        scope.receivers.clear();
+        for input in &signature.inputs {
+            let syn::FnArg::Typed(typed) = input else {
+                continue;
+            };
+            let syn::Pat::Ident(pattern) = &*typed.pat else {
+                continue;
+            };
+            if self.native_receiver_type(&typed.ty) {
+                scope.receivers.insert(pattern.ident.to_string());
+            }
+        }
+        scope
+    }
+
     pub fn for_function(&self, function: &syn::ItemFn) -> Self {
         #[derive(Default)]
         struct LocalTypes {
@@ -332,20 +363,9 @@ impl Scope {
         }
         let mut local = LocalTypes::default();
         local.visit_item_fn(function);
-        let mut scope = self.clone();
+        let mut scope = self.for_signature(&function.sig);
         scope.opaque |= local.opaque;
         scope.shadowed.extend(local.generics);
-        for input in &function.sig.inputs {
-            let syn::FnArg::Typed(typed) = input else {
-                continue;
-            };
-            let syn::Pat::Ident(pattern) = &*typed.pat else {
-                continue;
-            };
-            if self.native_receiver_type(&typed.ty) {
-                scope.receivers.insert(pattern.ident.to_string());
-            }
-        }
         scope
     }
 }
@@ -470,13 +490,19 @@ mod tests {
                 .native(&syn::parse_str("framework::db::table").unwrap())
                 .is_none()
         );
-        let file = syn::parse_file("#[cfg(feature = \"custom\")] use custom as laravel;").unwrap();
-        let scope = Scope::build(&file, "src/lib.rs", &BTreeSet::from(["laravel".into()]));
-        assert!(
-            scope
-                .native(&syn::parse_str("laravel::db::table").unwrap())
-                .is_none()
-        );
+        for source in [
+            "#[cfg(feature = \"custom\")] use custom as laravel;",
+            "#[cfg(feature = \"custom\")] use custom::laravel::{self};",
+        ] {
+            let file = syn::parse_file(source).unwrap();
+            let scope = Scope::build(&file, "src/lib.rs", &BTreeSet::from(["laravel".into()]));
+            assert!(
+                scope
+                    .native(&syn::parse_str("laravel::db::table").unwrap())
+                    .is_none(),
+                "{source}"
+            );
+        }
     }
 
     #[test]

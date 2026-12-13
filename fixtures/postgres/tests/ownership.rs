@@ -1,4 +1,50 @@
+use laravel::model::model;
 use laravel::testing::prelude::*;
+
+#[model(table = "dune_selected_connection_probe", connection = "alternate")]
+struct AlternateProbe {
+    id: i64,
+    cents: i64,
+}
+
+async fn sql_terminals(id: i64, cents: i64) {
+    let rows = laravel::db::query!("SELECT id FROM invoices WHERE id = {id}")
+        .select()
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(
+        laravel::db::query!("SELECT id FROM invoices WHERE id = {id}")
+            .select_one()
+            .await
+            .unwrap()
+            .is_some()
+    );
+    let scalar: Option<i64> = laravel::db::query!("SELECT cents FROM invoices WHERE id = {id}")
+        .scalar()
+        .await
+        .unwrap();
+    assert_eq!(scalar, Some(cents));
+    let sets = laravel::db::query!("SELECT id FROM invoices WHERE id = {id}")
+        .select_result_sets()
+        .await
+        .unwrap();
+    assert!(!sets.is_empty());
+    let rows =
+        laravel::db::query!("UPDATE invoices SET cents = {cents} WHERE id = {id} RETURNING id")
+            .select()
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 1);
+    laravel::db::query!("SELECT id FROM invoices")
+        .unprepared()
+        .await
+        .unwrap();
+    laravel::db::query!("SELECT id FROM invoices WHERE id = {id}")
+        .statement()
+        .await
+        .unwrap();
+}
 
 fn database_app() -> Application {
     app::configure()
@@ -58,11 +104,15 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     app::increase(id, 25).await.unwrap();
     app.assert_database_has("invoices", json!({ "id": id, "cents": 775 }))
         .await;
-    app::query_terminals(id, 775).await.unwrap();
+    sql_terminals(id, 775).await;
     app::remove(id).await.unwrap();
     app.assert_database_empty("invoices").await;
     let deleted = app::issue(88).await.unwrap();
-    app::delete_using_select(deleted).await.unwrap();
+    let rows = laravel::db::query!("DELETE FROM invoices WHERE id = {deleted} RETURNING id")
+        .select()
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
     app.assert_database_empty("invoices").await;
     app.assert_database_empty("accounts").await;
 
@@ -86,7 +136,20 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(app::alternate_probe(probe).await.unwrap(), Some(321));
+    assert_eq!(
+        AlternateProbe::find(probe)
+            .await
+            .unwrap()
+            .map(|probe| probe.cents),
+        Some(321)
+    );
+    laravel::db::query!(
+        alternate,
+        "DELETE FROM dune_selected_connection_probe WHERE id = {probe}"
+    )
+    .delete()
+    .await
+    .unwrap();
     let rejected: laravel::Result<()> = alternate
         .transaction(async |tx| {
             laravel::db::query!(
@@ -105,7 +168,7 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
                 })
                 .await
                 .unwrap(),
-                2
+                1
             );
             Err(laravel::abort(409))
         })
@@ -117,7 +180,7 @@ async fn owned_native_model_write_and_transaction_rollback(app: Application) {
             .count()
             .await
             .unwrap(),
-        1
+        0
     );
     assert_eq!(laravel::db::default_connection().unwrap().name(), name);
     alternate

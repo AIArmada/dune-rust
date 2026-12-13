@@ -11,6 +11,7 @@ pub enum Operation {
 pub struct Query {
     pub table: String,
     pub operation: Operation,
+    pub locking: bool,
 }
 
 fn identifier(value: &str) -> bool {
@@ -204,9 +205,9 @@ impl Parser {
         Ok(())
     }
 
-    fn locking(&mut self) -> Result<(), String> {
+    fn locking(&mut self) -> Result<bool, String> {
         if !self.take("for") {
-            return Ok(());
+            return Ok(false);
         }
         if self.take("update") || self.take("share") {
         } else if self.take("no") {
@@ -220,7 +221,7 @@ impl Parser {
         if !self.take("nowait") && self.take("skip") {
             self.require("locked")?;
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -264,6 +265,7 @@ pub fn parse(sql: &str) -> Result<Query, String> {
         return Ok(Query {
             table: String::new(),
             operation: Operation::TransactionControl,
+            locking: false,
         });
     }
     let sql = sql.trim();
@@ -284,6 +286,7 @@ pub fn parse(sql: &str) -> Result<Query, String> {
             );
         }
     };
+    let mut locking = false;
     let table = match operation {
         Operation::TransactionControl => {
             return Err("only exact read-only transaction control is supported".into());
@@ -298,7 +301,7 @@ pub fn parse(sql: &str) -> Result<Query, String> {
             if parser.take("limit") {
                 parser.value()?;
             }
-            parser.locking()?;
+            locking = parser.locking()?;
             table
         }
         Operation::Insert => {
@@ -334,7 +337,11 @@ pub fn parse(sql: &str) -> Result<Query, String> {
     if parser.position != parser.tokens.len() {
         return Err("unexpected trailing SQL tokens or unsupported SQL clause".into());
     }
-    Ok(Query { table, operation })
+    Ok(Query {
+        table,
+        operation,
+        locking,
+    })
 }
 
 #[cfg(test)]
@@ -347,7 +354,8 @@ mod tests {
             parse("SELECT id, name FROM users WHERE id = {input.id}").unwrap(),
             Query {
                 table: "users".into(),
-                operation: Operation::Select
+                operation: Operation::Select,
+                locking: false
             }
         );
         assert_eq!(
@@ -410,7 +418,8 @@ mod tests {
                 parse(sql).unwrap(),
                 Query {
                     table: "invoices".into(),
-                    operation: Operation::Select
+                    operation: Operation::Select,
+                    locking: true
                 },
                 "{sql}"
             );

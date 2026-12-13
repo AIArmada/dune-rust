@@ -152,7 +152,10 @@
         "ownership::tests::selected_connections_retain_candidates_without_default_domain_proof",
         "ownership::tests::selected_scope_does_not_leak_to_deferred_execution",
         "ownership::tests::sql_macro_preserves_argument_evidence_and_trailing_commas",
-        "ownership::tests::sql_mutations_are_not_lost_through_read_shaped_terminals"
+        "ownership::tests::sql_mutations_are_not_lost_through_read_shaped_terminals",
+        "ownership::tests::known_modular_root_writes_remain_confirmed_foreign_writes",
+        "ownership::tests::immediate_preparation_before_execution_preserves_exact_mutation",
+        "ownership::tests::native_test_boundaries_do_not_exempt_runtime_helpers"
       ],
       "diagnostics": {
         "risk": "semantic",
@@ -226,9 +229,15 @@
         "ownership::tests::detached_query_explicit_receivers_never_fall_back_to_default_ownership",
         "ownership::tests::escaped_queries_retain_candidates_without_manufacturing_proof",
         "ownership::tests::model_provenance_reports_closed_reasons_without_inventing_tables",
-        "ownership::tests::same_member_unknown_caller_is_not_a_confirmed_foreign_write",
         "ownership::tests::escaped_model_update_macro_stays_unconfirmed",
-        "diagnostics::tests::structured_ownership_reasons_are_closed_and_same_location_evidence_stays_distinct"
+        "diagnostics::tests::structured_ownership_reasons_are_closed_and_same_location_evidence_stays_distinct",
+        "ownership::tests::immediate_preparation_before_execution_preserves_exact_mutation",
+        "ownership::tests::prepared_queries_escaping_through_return_or_arguments_stay_unknown",
+        "ownership::tests::closure_and_pattern_bindings_reject_inherited_receiver_proof",
+        "ownership::tests::query_named_extension_methods_do_not_become_read_exemptions",
+        "ownership::tests::shadowed_local_bindings_remove_stale_candidates",
+        "ownership::tests::shadowed_native_receivers_never_prove_exact_dispatch",
+        "scope::tests::conditional_aliases_remain_ambiguous_for_native_evidence"
       ],
       "diagnostics": {
         "risk": "semantic",

@@ -4,10 +4,7 @@ use laravel::{
     redis,
 };
 
-use super::{
-    keys::reservation_key,
-    models::{AlternateProbe, Invoice},
-};
+use super::{keys::reservation_key, models::Invoice};
 
 pub(super) async fn issue(cents: i64) -> laravel::Result<i64> {
     db::transaction(async |_| {
@@ -88,50 +85,4 @@ async fn reserve_key(key: &str) -> laravel::Result<bool> {
         .arg("reserved")
         .await?;
     Ok(reserved == 1)
-}
-
-pub(super) async fn query_terminals(id: i64, cents: i64) -> laravel::Result<()> {
-    let rows = db::query!("SELECT id FROM invoices WHERE id = {id}")
-        .select()
-        .await?;
-    assert_eq!(rows.len(), 1);
-    assert!(
-        db::query!("SELECT id FROM invoices WHERE id = {id}")
-            .select_one()
-            .await?
-            .is_some()
-    );
-    let scalar: Option<i64> = db::query!("SELECT cents FROM invoices WHERE id = {id}")
-        .scalar()
-        .await?;
-    assert_eq!(scalar, Some(cents));
-    let sets = db::query!("SELECT id FROM invoices WHERE id = {id}")
-        .select_result_sets()
-        .await?;
-    assert!(!sets.is_empty());
-    let rows = db::query!("UPDATE invoices SET cents = {cents} WHERE id = {id} RETURNING id")
-        .select()
-        .await?;
-    assert_eq!(rows.len(), 1);
-    db::query!("SELECT id FROM invoices").unprepared().await?;
-    db::query!("SELECT id FROM invoices WHERE id = {id}")
-        .statement()
-        .await?;
-    Ok(())
-}
-
-pub(super) async fn delete_using_select(id: i64) -> laravel::Result<()> {
-    let rows = db::query!("DELETE FROM invoices WHERE id = {id} RETURNING id")
-        .select()
-        .await?;
-    assert_eq!(rows.len(), 1);
-    Ok(())
-}
-
-pub(super) async fn alternate_probe(id: i64) -> laravel::Result<Option<i64>> {
-    let probe = AlternateProbe::find(id).await?;
-    match probe {
-        Some(probe) => Ok(Some(probe.cents)),
-        None => Ok(None),
-    }
 }

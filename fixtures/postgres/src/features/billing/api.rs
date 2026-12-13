@@ -50,21 +50,3 @@ pub async fn increase(id: i64, cents: i64) -> Result<(), IssueError> {
         .await
         .map_err(|_| IssueError)
 }
-
-pub async fn query_terminals(id: i64, cents: i64) -> Result<(), IssueError> {
-    super::actions::query_terminals(id, cents)
-        .await
-        .map_err(|_| IssueError)
-}
-
-pub async fn delete_using_select(id: i64) -> Result<(), IssueError> {
-    super::actions::delete_using_select(id)
-        .await
-        .map_err(|_| IssueError)
-}
-
-pub async fn alternate_probe(id: i64) -> Result<Option<i64>, IssueError> {
-    super::actions::alternate_probe(id)
-        .await
-        .map_err(|_| IssueError)
-}
