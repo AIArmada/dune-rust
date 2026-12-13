@@ -1032,28 +1032,15 @@ impl Checker<'_> {
                 }
             }
             ("db", "connection" | "default_connection")
-                if methods
-                    .iter()
-                    .filter(|method| method.method == "query")
-                    .count()
-                    == 1 =>
+                if names.first().is_some_and(|name| name == "query") =>
             {
-                let selected = methods
-                    .iter()
-                    .position(|method| method.method == "query")
-                    .expect("one query selector");
-                let query = methods[selected]
-                    .args
-                    .first()
+                let query = methods
+                    .last()
+                    .and_then(|method| method.args.first())
                     .and_then(syntax::string_literal)
                     .and_then(|sql| sql::parse(&sql.value()).ok());
-                let filtered: Vec<_> = methods
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| *index != selected)
-                    .map(|(_, method)| *method)
-                    .collect();
-                self.sql_query(query, &filtered, operation == "connection", true, None);
+                let filtered = methods.split_last().map_or(&[][..], |(_, methods)| methods);
+                self.sql_query(query, filtered, operation == "connection", true, None);
             }
             ("db", "table") if names.iter().any(|name| mutation(name)) => {
                 let known = names.last().is_some_and(|name| mutation(name))
@@ -2375,6 +2362,31 @@ mod tests {
             }),
             "{findings:?}"
         );
+    }
+
+    #[test]
+    fn nonfirst_query_selectors_do_not_prove_native_connection_dispatch() {
+        let findings = inspect(
+            r#"use laravel::db;
+            async fn process() -> laravel::Result<()> {
+                db::default_connection()?.bind(custom).query("DELETE FROM accounts").delete().await?;
+                db::default_connection()?.use_write_connection().query("DELETE FROM accounts").delete().await?;
+                Ok(())
+            }"#,
+        );
+        assert!(
+            !findings.iter().any(|row| row.rule == "write-owner"),
+            "{findings:?}"
+        );
+        assert!(
+            findings.iter().all(|row| {
+                row.rule == "ownership-unknown"
+                    && row.reason == Some("unsupported_operation")
+                    && row.resource.is_none()
+            }),
+            "{findings:?}"
+        );
+        assert_eq!(findings.len(), 2, "{findings:?}");
     }
 
     #[test]
