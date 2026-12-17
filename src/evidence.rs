@@ -62,9 +62,8 @@ pub(crate) fn test_failure_detail(
 ) -> String {
     let mut detail = format!("{program} exited with {status}");
     for (label, bytes) in [("stdout", stdout), ("stderr", stderr)] {
-        let tail = String::from_utf8_lossy(
-            &bytes[bytes.len().saturating_sub(TEST_OUTPUT_TAIL_BYTES)..],
-        );
+        let tail =
+            String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(TEST_OUTPUT_TAIL_BYTES)..]);
         let tail = tail.trim();
         if tail.is_empty() {
             continue;
@@ -140,10 +139,16 @@ mod tests {
     fn test_failure_detail_includes_stdout_libtest_failure() {
         let stdout = "running 1 test\ntest failing_case ... FAILED\n---- failing_case stdout ----\nthread 'failing_case' panicked at src/lib.rs:2:5:\nassertion failed\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n";
         let detail = test_failure_detail("prog", "exit status: 101", stdout.as_bytes(), b"");
-        assert!(detail.contains("prog exited with exit status: 101"), "{detail}");
+        assert!(
+            detail.contains("prog exited with exit status: 101"),
+            "{detail}"
+        );
         assert!(detail.contains("stdout tail"), "{detail}");
         assert!(detail.contains("test failing_case ... FAILED"), "{detail}");
-        assert!(detail.contains("thread 'failing_case' panicked"), "{detail}");
+        assert!(
+            detail.contains("thread 'failing_case' panicked"),
+            "{detail}"
+        );
         assert!(!detail.contains("stderr"), "{detail}");
     }
 
@@ -151,9 +156,15 @@ mod tests {
     fn test_failure_detail_includes_stderr_only() {
         let stderr = "compiler error: unresolved name\n";
         let detail = test_failure_detail("prog", "exit status: 101", b"", stderr.as_bytes());
-        assert!(detail.contains("prog exited with exit status: 101"), "{detail}");
+        assert!(
+            detail.contains("prog exited with exit status: 101"),
+            "{detail}"
+        );
         assert!(detail.contains("stderr tail"), "{detail}");
-        assert!(detail.contains("compiler error: unresolved name"), "{detail}");
+        assert!(
+            detail.contains("compiler error: unresolved name"),
+            "{detail}"
+        );
         assert!(!detail.contains("stdout"), "{detail}");
     }
 
@@ -161,12 +172,8 @@ mod tests {
     fn test_failure_detail_includes_both_streams() {
         let out = "test both_case ... FAILED\n";
         let err = "diagnostic from stderr\n";
-        let detail = test_failure_detail(
-            "prog",
-            "exit status: 101",
-            out.as_bytes(),
-            err.as_bytes(),
-        );
+        let detail =
+            test_failure_detail("prog", "exit status: 101", out.as_bytes(), err.as_bytes());
         assert!(detail.contains("stdout tail"), "{detail}");
         assert!(detail.contains("test both_case ... FAILED"), "{detail}");
         assert!(detail.contains("stderr tail"), "{detail}");
@@ -191,7 +198,10 @@ mod tests {
         let detail = test_failure_detail("prog", "exit status: 101", &stdout, &stderr);
         assert!(detail.contains("truncated: showing last 4096"), "{detail}");
         assert!(detail.contains("test late_failure ... FAILED"), "{detail}");
-        assert!(detail.contains("thread 'late_failure' panicked"), "{detail}");
+        assert!(
+            detail.contains("thread 'late_failure' panicked"),
+            "{detail}"
+        );
         assert!(detail.contains("stderr late suffix"), "{detail}");
         assert!(!detail.contains("early-marker"), "{detail}");
         assert!(!detail.contains("early stderr marker"), "{detail}");
