@@ -41,7 +41,7 @@ impl Executable {
     fn invoke(&self, args: &[&str]) -> Result<String, String> {
         match &self.runner {
             Runner::Libtest(path) => libtest(path, &self.cwd, args),
-            Runner::Doctest(package) => evidence::capture(
+            Runner::Doctest(package) => evidence::capture_test_output(
                 Command::new("cargo")
                     .current_dir(&self.cwd)
                     .env_remove("RUST_TEST_NOCAPTURE")
@@ -165,7 +165,7 @@ fn list_output(output: &str, doctest: bool) -> Result<Vec<String>, String> {
 }
 
 fn libtest(executable: &Path, cwd: &Path, args: &[&str]) -> Result<String, String> {
-    evidence::capture(
+    evidence::capture_test_output(
         Command::new(executable)
             .current_dir(cwd)
             .env_remove("RUST_TEST_NOCAPTURE")
@@ -579,7 +579,9 @@ fn execute(
                 args.push("--exact");
                 args.extend(batch.iter().map(String::as_str));
             }
-            let stdout = executable.invoke(&args)?;
+            let stdout = executable
+                .invoke(&args)
+                .map_err(|error| format!("{}: {error}", executable.suite.key))?;
             verify_stdout(
                 &stdout,
                 batch,
@@ -853,5 +855,21 @@ mod tests {
             "all doctests ran in invalid; merged doctests compilation took 0.27s"
         ));
         assert!(list_output("a: test\n2 tests, 0 benchmarks", false).is_err());
+    }
+
+    #[test]
+    fn execute_prefixes_invocation_errors_with_suite_key() {
+        let executable = Executable {
+            runner: Runner::Libtest(PathBuf::from("dune-missing-test-binary")),
+            cwd: PathBuf::from("."),
+            suite: Suite {
+                key: "missing/suite".into(),
+                doctest: false,
+                tests: vec!["a".into()],
+            },
+        };
+        let selected = BTreeMap::from([("missing/suite".to_string(), vec!["a".to_string()])]);
+        let error = execute(&[executable], &selected).unwrap_err();
+        assert!(error.starts_with("missing/suite: "), "{error}");
     }
 }
