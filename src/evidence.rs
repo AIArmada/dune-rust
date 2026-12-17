@@ -239,7 +239,8 @@ mod tests {
         command.args(["child_marker_emitter", "--nocapture"]);
         command.env("DUNE_TEST_CAPTURE_CHILD", "fail");
         let error = capture_test_output(&mut command).unwrap_err();
-        assert!(error.contains("exit status: 101"), "{error}");
+        assert!(error.contains("exited with exit"), "{error}");
+        assert!(error.contains(": 101"), "{error}");
         assert!(error.contains("stdout tail"), "{error}");
         assert!(error.contains("spawned_failure ... FAILED"), "{error}");
         assert!(error.contains("panicked"), "{error}");
