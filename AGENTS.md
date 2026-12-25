@@ -1,6 +1,6 @@
 # Dune Rust development
 
-Dune is development-only modular and agent governance for Laravel Rust applications, packages and Cargo workspaces. Laravel Rust is the implementation authority. Do not add a runtime framework, compatibility modes, legacy schemas, duplicate engines, backfills or suppressions.
+Dune is development-only modular and agent governance for Laravel Rust applications, packages and Cargo workspaces. Laravel Rust is the implementation authority. Laravel-native first: prefer native Laravel Rust features and APIs over custom alternatives unless native Laravel Rust hurts performance; follow `laravel-native-first.md` in `dune-development`. Do not add a runtime framework, compatibility modes, legacy schemas, duplicate engines, backfills or suppressions.
 
 Use Cargo's real workspace graph. Resolve exact feature locality, public exports and logical resource ownership before modifying code. Proven foreign mutations and private dependencies block. Unknown evidence is visible and requires behavioral verification, not rewriting legitimate native code.
 

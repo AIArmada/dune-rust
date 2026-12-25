@@ -1,6 +1,6 @@
 # Dune Rust
 
-Development-only agent navigation, modular architecture and verification for **Laravel Rust**. Dune is not a runtime framework and does not govern arbitrary Rust architecture. Laravel Rust owns implementation, connection selection, models, providers, routes, events and transactions.
+Development-only agent navigation, modular architecture and verification for **Laravel Rust**. Dune is not a runtime framework and does not govern arbitrary Rust architecture. Laravel Rust owns implementation, connection selection, models, providers, routes, events and transactions. Laravel-native first: use native Laravel Rust features and APIs unless they hurt performance; see the [Laravel-native first policy](resources/laravel-native-first.md).
 
 ## Install
 
