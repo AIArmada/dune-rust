@@ -12,6 +12,7 @@ const END: &str = "<!-- dune-rust:end -->";
 const GUIDANCE: &str = include_str!("../resources/guidance.md");
 const SKILL: &str = include_str!("../resources/skill.md");
 const BOOTSTRAP: &str = include_str!("../resources/bootstrap.md");
+const LARAVEL_NATIVE_FIRST: &str = include_str!("../resources/laravel-native-first.md");
 const REMEDIATION: &str = include_str!("../resources/remediation.md");
 const VERIFICATION: &str = include_str!("../resources/verification.md");
 const STATE: &str = ".dune/managed.json";
@@ -149,6 +150,7 @@ fn skill_files(prefix: &str, files: &mut BTreeMap<String, String>) {
     for (suffix, content) in [
         ("SKILL.md", SKILL),
         ("references/bootstrap.md", BOOTSTRAP),
+        ("references/laravel-native-first.md", LARAVEL_NATIVE_FIRST),
         ("references/remediation.md", REMEDIATION),
         ("references/verification.md", VERIFICATION),
     ] {
@@ -387,10 +389,22 @@ mod tests {
         manage(&root.0, "install", false).unwrap();
         manage(&root.0, "sync", false).unwrap();
         manage(&root.0, "doctor", false).unwrap();
+        let agents = fs::read_to_string(root.0.join("AGENTS.md")).unwrap();
+        assert!(agents.starts_with("# User instructions\n"));
+        assert!(agents.contains("Laravel-native first"));
+        assert!(agents.contains(GUIDANCE));
+        assert_eq!(
+            fs::read_to_string(
+                root.0
+                    .join(".agents/skills/dune-development/references/laravel-native-first.md")
+            )
+            .unwrap(),
+            LARAVEL_NATIVE_FIRST
+        );
         assert!(
-            fs::read_to_string(root.0.join("AGENTS.md"))
+            fs::read_to_string(root.0.join(STATE))
                 .unwrap()
-                .starts_with("# User instructions\n")
+                .contains("references/laravel-native-first.md")
         );
         let skill = root.0.join(".agents/skills/dune-development/SKILL.md");
         fs::write(&skill, "local edit").unwrap();
@@ -441,6 +455,63 @@ mod tests {
         manage(&root.0, "doctor", false).unwrap();
         assert_eq!(fs::read_to_string(workflow).unwrap(), "consumer workflow");
         assert_eq!(fs::read_to_string(quality).unwrap(), "consumer quality");
+    }
+
+    #[test]
+    fn installs_laravel_native_first_reference_for_every_agent_target() {
+        let root = TestRoot::new();
+        fs::create_dir_all(root.0.join(".dune")).unwrap();
+        fs::write(
+            root.0.join(CONFIG),
+            r#"{"agents":["claude_code","cursor","copilot"]}"#,
+        )
+        .unwrap();
+        manage(&root.0, "install", false).unwrap();
+        for guideline in ["AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md"] {
+            let content = fs::read_to_string(root.0.join(guideline)).unwrap();
+            assert!(content.contains("Laravel-native first"), "{guideline}");
+            assert!(content.contains("laravel-native-first.md"), "{guideline}");
+        }
+        for (_, _, prefix) in AGENT_TARGETS {
+            let reference = root
+                .0
+                .join(prefix)
+                .join("references/laravel-native-first.md");
+            assert_eq!(fs::read_to_string(reference).unwrap(), LARAVEL_NATIVE_FIRST);
+        }
+    }
+
+    #[test]
+    fn sync_upgrades_existing_managed_state_with_laravel_native_first_reference() {
+        let root = TestRoot::new();
+        manage(&root.0, "install", false).unwrap();
+        let reference = root
+            .0
+            .join(".agents/skills/dune-development/references/laravel-native-first.md");
+        fs::remove_file(&reference).unwrap();
+        let state_path = root.0.join(STATE);
+        let mut state: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&state_path).unwrap()).unwrap();
+        state["files"]
+            .as_object_mut()
+            .unwrap()
+            .remove(".agents/skills/dune-development/references/laravel-native-first.md");
+        fs::write(
+            &state_path,
+            format!("{}\n", serde_json::to_string_pretty(&state).unwrap()),
+        )
+        .unwrap();
+        let error = manage(&root.0, "doctor", false).unwrap_err();
+        assert!(
+            error.contains("references/laravel-native-first.md"),
+            "{error}"
+        );
+        manage(&root.0, "sync", false).unwrap();
+        assert_eq!(
+            fs::read_to_string(&reference).unwrap(),
+            LARAVEL_NATIVE_FIRST
+        );
+        manage(&root.0, "doctor", false).unwrap();
     }
 
     #[test]

@@ -9,3 +9,7 @@ Ownership scopes are deployment domains: default shared workspace, or exact Carg
 Known suppression directives, unreadable/escaping source and invalid declarations cannot be silently ignored. Unknown dynamic behavior is surfaced separately. Dune is not a Rust compiler or a Laravel Rust runtime interpreter.
 
 A workspace member must be included in each declared deployment domain of a member that reaches it through production dependencies. Dependencies are resolved using Cargo's actual aliases and package IDs, including renamed Laravel Rust dependencies. Unknown dynamic calls are reported separately.
+
+## Laravel-native first
+
+The canonical Laravel-native policy ships with the Dune skill in [laravel-native-first.md](../resources/laravel-native-first.md). Prefer native Laravel Rust APIs and idioms by default, confirm APIs against the installed `laravel-rust` version and enabled Cargo features, avoid reimplementing built-in Laravel Rust facilities with custom substitutes, keep wrappers thin, and explain any genuinely required non-native deviation in the change description. Native Laravel Rust behavior is valid by default.
